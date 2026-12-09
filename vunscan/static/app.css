@@ -399,6 +399,7 @@ main>.card+.card,main>.card+.section-title{margin-top:var(--sp-4)}   /* only ver
 .catrow{display:grid;grid-template-columns:130px minmax(0,1fr) 40px;gap:var(--sp-3h);align-items:center;padding:var(--sp-2h) 0;border-bottom:var(--hair) solid var(--sep)}
 .catrow.pair{grid-template-columns:minmax(0,1fr) auto;cursor:pointer}
 .catrow:last-child{border-bottom:0}
+.cat-sub{display:block;font-size:var(--fs-footnote);font-weight:400;color:var(--label-2)}   /* "Compute - Rack Servers": area, then the sub-area */
 .catrow .n{text-align:right;font:500 var(--fs-subhead) var(--mono)}
 .catrow>*{min-width:0}
 .spark{display:flex;align-items:flex-end;gap:var(--sp-1);height:72px;margin-top:var(--sp-1)}
@@ -567,6 +568,10 @@ dialog[open]::backdrop{opacity:1;transition-duration:var(--dur)}
 /* ---------- asset form ---------- */
 .ident-row{display:grid;grid-template-columns:150px minmax(0,1fr) 160px 130px var(--control-h);gap:var(--sp-2);margin-bottom:var(--sp-2)}
 .preset-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:var(--sp-2)}
+.preset-filter{width:100%;max-width:320px;margin-bottom:var(--sp-3)}
+.preset-group{grid-column:1/-1;margin:var(--sp-2) 0 0;font-size:var(--fs-footnote);font-weight:600;color:var(--label-2)}
+.preset-group:first-child{margin-top:0}
+.preset-none{grid-column:1/-1;margin:0}
 .preset{padding:var(--sp-2h) var(--sp-3);border-radius:var(--r-md);cursor:pointer;background:var(--bg-3);text-align:left;font:inherit;color:inherit;border:0;transition:background var(--dur-fast)}
 .preset:hover{background:var(--bg-hover)}
 .preset.on{background:color-mix(in srgb,var(--accent) var(--sel-tint),var(--bg-3));box-shadow:inset 0 0 0 1px var(--accent)}

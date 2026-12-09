@@ -14,8 +14,13 @@
 <form method="post" action="{{ '/assets/' ~ a.id if a and a.id else '/assets' }}" class="card" id="asset-form"><fieldset class="bare" {% if not can_edit %}disabled{% endif %}>
   <div class="form-section">
     <h2>What is it?</h2><p>Pick a preset to fill in the product identifiers, or set them up yourself below.</p>
+    <input type="search" id="preset-filter" class="preset-filter" placeholder="Filter products, e.g. Brocade" aria-label="Filter products" aria-controls="presets" autocomplete="off">
     <div class="preset-grid" id="presets">
-      {% for p in presets %}<button type="button" class="preset {{ 'on' if a and a.preset == p.key else '' }}" data-preset="{{ p.key }}"><b>{{ p.label }}</b><span>{{ p.category }}</span></button>{% endfor %}
+      {% for c in CATEGORIES %}{% set group = presets|selectattr('category', 'equalto', c)|list %}{% if c == 'Other' %}{% set group = group + (presets|rejectattr('category', 'in', CATEGORIES)|list) %}{% endif %}{% if group %}
+      <h3 class="preset-group" data-group>{{ c }}</h3>
+      {% for p in group %}<button type="button" class="preset {{ 'on' if a and a.preset == p.key else '' }}" data-preset="{{ p.key }}" data-find="{{ (p.label ~ ' ' ~ p.vendor ~ ' ' ~ c)|lower }}"><b>{{ p.label }}</b><span>{{ p.vendor }}</span></button>{% endfor %}
+      {% endif %}{% endfor %}
+      <p class="small muted preset-none" id="preset-none" hidden>No product matches. Set the identifiers up yourself below, or add it under Add &gt; New product.</p>
     </div>
     <input type="hidden" name="preset" id="preset" value="{{ a.preset if a else '' }}">
   </div>
@@ -49,7 +54,7 @@
     </div>
     <div id="cpe-results"></div>
     <textarea name="identifiers" id="identifiers" hidden>{{ ids|join('\n') }}</textarea>
-    <div class="field mt-5"><label for="keywords">Keyword watch (optional)</label><input id="keywords" name="keywords" value="{{ kws|join(', ') }}" placeholder="Nasuni, PowerStore"><div class="hint">Catches brand-new CVEs NVD has not analysed yet (no version data). Comma-separated. They show as "Keyword watch" for you to judge.</div></div>
+    <div class="field mt-5"><label for="keywords">Keyword watch (optional)</label><input id="keywords" name="keywords" value="{{ kws|join(', ') }}" placeholder="Nasuni, PowerStore"><div class="hint">Catches brand-new CVEs NVD has not analysed yet (no version data). Comma-separated; each is matched as an exact phrase in the CVE text. They show as "Keyword watch" for you to judge.</div></div>
     <input type="hidden" name="active" value="0"><label class="chk"><input type="checkbox" name="active" value="1" {% if not a or a.active is not defined or a.active %}checked{% endif %}>Include in scans</label>
   </div>
   <div class="form-section actions end"><a class="btn ghost" href="/assets">Cancel</a><button class="btn primary">Save Asset Group</button></div>

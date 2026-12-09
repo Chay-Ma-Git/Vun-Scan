@@ -27,7 +27,7 @@ from .config import Config, load
 from .scanner import Scanner, ScanError, asset_identities
 from .security import SECURITY_HEADERS, WEAK_SECRETS, UnsafeURL, csv_cell, redact_url, safe_next, safe_url, scrub
 from .sources.feeds import Feeds
-from .statuses import CATEGORIES, HANDLED, OPEN, SEV_RANK, SEVERITIES, STATUSES
+from .statuses import CATEGORIES, HANDLED, OPEN, SEV_RANK, SEVERITIES, STATUSES, known_category
 
 HERE = Path(__file__).parent
 COOKIE = "vunscan_user"
@@ -673,6 +673,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                  "warranty_end", "eol_date", "notes", "preset")}
         if not data["name"]:
             raise ValueError("Give the asset group a name")
+        data["category"] = known_category(data["category"]) or "Other"
         data["quantity"] = _quantity(form.get("quantity"))
         data["identifiers"] = json.dumps(idents)
         data["keywords"] = json.dumps(kws)
@@ -823,7 +824,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 return JSONResponse({"error": "A product with that name already exists"}, status_code=400)
             c.execute("""INSERT INTO products (key, label, category, vendor, match, identifiers, keywords, version_hint,
                          created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                      (key, label, _text(b, "category") or "Other", _text(b, "vendor"), match,
+                      (key, label, known_category(_text(b, "category")) or "Other", _text(b, "vendor"), match,
                        json.dumps(idents), json.dumps(kws), _text(b, "version_hint"),
                        request.state.user, dbm.now()))
         return {"ok": True, "key": key}

@@ -168,6 +168,18 @@
       }).filter(Boolean).join('\n');
     });
 
+    const pf = $('#preset-filter');
+    if (pf) pf.addEventListener('input', () => {
+      const t = pf.value.trim().toLowerCase();
+      let any = false;
+      $$('#presets [data-preset]').forEach(el => { el.hidden = !!t && !el.dataset.find.includes(t); any = any || !el.hidden; });
+      $$('#presets [data-group]').forEach(h => {          // a heading stays while any tile under it does
+        let n = h.nextElementSibling, show = false;
+        while (n && n.matches('[data-preset]')) { show = show || !n.hidden; n = n.nextElementSibling; }
+        h.hidden = !show;
+      });
+      $('#preset-none').hidden = any;
+    });
     $$('[data-preset]').forEach(b => b.addEventListener('click', () => {
       const p = PRESETS[b.dataset.preset];
       $$('[data-preset]').forEach(x => x.classList.toggle('on', x === b));

@@ -223,6 +223,35 @@ class Database:
             if version < 3:   # roles: editor became admin (operator is new), so nobody loses access on upgrade
                 c.execute("UPDATE users SET role='admin' WHERE role='editor'")
                 c.execute("PRAGMA user_version = 3")
+            if version < 4:   # the team's own categories: an asset with a known product takes that product's,
+                from .presets import BY_KEY            # the rest the nearest new name ("Compute" -> rack servers)
+                from .statuses import LEGACY_CATEGORIES
+                marks = ",".join("?" * len(LEGACY_CATEGORIES))
+                for a in c.execute(f"SELECT id, preset, category FROM assets WHERE category IN ({marks})",
+                                   list(LEGACY_CATEGORIES)).fetchall():
+                    new = BY_KEY[a["preset"]]["category"] if a["preset"] in BY_KEY else LEGACY_CATEGORIES[a["category"]]
+                    c.execute("UPDATE assets SET category=? WHERE id=?", (new, a["id"]))
+                for old, new in LEGACY_CATEGORIES.items():
+                    c.execute("UPDATE products SET category=? WHERE category=?", (new, old))
+                c.execute("PRAGMA user_version = 4")
+            if version < 5:   # presets checked against NVD's full data: drop names NVD never uses, add missing ones
+                from .presets import BY_KEY, expand
+                dead = {"o:dell:unity_operating_environment", "o:emc:unity_operating_environment",
+                        "a:cisco:intersight_managed_mode", "h:hp:integrated_lights-out_5"}
+                for a in c.execute("SELECT id, preset, model, version, version_update, identifiers, keywords FROM assets "
+                                   "WHERE preset != ''").fetchall():
+                    p = BY_KEY.get(a["preset"])
+                    if not p:
+                        continue
+                    idents = [i for i in loads(a["identifiers"]) if i.split("@")[0] not in dead]
+                    have = {i.split("@")[0] for i in idents}
+                    idents += [i for i in expand(p, a["model"], a["version"], a["version_update"])
+                               if i.split("@")[0] not in have]
+                    kws = loads(a["keywords"])
+                    kws += [k for k in p["keywords"] if k.lower() not in {h.lower() for h in kws}]
+                    c.execute("UPDATE assets SET identifiers=?, keywords=? WHERE id=?",
+                              (json.dumps(idents), json.dumps(kws), a["id"]))
+                c.execute("PRAGMA user_version = 5")
 
     def backup(self, dest_dir: Path, keep: int = 14) -> Path:
         """A consistent copy of the database, taken with SQLite's online backup API, so it is safe while

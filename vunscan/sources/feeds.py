@@ -118,7 +118,9 @@ class Feeds:
         if self.offline:
             kw = keyword.lower()
             return self._offline_cves(lambda v: any(kw in d.get("value", "").lower() for d in v.get("descriptions", [])))
-        params = {"keywordSearch": keyword} | ({"noRejected": ""} if by == "pub" else {})
+        # keywordExactMatch: the words as one phrase, as offline. Without it NVD wants each word anywhere in the
+        # text, so "Secure Connect Gateway" also matched unrelated "secure ... gateway ... connect" CVEs.
+        params = {"keywordSearch": keyword, "keywordExactMatch": ""} | ({"noRejected": ""} if by == "pub" else {})
         return self._paged(params, since, by=by)
 
     def _paged(self, base: dict, since: datetime | None, by: str = "mod") -> list[dict]:

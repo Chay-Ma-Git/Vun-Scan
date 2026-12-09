@@ -67,7 +67,7 @@ NVD is the core source: every vendor's CVEs end up there, with machine-readable 
 | CISA advisories | `https://www.cisa.gov/cybersecurity-advisories/cybersecurity-advisories.xml` | optional; check the URL on cisa.gov before adding |
 | Broadcom / VMware | no public feed; VMSA notices go out by email only | NVD + keywords cover it; subscribe the team mailbox on the Broadcom support portal |
 | NVIDIA | publishes on its product-security page and as CSAF on GitHub, with no RSS | NVD + keywords |
-| Dell (PowerStore, Unity, Avamar), HPE, Nasuni | no public feed | NVD + keywords |
+| Dell, HPE, Nasuni, Synology, QNAP, Brocade, Rubrik, Zerto, Omnissa | none built in | NVD + keywords; add a vendor feed under Sources if the vendor publishes one |
 
 The first fetch of a new feed is treated as a **baseline**: old items are stored but not emailed, so adding a feed doesn't flood the inbox. A feed that can't be fetched or parsed is a **warning**: the scan still completes (vendor feeds add information; NVD and KEV decide the findings), and the problem is shown on the feed, on the Scans page and in that scan's email.
 
@@ -285,20 +285,42 @@ Deleting the `-wal` and `-shm` files matters: they belong to the database being 
 
 Group identical devices into one row (same model and same firmware), with a quantity. **Import** needs only `vendor` or `model` (plus `version` and `quantity`). Product identifiers are filled in from presets, repeated rows are merged, and importing again updates groups instead of duplicating them. **Inventory → Import → Download the Excel template** gives the columns with a help sheet. [`inventory-sample.csv`](inventory-sample.csv) holds the initial device list, grouped, with the versions left blank to fill in. Details: [docs/IMPORT.md](docs/IMPORT.md).
 
-| Preset | Identifiers | Version format |
-|---|---|---|
-| Cisco MDS 9132T etc. | `o:cisco:nx-os` + `h:cisco:mds_9132t` | `9.4(2a)` |
-| Cisco UCS C-Series (C220/C240 M5–M8) | `a:cisco:integrated_management_controller` | CIMC `4.3(2.240002)` |
-| Cisco UCS FI 6454 | `a:cisco:unified_computing_system`, `a:cisco:ucs_manager` | `4.3(4c)` |
-| Cisco UCSX-S9108 | `a:cisco:intersight_managed_mode` + keywords | |
-| Dell PowerStore | `o:dell:powerstoreos` | `4.1.0.0` |
-| Dell Unity | `o:dell:unity_operating_environment` (+ legacy `emc:`) | |
-| Dell VNX / CX4 (EOL) | keywords only | |
-| HPE ProLiant Gen9 / Gen10 | iLO 4 / iLO 5 firmware + hardware | `2.82` |
-| VMware ESXi / vCenter | `o:vmware:esxi`, `a:vmware:vcenter_server` | version `8.0` + update `update3e` |
-| VMware Cloud Foundation | `a:vmware:cloud_foundation` | `5.2.1` |
-| Windows / Hyper-V Server 2016 / 2019 | `o:microsoft:windows_server_2016/2019` | full build `10.0.17763.6893` (`winver`) |
-| Nasuni, Avamar | keywords (+ `a:dell:avamar_server`) | |
+Presets are grouped by the team's maintenance areas (the categories). Every identifier below appears in NVD's own CVE records (checked against the full NVD data in December 2026). Where NVD has no name for a product, or has stopped giving new CVEs product data, the **keywords** catch them; they are matched as exact phrases.
+
+| Category | Preset | Identifiers (+ keywords) | Version format |
+|---|---|---|---|
+| Compute - Rack Servers | Cisco UCS C-Series (CIMC) | `a:cisco:integrated_management_controller` + "Cisco Integrated Management Controller" | `4.3(2.240002)` |
+| | Dell PowerEdge 13G / 14G-16G / 17G | `o:dell:idrac8_firmware` / `idrac9_firmware` / `idrac10_firmware` (+ older `emc_` names) | `7.00.00.181` |
+| | HPE ProLiant Gen9 / Gen10 / Gen11 | iLO 4 / iLO 5 / iLO 6 firmware, under both `hp:` and `hpe:` | `2.82`, `3.08`, `1.62` |
+| Compute - Blade Servers | Cisco UCS X-Series nodes (X210c, X410c) | keywords only: NVD has no product name for them | `5.2(2.240074)` |
+| Compute - Fabric Infrastructure | Cisco UCS FI 6454/6536, IOMs | `a:cisco:unified_computing_system`, `a:cisco:ucs_manager` | `4.3(4c)` |
+| | Cisco UCSX-S9108 (Intersight Managed Mode) | keywords only | |
+| Storage - Unified Arrays | Dell PowerStore | `o:dell:powerstoreos`, `o:dell:powerstoret_os` | `4.1.0.0` |
+| | Dell Unity / Unity XT / UnityVSA | `a:dell:unity_operating_environment` (+ XT, VSA and older `emc_` names) | `5.4.0.0.5.094` |
+| | Dell EMC VNX / CX4 (end of life) | VNX1 / VNX2 OE | `8.1.21.266` |
+| Storage - NAS Devices | Synology | `o:synology:diskstation_manager` | `7.2.2-72806-1` |
+| | QNAP QTS / QuTS hero | `o:qnap:qts`, `o:qnap:quts_hero` | `5.1.3.2578` / `h5.1.3.2578` |
+| Network - SAN Switching | Cisco MDS 9100/9200/9700 | `o:cisco:nx-os` + `h:cisco:mds_9132t` etc. | `9.4(2a)` |
+| | Brocade (Fabric OS) | `o:broadcom:fabric_operating_system` (+ older names) | `9.2.2d` |
+| Virtualization | VMware ESXi, vSAN (as ESXi), vCenter | `o:vmware:esxi`, `a:vmware:vcenter_server` | `8.0` + update `update3e` |
+| | VMware Cloud Foundation, VMware Tools | `a:vmware:cloud_foundation`, `a:vmware:tools` | `5.2.1`, `12.5.0` |
+| | Windows Server 2016 / 2019 / 2022 / 2025 (hosts and VM templates) | `o:microsoft:windows_server_2016` ... `_2025` | full build `10.0.17763.6893` (`winver`) |
+| VDI | Horizon Connection Server / Agent, Horizon Client | `a:vmware:horizon`, `a:vmware:horizon_client` + "Omnissa Horizon" | `2412` or `8.14.0` |
+| | Unified Access Gateway, App Volumes | `a:omnissa:unified_access_gateway` (+ `vmware:`), `a:vmware:app_volumes` | `2503` |
+| | Dynamic Environment Manager (DEM / UEM) | keywords only | |
+| Backup - Software | Dell Avamar, Dell PPDM, Rubrik CDM | `a:dell:avamar_server` (+ older names), `a:dell:powerprotect_data_manager`, `a:rubrik:cloud_data_management` | `19.10`, `19.21`, `9.1.2` |
+| Backup - Appliances | Dell PowerProtect DD / Data Domain | `o:dell:data_domain_operating_system` (+ older names) | `7.13.1.90` |
+| Backup - Integrated Systems | Dell EMC IDPA (end of life) | `a:dell:emc_integrated_data_protection_appliance` | `2.7.6` |
+| Disaster Recovery - Software | Zerto | keywords only (no Zerto CVE in NVD so far) | |
+| File Services - Management / Filer | Nasuni Management Console, Nasuni Filer | keywords only (no Nasuni CVE in NVD so far) | |
+| Monitoring - Storage Analytics | SpaceObServer | keywords only (no CVE in NVD so far) | |
+| Monitoring - Infrastructure Mgmt | Cisco Intersight Virtual Appliance / Assist | `a:cisco:intersight_virtual_appliance` (+ private) | `1.0.9-589` |
+| Monitoring - Support Gateways | Dell Secure Connect Gateway / ESRS | `a:dell:secure_connect_gateway` (+ ESRS names) | `5.36.00.16` |
+| Monitoring - Virtualization | VMware Aria Operations (vRealize Operations) | `a:vmware:aria_operations` (+ vRealize names) | `8.18.2` |
+
+Upgrading from an earlier version moves existing rows to these categories (Compute becomes Compute - Rack Servers, unless the row's product says otherwise) and corrects identifiers NVD never used (Unity was watched under a name with no CVEs). Old spreadsheets with the old category names still import.
+
+**Not something a CVE scan can check.** These maintenance items have no CVE to match, so track them in your usual change process: VMware hardware version updates, zombie file and snapshot cleanup, non-VMXNET3 adapters, App Volumes / DEM / persona data cleanup, VDI template and PowerUser cleanup, backup scope and coverage reviews, and every "process and methodology review". Legacy ESXi hosts do show up: their old ESXi version collects findings, and an end-of-life date on the row marks them.
 
 The CPE names come from NVD's dictionary. Use **Find CPE** on the asset form to search NVD live and verify or add identifiers, for example for NVIDIA products: GPU driver, vGPU, BlueField and DGX each have their own identifier.
 

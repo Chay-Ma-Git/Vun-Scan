@@ -26,13 +26,13 @@ def stress(database):
              "pending the quarterly change window and vendor confirmation of the fixed release ") * 6
     url = "https://sec.cloudapps.cisco.com/security/center/content/CiscoSecurityAdvisory/" + "cisco-sa-" + "a" * 220
     assets = [
-        (long_token, "Compute", "Hewlett Packard Enterprise Development LP (Americas)", "ProLiant DL380 Gen11 Plus " * 3,
+        (long_token, "Compute - Rack Servers", "Hewlett Packard Enterprise Development LP (Americas)", "ProLiant DL380 Gen11 Plus " * 3,
          "4.3(2.240002a)-hotfix-build-1234567890-" + "9" * 30, "update3e-patch-" + "x" * 20, 99999),
-        ("Zürich Δ 数据中心 сервер — München Ost / Rechenzentrum Süd", "Storage", "Dell Technologies", "PowerStore 9200T",
+        ("Zürich Δ 数据中心 сервер — München Ost / Rechenzentrum Süd", "Storage - Unified Arrays", "Dell Technologies", "PowerStore 9200T",
          "4.1.0.0", "", 12),
         ("Empty fields asset", "Other", "", "", "", "", 1),
         ("Nasuni edge filer with a very long descriptive name that keeps going across the whole row of the table",
-         "Backup", "Nasuni", "NEA" * 30, "10.1.2-" + "1" * 40, "", 250),
+         "File Services - Filer", "Nasuni", "NEA" * 30, "10.1.2-" + "1" * 40, "", 250),
     ]
     with database.connect() as c:
         ids = []

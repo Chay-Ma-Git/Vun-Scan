@@ -1,4 +1,5 @@
 """Finding workflow. Modelled on DefectDojo / Dependency-Track / CISA VEX states."""
+import re
 
 STATUSES = {
     "new":           {"label": "New",                     "group": "open",    "help": "Found by a scan, nobody has looked yet."},
@@ -14,4 +15,30 @@ OPEN = [k for k, v in STATUSES.items() if v["group"] == "open"]
 HANDLED = [k for k, v in STATUSES.items() if v["group"] == "handled"]
 SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "NONE"]
 SEV_RANK = {s: i for i, s in enumerate(SEVERITIES)}
-CATEGORIES = ["Compute", "Storage", "SAN switch", "Network", "Virtualization", "Backup", "GPU / AI", "Software", "Other"]
+# The team's own maintenance areas, so findings group the way the work is planned.
+CATEGORIES = [
+    "Compute - Rack Servers", "Compute - Blade Servers", "Compute - Fabric Infrastructure",
+    "Storage - Unified Arrays", "Storage - NAS Devices",
+    "Network - SAN Switching", "Network",
+    "Virtualization", "VDI",
+    "Backup - Software", "Backup - Appliances", "Backup - Integrated Systems",
+    "Disaster Recovery - Software",
+    "File Services - Management", "File Services - Filer",
+    "Monitoring - Storage Analytics", "Monitoring - Infrastructure Mgmt", "Monitoring - Support Gateways",
+    "Monitoring - Virtualization",
+    "GPU / AI", "Software", "Other",
+]
+# Names used before the categories above. Old spreadsheets still import; the upgrade moves old rows across.
+LEGACY_CATEGORIES = {"Compute": "Compute - Rack Servers", "Storage": "Storage - Unified Arrays",
+                     "SAN switch": "Network - SAN Switching", "Backup": "Backup - Software"}
+
+
+def _norm(name: str) -> str:
+    return re.sub(r"\s*[-\u2013\u2014]\s*", "-", " ".join(name.split())).lower()
+
+
+def known_category(name: str) -> str:
+    """The category as VunScan spells it, or '' if it is not one. Case and spacing around the dash are ignored."""
+    key = _norm(name)
+    return next((c for c in CATEGORIES if _norm(c) == key), "") or \
+        next((new for old, new in LEGACY_CATEGORIES.items() if _norm(old) == key), "")

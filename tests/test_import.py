@@ -231,7 +231,7 @@ def test_export_workbook_round_trip(database):
 
 def test_template_explains_every_column():
     wb = openpyxl.load_workbook(io.BytesIO(importer.workbook(importer.EXAMPLES, examples=True)))
-    assert wb.sheetnames == ["Inventory", "How to fill in"]
+    assert wb.sheetnames == ["Inventory", "How to fill in", "Lists"]   # Lists: hidden, feeds the drop-down
     explained = {r[0].value for r in wb["How to fill in"].iter_rows(min_row=2) if r[0].value}
     assert explained == set(importer.COLUMNS)
     assert wb["Inventory"].data_validations.dataValidation                                 # category drop-down, quantity

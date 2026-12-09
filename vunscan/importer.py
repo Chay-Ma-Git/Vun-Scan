@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 from . import catalog, cpe, db as dbm, presets
-from .statuses import CATEGORIES
+from .statuses import CATEGORIES, known_category
 
 MAX_BYTES = 5 * 1024 * 1024            # an inventory is kilobytes; 5 MB leaves room for big workbooks
 MAX_UNZIPPED = 60 * 1024 * 1024        # guard against zip bombs before openpyxl unzips anything
@@ -359,8 +359,8 @@ def plan(database: dbm.Database, filename: str, data: bytes) -> Plan:
             r.notes.append("no vendor or model")
             rows.append(r)
             continue
-        if v["category"] and v["category"] not in CATEGORIES:
-            match = next((c for c in CATEGORIES if c.lower() == v["category"].lower()), None)
+        if v["category"]:
+            match = known_category(v["category"])
             if match:
                 v["category"] = match
             else:
@@ -499,7 +499,13 @@ def workbook(rows: list[dict], examples: bool) -> bytes:
                         cell.value = date.fromisoformat(cell.value)
                     except ValueError:
                         pass
-    dv = DataValidation(type="list", formula1='"' + ",".join(CATEGORIES) + '"', allow_blank=True,
+    # From a hidden sheet: a list typed into the rule itself is limited to 255 characters, which the
+    # category names exceed.
+    lists = wb.create_sheet("Lists")
+    for c in CATEGORIES:
+        lists.append([c])
+    lists.sheet_state = "hidden"
+    dv = DataValidation(type="list", formula1=f"Lists!$A$1:$A${len(CATEGORIES)}", allow_blank=True,
                         error="Pick one of the categories in the list.", errorTitle="Category")
     cat_col = get_column_letter(COLUMNS.index("category") + 1)
     dv.add(f"{cat_col}2:{cat_col}{last}")
@@ -510,7 +516,7 @@ def workbook(rows: list[dict], examples: bool) -> bytes:
     dq.add(f"{q_col}2:{q_col}{last}")
     ws.add_data_validation(dq)
 
-    howto = wb.create_sheet("How to fill in")
+    howto = wb.create_sheet("How to fill in", 1)
     howto.append(["Column", "What to put in it"])
     howto["A1"].font = howto["B1"].font = Font(bold=True)
     for col in COLUMNS:
@@ -530,11 +536,11 @@ def workbook(rows: list[dict], examples: bool) -> bytes:
 
 
 EXAMPLES = [
-    dict(name="UCS C240 M6SX - DC1", category="Compute", vendor="Cisco", model="UCSC-C240-M6SX", quantity=9,
+    dict(name="UCS C240 M6SX - DC1", category="Compute - Rack Servers", vendor="Cisco", model="UCSC-C240-M6SX", quantity=9,
          version="4.3(2.240002)", location="DC1", owner="Compute team"),
-    dict(name="MDS 9132T", category="SAN switch", vendor="Cisco", model="DS-C9132T-K9", quantity=8, version="9.4(2)"),
+    dict(name="MDS 9132T", category="Network - SAN Switching", vendor="Cisco", model="DS-C9132T-K9", quantity=8, version="9.4(2)"),
     dict(name="ESXi 8.0 hosts", category="Virtualization", vendor="VMware", model="ESXi", quantity=24, version="8.0",
          version_update="update3e"),
-    dict(name="PowerStore 1200T", category="Storage", vendor="Dell", model="PowerStore 1200T", quantity=2, version="4.1.0.0",
+    dict(name="PowerStore 1200T", category="Storage - Unified Arrays", vendor="Dell", model="PowerStore 1200T", quantity=2, version="4.1.0.0",
          warranty_end="2027-06-30"),
 ]

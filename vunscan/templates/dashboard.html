@@ -87,7 +87,7 @@
       {% set top = (cats.values()|first).values()|sum if cats else 1 %}
       {% for cat, counts in cats.items() %}
         {% set n = counts.values()|sum %}
-        <div class="catrow"><a href="/findings?category={{ cat|urlencode }}" class="cell-title">{{ cat }}</a>
+        <div class="catrow"><a href="/findings?category={{ cat|urlencode }}" class="cell-title">{% set area, _, sub = cat.partition(' - ') %}{{ area }}{% if sub %}<span class="cat-sub">{{ sub }}</span>{% endif %}</a>
           <div class="stack" data-w="{{ [(n / top * 100)|round(1), 4]|max }}">{% for s in ['CRITICAL','HIGH','MEDIUM','LOW','NONE'] %}{% if counts[s] %}<span class="sev-{{ s }}" data-flex="{{ counts[s] }}" title="{{ s|capitalize }}: {{ counts[s] }}"></span>{% endif %}{% endfor %}</div>
           <span class="n">{{ n }}</span></div>
       {% else %}<p class="muted m-0">No open findings.</p>{% endfor %}
