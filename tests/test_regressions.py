@@ -33,7 +33,12 @@ def env(tmp_path):
 
 
 def _client(cfg, name="Jürgen"):
-    c = TestClient(create_app(cfg))
+    c = TestClient(create_app(cfg))   # the first start creates 'admin' with cfg.password
+    if name != "admin":
+        from vunscan import accounts
+        with dbm.Database(cfg.db_path).connect() as conn:
+            if not accounts.find(conn, name):
+                accounts.add(conn, name, cfg.password)
     r = c.post("/login", data={"name": name, "password": cfg.password}, headers=O, follow_redirects=False)
     assert r.status_code == 303 and "error" not in r.headers["location"]
     return c
@@ -65,8 +70,8 @@ def test_safe_next_rejects_tricks(bad):
 def test_bare_host_in_trusted_origins_does_not_trust_empty_origin(tmp_path):
     cfg = Config(data_dir=tmp_path, secret_key=SECRET, password="pw", trusted_origins=["vunscan.corp.example"])
     c = TestClient(create_app(cfg))
-    assert c.post("/login", data={"name": "a", "password": "pw"}, follow_redirects=False).status_code == 403
-    r = c.post("/login", data={"name": "a", "password": "pw"}, headers={"origin": "https://vunscan.corp.example"},
+    assert c.post("/login", data={"name": "admin", "password": "pw"}, follow_redirects=False).status_code == 403
+    r = c.post("/login", data={"name": "admin", "password": "pw"}, headers={"origin": "https://vunscan.corp.example"},
                follow_redirects=False)
     assert r.status_code == 303
 
@@ -279,3 +284,37 @@ def test_findings_can_be_filtered_by_how_sure_the_match_is(env):
     only = c.get("/findings?match=version_unknown").text
     assert 'cell-title">unknown' in only and 'cell-title">ps' not in only
     assert c.get("/findings?match=check").status_code == 200
+
+
+def test_upgrade_adds_new_preset_keywords_once(tmp_path):
+    database = dbm.Database(tmp_path / "v.db")
+    with database.connect() as c:
+        c.execute("PRAGMA user_version = 0")   # a database from before the keywords existed
+        c.execute("""INSERT INTO assets (name, preset, keywords, created_at, updated_at)
+                     VALUES ('mds', 'cisco-mds', '["cisco nx-os", "my own"]', 'x', 'x')""")
+    database = dbm.Database(tmp_path / "v.db")
+    with database.connect() as c:
+        kws = json.loads(c.execute("SELECT keywords FROM assets").fetchone()[0])
+        assert kws == ["cisco nx-os", "my own", "Cisco MDS 9000"]       # kept, no duplicate, added
+        c.execute("UPDATE assets SET keywords='[]'")                     # someone removes them on purpose
+    dbm.Database(tmp_path / "v.db")
+    with database.connect() as c:
+        assert c.execute("SELECT keywords FROM assets").fetchone()[0] == "[]"   # stays removed
+
+
+def test_inventory_review_flags_unchecked_versions(env):
+    cfg, database = env
+    old = _add(database, "old mds", ["o:cisco:nx-os"], "9.4(2)")
+    new = _add(database, "new mds", ["o:cisco:nx-os"], "9.4(2)")
+    with database.connect() as c:
+        c.execute("UPDATE assets SET verified_at='2020-01-01T00:00:00+00:00' WHERE id=?", (old,))
+        assert c.execute("SELECT verified_at FROM assets WHERE id=?", (new,)).fetchone()[0]   # set on insert
+    c = _client(cfg)
+    page = c.get("/assets").text
+    assert "1 asset group has not been checked" in page and "check version" in page
+    assert "new mds" not in c.get("/assets?unchecked=1").text
+    r = c.post(f"/assets/{old}/checked", headers=O, follow_redirects=False)
+    assert r.status_code == 303 and "not been checked" not in c.get("/assets").text
+    c.post(f"/assets/{new}", data={"name": "new mds", "identifiers": "o:cisco:nx-os", "version": "9.4(3)"}, headers=O)
+    with database.connect() as conn:   # an edit counts as a check too (trigger)
+        assert conn.execute("SELECT verified_at >= updated_at FROM assets WHERE id=?", (new,)).fetchone()[0] == 1

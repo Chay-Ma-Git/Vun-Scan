@@ -30,13 +30,13 @@
   <div class="table-wrap scroll">
   <table class="data" id="findings-table">
     <thead><tr>
-      <th class="check"><input type="checkbox" id="sel-all" aria-label="Select all"></th>
+      {% if can_edit %}<th class="check"><input type="checkbox" id="sel-all" aria-label="Select all"></th>{% endif %}
       <th>Severity</th><th>CVE</th><th>Asset Group</th><th class="p2">Running → Fixed In</th><th>Status</th><th class="p2">Due</th>
     </tr></thead>
     <tbody>
     {% for f in rows %}
       <tr data-href="/findings/{{ f.id }}?back={{ here }}">
-        <td data-stop><input type="checkbox" class="sel" value="{{ f.id }}" aria-label="Select {{ f.cve_id }} on {{ f.asset }}"></td>
+        {% if can_edit %}<td data-stop><input type="checkbox" class="sel" value="{{ f.id }}" aria-label="Select {{ f.cve_id }} on {{ f.asset }}"></td>{% endif %}
         <td class="nowrap">{{ sevm(f.severity, f.cvss_score) }}</td>
         <td><a class="cve" href="/findings/{{ f.id }}?back={{ here }}">{{ f.cve_id }}</a>{% if f.kev or (f.epss and f.epss >= 0.1) %}<div class="hstack mt-1">{% if f.kev %}<span class="badge kev" title="CISA Known Exploited Vulnerability">KEV</span>{% endif %}{% if f.epss and f.epss >= 0.1 %}<span class="badge bad" title="EPSS: probability of exploitation in the next 30 days">EPSS {{ '%.0f'|format(f.epss*100) }}%</span>{% endif %}</div>{% endif %}</td>
         <td class="col-main"><div class="cell-title">{{ f.asset }}{% if f.quantity > 1 %} <span class="faint">×{{ f.quantity }}</span>{% endif %}{% if f.confidence != 'confirmed' %} <span class="badge warn" title="How sure the match is - open for details">{{ CONF[f.confidence] }}</span>{% endif %}</div><div class="cell-sub">{{ f.description }}</div></td>
@@ -52,10 +52,10 @@
   {% endif %}
 </section>
 
-<div class="bulk" id="bulk" role="region" aria-label="Bulk update">
+{% if can_edit %}<div class="bulk" id="bulk" role="region" aria-label="Bulk update">
   <strong id="bulk-n">0 selected</strong>
   <select id="bulk-status" aria-label="New status">{% for k, s in STATUSES.items() %}<option value="{{ k }}">{{ s.label }}</option>{% endfor %}</select>
   <button class="btn sm primary" id="bulk-go" type="button">Update…</button>
   <button class="btn sm plain" id="bulk-clear" type="button">Clear</button>
-</div>
+</div>{% endif %}
 {% endblock %}

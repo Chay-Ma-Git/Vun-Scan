@@ -258,7 +258,7 @@ def test_files_resaved_by_a_spreadsheet_app(database, tmp_path):
 @pytest.fixture
 def client(tmp_path):
     c = TestClient(create_app(Config(data_dir=tmp_path, secret_key="x" * 40, password="pw")))
-    c.post("/login", data={"name": "Ana", "password": "pw"}, headers=O, follow_redirects=False)
+    c.post("/login", data={"name": "admin", "password": "pw"}, headers=O, follow_redirects=False)
     return c
 
 

@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% from "_macros.html" import icon %}
+{% block title %}Your account{% endblock %}
+{% block content %}
+<div class="page-head"><div><div class="eyebrow"><b>$</b> vunscan whoami</div><h1>{{ user }}</h1><p>{% if role == 'editor' %}Editor: you can change everything, including who has access.{% else %}Viewer: you can see everything but not change it.{% endif %}</p></div></div>
+{% if done %}<div class="banner ok" role="status">{{ icon('check') }}Password changed. You are still signed in here; other browsers have to sign in again.</div>{% endif %}
+{% if error %}<div class="banner err" role="alert">{{ icon('alert') }}<div>{{ error }}</div></div>{% endif %}
+{% if me %}
+<form method="post" action="/account/password" class="card narrow"><div class="card-head"><h2>Change password</h2></div><div class="card-body">
+  <div class="field"><label for="cur">Current password</label><input id="cur" type="password" name="current" autocomplete="current-password" required></div>
+  <div class="field"><label for="new">New password</label><input id="new" type="password" name="new" autocomplete="new-password" minlength="10" required aria-describedby="new-hint"><p class="small muted mt-1 mb-0" id="new-hint">At least 10 characters. A short sentence is easy to remember.</p></div>
+  <div class="field"><label for="confirm">New password again</label><input id="confirm" type="password" name="confirm" autocomplete="new-password" minlength="10" required></div>
+  <button class="btn primary">Change Password</button>
+</div></form>
+{% else %}
+<section class="card"><div class="card-body"><p class="mb-0">Demo mode (<span class="mono">open_access = true</span>): there are no accounts or passwords.</p></div></section>
+{% endif %}
+{% endblock %}

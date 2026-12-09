@@ -148,13 +148,14 @@ Copy the repository folder to the server, open **PowerShell as Administrator** i
 .\scripts\install-windows.ps1 -InstallDir C:\VunScan -Port 8080 -ScanTimes 06:30,14:30
 ```
 
-It prints a **UI password** once at the end: copy it now (it is also in `config.toml`). Or choose your own with `-UiPassword`.
+It prints the **first sign-in** once at the end: name `admin` and a password (also in `config.toml`). Copy it now, or choose your own with `-UiPassword`.
 
 What the installer does:
 
 - creates `C:\VunScan` and locks it down **before** copying files in: owner Administrators, full control for SYSTEM and Administrators, read-only for the service account, write access only to `data\` and `logs\`
 - creates a Python virtual environment in `C:\VunScan\.venv` and installs the packages with `pip --require-hashes`, so every package is checked against the SHA-256 in `requirements.txt`
-- writes `config.toml` with a random cookie-signing key and the UI password (it never overwrites an existing one)
+- writes `config.toml` with a random cookie-signing key and the first `admin` password (it never overwrites an existing one)
+- puts `vunscan.cmd` in the folder, so server commands work from any folder: `C:\VunScan\vunscan check`
 - registers two **Scheduled Tasks** under `\VunScan\`, run as the built-in low-privilege **NETWORK SERVICE** account (not SYSTEM):
   - `VunScan Web`: the dashboard. It starts at boot and restarts within a minute if it stops.
   - `VunScan Scan`: `python -m vunscan scan`, daily at each `-ScanTimes` entry. *Last Run Result* 0 = ok, 1 = scan failed, 2 = another scan was already running, 3 = scan ok but email failed.
@@ -191,7 +192,12 @@ Every line should say OK. If NVD, KEV or EPSS fails, the proxy or firewall is bl
 
 ### 4. Sign in and follow "Get started"
 
-Open `http://<server>:8080` in a browser, enter your name (it goes in the audit trail) and the UI password. The Overview shows a four-step checklist:
+Open `http://<server>:8080` in a browser and sign in as `admin` with the password from the installer. Then:
+
+- **People** (sidebar): add everyone who needs access, each with their own name. VunScan makes up a password and shows it once; pass it on. **Editors** can change everything. **Viewers** (for example, the client's staff) can see everything and change nothing.
+- **Your name** (bottom of the sidebar): change your own password. Rename yourself by adding an account with your real name, signing in with it, and turning `admin` off.
+
+The Overview shows a four-step checklist:
 
 1. **Add your inventory.** **Inventory › Import…** takes your Excel workbook (`.xlsx`) or a CSV and shows what will happen to every row before anything is saved. **Download the Excel template** there gives the columns and a help sheet. Details, including how Excel's number and date quirks are handled: [docs/IMPORT.md](docs/IMPORT.md).
 2. **Fill in firmware versions.** Without a version, matches stay "version unknown". Fill the version column in Excel and import again: rows update in place, nothing is duplicated.
@@ -205,7 +211,7 @@ VunScan cannot email you if the server itself is off, so let your monitoring wat
 ### Backup, upgrade, uninstall
 
 - **Backup:** the first scan each day writes a checked, consistent copy of the database to `C:\VunScan\data\backups\` and keeps the last 14 (`backup_dir`, `backup_keep` in `config.toml`). Run `python -m vunscan backup` for one now. These copies are on the same disk, so also copy that folder and `config.toml` off the server with your usual file backup. To restore, stop **VunScan Web**, copy a backup over `data\vunscan.db`, and start it again.
-- **Upgrade:** copy the new version's folder to the server and run the same installer command again. It stops the running tasks, replaces the program files, keeps `config.toml` and `data\`, and starts the web task again.
+- **Upgrade:** copy the new version's folder to the server and run the same installer command again. It stops the running tasks, replaces the program files, keeps `config.toml` and `data\`, and starts the web task again. *Upgrading from the shared-password version:* the old team password becomes the password of a new `admin` account; sign in as `admin` and add everyone on the People page.
 - **Uninstall:** `.\scripts\uninstall-windows.ps1` (as Administrator) removes the tasks and the firewall rule and keeps your data.
 
 ### If something is wrong
@@ -217,7 +223,8 @@ VunScan cannot email you if the server itself is off, so let your monitoring wat
 | "Email is not being sent" message | Settings › **Send Test Email** shows the SMTP error. Check `smtp_host`, port, and whether the relay accepts mail from this server. |
 | Findings say "version unknown" | Add the version for that asset group (Inventory, or import again). |
 | Scans don't run on schedule | Task Scheduler › **VunScan Scan** › *Last Run Result* and *History*. The server must be on at the scan times; missed runs start when it comes back. |
-| Forgot the UI password | It is `password` under `[app]` in `config.toml`. Changing it signs everyone out. |
+| Someone forgot their password | An editor opens **People › Reset Password** and passes on the new one. |
+| Nobody can sign in (every editor locked out) | On the server, as an administrator: `C:\VunScan\vunscan user reset-password admin` (or any account name; `C:\VunScan\vunscan user list` shows them). It prints which database it changed, turns the account back on if it was off, and signs that account out everywhere. Add `--generate` to have it make up the password. |
 
 ## Inventory
 
@@ -240,14 +247,26 @@ Group identical devices into one row (same model and same firmware), with a quan
 
 The CPE names come from NVD's dictionary. Use **Find CPE** on the asset form to search NVD live and verify or add identifiers, for example for NVIDIA products: GPU driver, vGPU, BlueField and DGX each have their own identifier.
 
+**Keep versions current.** Every row shows when its version was last confirmed. Editing a row, importing it again, or **Still Accurate** on its page counts as a check. Rows nobody has checked for `review_days` (default 180) get a **check version** badge, and Inventory says how many there are. A stale version is the most common source of wrong findings, in any tool.
+
 **Accuracy tips:** add the hardware identifier wherever a preset offers one. For VMware, record the *update* (`update3e`), not just `8.0`. For Windows, record the full build including the revision number.
 
 ## Configuration
 
-See [`config.example.toml`](config.example.toml). Main settings: SMTP (`smtp_host`, `starttls`/`ssl`, optional login), `send_when = "new" | "always"`, `min_severity`, per-severity SLA days, optional Cisco openVuln credentials (`cisco_client_id`/`cisco_client_secret`), `proxy`, `ca_bundle` (for TLS-inspecting proxies), and the shared UI `password`. The app **refuses to start** with the placeholder `secret_key` or without a sign-in method. There are two:
+See [`config.example.toml`](config.example.toml). Main settings: SMTP (`smtp_host`, `starttls`/`ssl`, optional login), `send_when = "new" | "always"`, `min_severity`, per-severity SLA days, optional Cisco openVuln credentials (`cisco_client_id`/`cisco_client_secret`), `proxy`, `ca_bundle` (for TLS-inspecting proxies), `review_days`, and HTTPS (below). The app **refuses to start** with the placeholder `secret_key`, or when there is no account and no first `password` to create one from.
 
-- **Shared password** (default): people enter the team password and their name, which goes in the audit trail.
-- **Windows sign-in through IIS** (`trusted_user_header`): IIS signs people in with their Windows account, and that account is recorded. Nobody types a name, so nobody can act under someone else's. IIS also provides HTTPS. Setup and a test to run first: [docs/WINDOWS-SIGN-IN.md](docs/WINDOWS-SIGN-IN.md).
+**Who can reach it:** with `host = "0.0.0.0"`, anyone on the network who can reach the server's port sees the sign-in page; the installer opens the port for the Windows **domain** network profile only. Nothing is reachable from the internet unless your network routes it there.
+
+**Sign-in:** everyone has their own account (People page). Passwords are stored only as salted scrypt hashes. Locked out: `vunscan user reset-password <name>` on the server, see [If something is wrong](#if-something-is-wrong). Why not Windows/AD sign-in: it would need IIS in front with extra modules (stock IIS URL Rewrite runs before Windows authentication, so it cannot pass the user on), it would leave out people who are not in your domain (such as a client's staff), and AD would own the passwords, so you could not reset access from the server.
+
+### HTTPS
+
+Without HTTPS, passwords and findings cross your network unencrypted. To turn it on:
+
+1. Get a certificate for the name people type (for example `vunscan.corp.local`) from your internal certificate authority (AD CS): on the server, **certlm.msc › Personal › Certificates › All Tasks › Request New Certificate**, *Web Server* template (or ask whoever runs your CA). Domain-joined PCs already trust it. A client's laptop that is not in your domain shows a warning until it trusts your CA.
+2. Export it **with the private key** as a `.pfx` with a password (**All Tasks › Export**), and save it in `C:\VunScan\certs\`.
+3. In `config.toml` under `[app]`: `tls_cert = 'C:\VunScan\certs\vunscan.pfx'`, `tls_password = "…"` (or the environment variable `VUNSCAN_TLS_PASSWORD`), and change `base_url` to `https://…`. PEM files work too: `tls_cert` + `tls_key`.
+4. Restart **VunScan Web**. Sign-in cookies are then marked `Secure`. Certificates expire (often after a year or two): put the renewal date in your calendar, then repeat steps 1–2 and restart.
 
 ## Security
 
@@ -257,14 +276,15 @@ Built to pass a client security review. The full component list and licenses are
 |---|---|
 | Supply chain | Exact versions with SHA-256 hashes (`pip --require-hashes`). `pip-audit` found no known vulnerabilities at release. All licenses are permissive (MIT / BSD / Apache-2.0 / PSF / MPL-2.0 / OFL). |
 | Telemetry | None. FastAPI's OpenTelemetry hooks are switched off in code. There are no CDNs, analytics or web fonts from the internet. |
-| Sign-in | Either Windows sign-in through IIS (the Windows account is recorded; the app then listens on 127.0.0.1 only and refuses to start otherwise), or a shared password plus a typed name. Password mode: 5 wrong passwords from one address lock it out for 15 minutes, and 30 from all addresses together hold back every address that has failed. The cookie is HMAC-SHA256 signed over the name *and the sign-in time*, so it expires after 7 days on the server, not only in the browser. HttpOnly, SameSite=Lax, `Secure` when `base_url` is https. Changing the password signs everyone out. |
+| Sign-in | Named accounts with salted scrypt password hashes (Python standard library). Editor and viewer roles, enforced on the server for every request, not only by hiding buttons. A wrong name and a wrong password give the same answer and take the same time. 5 wrong passwords from one address lock it out for 15 minutes, and 30 from all addresses together hold back every address that has failed. The cookie is HMAC-SHA256 signed over the account, the sign-in time and the account's password hash: it expires after 7 days on the server, and a password change, reset or turned-off account signs that person out everywhere. HttpOnly, SameSite=Lax, `Secure` with HTTPS. Generated passwords are shown once and never put in a URL, log or email. Recovery needs administrator access to the server. |
 | CSRF | Every POST/DELETE must carry an `Origin`/`Referer` from this app. Sign-out is a POST. |
 | XSS / clickjacking | Jinja autoescaping, a strict Content-Security-Policy (`script-src 'self'; style-src 'self'`, no inline scripts or styles), `frame-ancestors 'none'`, `nosniff`. Links from feeds and NVD are limited to http(s). |
 | SSRF | Feed URLs must be public `https://`. Every redirect hop is re-checked, and private, loopback, link-local and reserved addresses are refused. Fetches are capped at 8 MB, and errors are not echoed back. |
 | XML | Feeds with a DOCTYPE or entity declaration are rejected. ElementTree never resolves external entities. |
 | Exports | CSV cells starting with `= + - @` are prefixed with `'`, so they can't run as formulas in Excel. |
 | Host | Runs as NETWORK SERVICE with write access only to `data\` and `logs\`. The firewall rule covers the Domain profile only. |
-| Not yet | Roles (for example, only named approvers may accept a risk). HTTPS comes from IIS in front (see Windows sign-in), not from the app itself. |
+| HTTPS | Built in (`tls_cert`), off until you add a certificate. See [HTTPS](#https). |
+| Not yet | Finer roles (for example, only named approvers may accept a risk). No multi-factor sign-in and no AD/SSO. |
 
 This product uses the NVD API but is not endorsed or certified by the NVD.
 
@@ -293,7 +313,7 @@ VunScan borrows the matching approach from Dependency-Track, the "watch a vendor
 
 ## Roadmap ideas
 
-- **Roles.** Windows sign-in is available (docs/WINDOWS-SIGN-IN.md). Next: roles from AD groups, so that only named approvers can set *risk accepted*.
+- **Approver role:** only named people may set *risk accepted*.
 - End-of-life dates from endoflife.date
 - Microsoft Teams webhook for alerts
 - Per-team email routing based on asset owner

@@ -3,16 +3,22 @@
 [app]
 name = "VunScan"
 base_url = "http://vunscan.corp.local:8080"   # used for links in emails
-host = "0.0.0.0"
+host = "0.0.0.0"                               # 0.0.0.0 = reachable from the network (the installer opens the port for the domain network only)
 port = 8080
 data_dir = "data"                              # SQLite database lives here
 # backup_dir = "data/backups"                  # a consistent copy is written here by the first scan each day
 # backup_keep = 14                             # number of daily copies kept. Copy this folder off the server too.
 secret_key = "CHANGE-ME-to-a-long-random-string"   # 32+ random chars; the installer generates one. Required.
-password = ""                                  # shared team password for the UI. Required unless open_access = true.
-# Windows sign-in (IIS in front, see docs/WINDOWS-SIGN-IN.md). Then set host = "127.0.0.1" and leave password empty:
-# trusted_user_header = "X-Remote-User"
-# open_access = true                           # demo / lab only: no sign-in check at all
+password = ""                                  # first sign-in: the first start creates the account "admin" with this password.
+# After that, people and passwords are managed on the People page (or `python -m vunscan user ...` on this server),
+# and this line is no longer used. Locked out? On this server:  python -m vunscan user reset-password admin
+# open_access = true                           # demo / lab only: no accounts, anyone who types a name can change anything
+# HTTPS (recommended): a certificate for this server's name, e.g. from your internal CA (AD CS). Either a .pfx
+# exported with its private key, or PEM files. Then use https:// in base_url. See README > HTTPS.
+# tls_cert = 'C:\VunScan\certs\vunscan.pfx'
+# tls_password = ""                            # the .pfx password (or set VUNSCAN_TLS_PASSWORD)
+# tls_key = ""                                 # only for PEM: the private key file
+# review_days = 180                            # flag inventory rows whose version nobody has confirmed for this long
 # trusted_origins = ["https://vunscan.corp.local"]   # extra public URL(s) when behind IIS / a reverse proxy
 
 [scan]

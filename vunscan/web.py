@@ -12,7 +12,7 @@ import time
 
 import httpx
 import threading
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -21,7 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import __version__, catalog, cpe, db as dbm, health as healthmod, importer, notifier, presets
+from . import __version__, accounts, branding, catalog, cpe, db as dbm, health as healthmod, importer, notifier, presets, selfcheck
 from .config import Config, load
 from .scanner import Scanner, ScanError, asset_identities
 from .security import SECURITY_HEADERS, WEAK_SECRETS, UnsafeURL, csv_cell, redact_url, safe_next, safe_url
@@ -96,15 +96,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     if cfg.secret_key in WEAK_SECRETS or len(cfg.secret_key) < 32:
         raise SystemExit("config.toml: [app] secret_key must be a random string of 32+ characters "
                          "(the Windows installer generates one).")
-    header_mode = bool(cfg.trusted_user_header)
-    if header_mode and cfg.host not in ("127.0.0.1", "::1", "localhost"):
-        # Anyone who could reach the app directly could type any name into that header.
-        raise SystemExit(f"config.toml: trusted_user_header is set, so [app] host must be \"127.0.0.1\" (now \"{cfg.host}\"): "
-                         "only IIS on this server may talk to VunScan, or anyone could claim any name.")
-    if not cfg.password and not cfg.open_access and not header_mode:
-        raise SystemExit("config.toml: set [app] password (shared UI password), or set open_access = true "
-                         "if the server is protected some other way (e.g. IIS Windows Authentication).")
     database = dbm.Database(cfg.db_path)
+    with database.connect() as c:
+        if accounts.seed(c, cfg.password):   # first start / upgrade from the shared password
+            print("Created the sign-in account 'admin' with the password from config.toml.", flush=True)
+        has_accounts = c.execute("SELECT 1 FROM users WHERE active=1").fetchone() is not None
+    if not has_accounts and not cfg.open_access:
+        raise SystemExit("No sign-in accounts yet. On this server run:  python -m vunscan user add <your name>\n"
+                         "(or set [app] password in config.toml: the first start then creates an 'admin' account with it).")
     # Telemetry: FastAPI's built-in OpenTelemetry hooks are switched off explicitly, so the
     # app never exports traces/metrics even if OTEL_* / FASTAPI_OTEL_* variables are set.
     app = FastAPI(title=cfg.app_name, docs_url=None, redoc_url=None, openapi_url=None,
@@ -113,7 +112,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=HERE / "templates")
     tpl.env.globals.update(cfg=cfg, STATUSES=STATUSES, SEVERITIES=SEVERITIES, CATEGORIES=CATEGORIES,
-                           CONF=cpe.CONFIDENCE_LABELS, version=__version__, PART_LABELS=cpe.PART_LABELS)
+                           CONF=cpe.CONFIDENCE_LABELS, version=__version__, PART_LABELS=cpe.PART_LABELS,
+                           built_by=branding.built_by())
     tpl.env.filters["ago"] = _ago
     tpl.env.filters["d"] = lambda v: (v or "")[:10]
     tpl.env.filters["loads"] = dbm.loads
@@ -122,39 +122,48 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     tpl.env.globals["qs"] = lambda params, **kw: urlencode({k: v for k, v in {**params, **kw}.items() if v not in (None, "")})
     state = {"scan_thread": None}
 
-    # ---------- auth: optional shared password, always a name for the audit trail ----------
-    def sign(name: str, issued: int | None = None) -> str:
-        # The password is part of the key, so changing it signs everyone out. The issue time is signed
-        # too, so a copied cookie stops working after SESSION_SECONDS whatever the browser does.
-        issued = int(time.time()) if issued is None else issued
-        key = hashlib.sha256(f"{cfg.secret_key}\0{cfg.password}".encode()).digest()
-        sig = hmac.new(key, f"{name}|{issued}".encode(), hashlib.sha256).hexdigest()
-        return f"{name}|{issued}|{sig}"
+    # ---------- auth: named accounts (accounts.py); open_access = demo only ----------
+    def _key(pw_hash: str) -> bytes:
+        # The password hash is part of the key, so a password change or reset signs that person out everywhere.
+        return hashlib.sha256(f"{cfg.secret_key}\0{pw_hash}".encode()).digest()
 
-    def current_user(request: Request) -> str | None:
+    def sign(uid: str, pw_hash: str, issued: int | None = None) -> str:
+        # The issue time is signed too, so a copied cookie stops working after SESSION_SECONDS.
+        issued = int(time.time()) if issued is None else issued
+        sig = hmac.new(_key(pw_hash), f"{uid}|{issued}".encode(), hashlib.sha256).hexdigest()
+        return f"{uid}|{issued}|{sig}"
+
+    def current_user(request: Request) -> tuple[str, str] | None:
+        """(name, role) of the signed-in person, or None."""
         raw = request.cookies.get(COOKIE, "")
         parts = raw.rsplit("|", 2)
         if len(parts) != 3 or not parts[0] or not parts[1].isdigit():
             return None
-        name, issued = parts[0], int(parts[1])
-        if not hmac.compare_digest(sign(name, issued).encode(), raw.encode()):   # bytes: str compare rejects non-ASCII
+        uid, issued = parts[0], int(parts[1])
+        if not -300 < time.time() - issued < SESSION_SECONDS:   # 5 min of clock skew allowed
             return None
-        age = time.time() - issued
-        return name if -300 < age < SESSION_SECONDS else None   # 5 min of clock skew allowed
+        if uid.startswith("~"):   # open_access (demo): a typed name, no account
+            ok = cfg.open_access and hmac.compare_digest(sign(uid, "", issued).encode(), raw.encode())
+            return (uid[1:], "editor") if ok else None
+        if not uid.isdigit():
+            return None
+        with database.connect() as c:
+            u = c.execute("SELECT name, role, pw_hash, active FROM users WHERE id=?", (int(uid),)).fetchone()
+        if not u or not u["active"] or not hmac.compare_digest(sign(uid, u["pw_hash"], issued).encode(), raw.encode()):
+            return None
+        return u["name"], u["role"]
 
     throttle = LoginThrottle()
 
-    def windows_user(request: Request) -> str | None:
-        """The Windows account IIS signed in (e.g. CORP\\jdoe). Trusted only because the app then listens on
-        127.0.0.1, so every request comes through IIS, which overwrites whatever the browser sent."""
-        v = (request.headers.get(cfg.trusted_user_header) or "").strip()
-        if not v or len(v) > 120 or any(ord(ch) < 0x20 or ch == "|" for ch in v):
-            return None
-        return v
+    def set_session(resp, uid: str, pw_hash: str):
+        resp.set_cookie(COOKIE, sign(uid, pw_hash), httponly=True, samesite="lax", max_age=SESSION_SECONDS,
+                        secure=cfg.base_url.startswith("https://") or bool(cfg.tls_cert))
+        return resp
 
     # "https://host:8443" or a bare "host:8443"; never the empty string (that would trust requests with no Origin).
     trusted = {(urlsplit(o).netloc or o.split("/")[0]).lower() for o in [cfg.base_url, *cfg.trusted_origins] if o}
     trusted.discard("")
+    VIEWER_MAY_POST = {"/logout", "/account/password"}
 
     @app.middleware("http")
     async def require_login(request: Request, call_next):
@@ -164,23 +173,19 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             src = request.headers.get("origin") or request.headers.get("referer") or ""
             if urlsplit(src).netloc.lower() not in trusted | {request.url.netloc.lower()}:
                 return PlainTextResponse("Cross-site request refused", status_code=403)
-        if path.startswith("/static") or path == "/healthz" or (path == "/login" and not header_mode):
+        if path.startswith("/static") or path in ("/healthz", "/login"):
             return await call_next(request)
-        if header_mode:
-            user = windows_user(request)
-            if not user:
-                return PlainTextResponse(
-                    f"Windows sign-in did not reach {cfg.app_name}: the {cfg.trusted_user_header} header is missing or empty.\n"
-                    "Open VunScan through its IIS address, not the server's port directly. If you did, the IIS rewrite rule "
-                    "is not passing the user on: see docs/WINDOWS-SIGN-IN.md.", status_code=401)
-            request.state.user = user
-            return await call_next(request)
-        user = current_user(request)
-        if not user:
+        who = current_user(request)
+        if not who:
             if path.startswith("/api/"):
                 return JSONResponse({"error": "not signed in"}, status_code=401)
             return RedirectResponse("/login?" + urlencode({"next": str(request.url.path)}), status_code=303)
-        request.state.user = user
+        request.state.user, request.state.role = who
+        if who[1] != "editor" and request.method not in ("GET", "HEAD", "OPTIONS") and path not in VIEWER_MAY_POST:
+            msg = "Your account can view VunScan but not change it. Ask an editor."
+            if path.startswith("/api/"):
+                return JSONResponse({"error": msg}, status_code=403)
+            return PlainTextResponse(msg, status_code=403)
         return await call_next(request)
 
     @app.middleware("http")
@@ -199,7 +204,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         with database.connect() as c:
             new_count = c.execute("SELECT COUNT(*) FROM findings WHERE status='new'").fetchone()[0]
         running = state["scan_thread"] is not None and state["scan_thread"].is_alive()
-        return tpl.TemplateResponse(request, name, {"user": getattr(request.state, "user", None), "last_scan": last,
+        role = getattr(request.state, "role", "")
+        return tpl.TemplateResponse(request, name, {"user": getattr(request.state, "user", None), "role": role,
+                                                    "can_edit": role == "editor", "last_scan": last,
                                                     "stale": stale, "health": h, "running": running, "nav_new": new_count,
                                                     "path": request.url.path, "today": dbm.today(), **ctx})
 
@@ -213,44 +220,114 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return JSONResponse(body, status_code=200 if h["ok"] else 503, headers={"Cache-Control": "no-store"})
 
     @app.get("/login", response_class=HTMLResponse)
-    def login_page(request: Request, next: str = "/", error: str = ""):
-        if header_mode:   # Windows signs people in; there is nothing to type
-            return RedirectResponse(safe_next(next), status_code=303)
-        return tpl.TemplateResponse(request, "login.html", {"next": safe_next(next), "error": error, "need_password": bool(cfg.password)})
+    def login_page(request: Request, next: str = "/", error: str = "", name: str = ""):
+        return tpl.TemplateResponse(request, "login.html", {"next": safe_next(next), "error": error, "name": name[:60],
+                                                            "need_password": not cfg.open_access})
 
     @app.post("/login")
     def login(request: Request, name: str = Form(...), password: str = Form(""), next: str = Form("/")):
-        if header_mode:
-            return RedirectResponse(safe_next(next), status_code=303)
         name = name.strip()[:60].replace("|", "")
+        back = {"next": next, "name": name}
         if not name:
-            return RedirectResponse("/login?error=Enter+your+name", status_code=303)
-        client = request.client.host if request.client else "?"
-        if cfg.password:
-            wait = throttle.wait(client)
-            if wait:
-                minutes = max(1, round(wait / 60))
-                return RedirectResponse("/login?" + urlencode({"error": f"Too many wrong passwords. Try again in {minutes} "
-                                                               f"minute{'s' if minutes != 1 else ''}.", "next": next}), status_code=303)
-            if not hmac.compare_digest(password.encode(), cfg.password.encode()):
-                throttle.failed(client)
-                return RedirectResponse("/login?error=Wrong+password&" + urlencode({"next": next}), status_code=303)
-            throttle.succeeded(client)
+            return RedirectResponse("/login?" + urlencode({"error": "Enter your username", **back}), status_code=303)
         resp = RedirectResponse(safe_next(next), status_code=303)
-        resp.set_cookie(COOKIE, sign(name), httponly=True, samesite="lax", max_age=SESSION_SECONDS,
-                        secure=cfg.base_url.startswith("https://"))
-        return resp
+        if cfg.open_access:   # demo / lab: no accounts, a typed name only
+            return set_session(resp, "~" + name, "")
+        client = request.client.host if request.client else "?"
+        wait = throttle.wait(client)
+        if wait:
+            minutes = max(1, round(wait / 60))
+            return RedirectResponse("/login?" + urlencode({"error": f"Too many wrong passwords. Try again in {minutes} "
+                                                           f"minute{'s' if minutes != 1 else ''}.", **back}), status_code=303)
+        with database.connect() as c:
+            u = accounts.authenticate(c, name, password)
+        if not u:
+            throttle.failed(client)
+            return RedirectResponse("/login?" + urlencode({"error": "Wrong name or password", **back}), status_code=303)
+        throttle.succeeded(client)
+        return set_session(resp, str(u["id"]), u["pw_hash"])
 
     @app.get("/api/whoami")
     def whoami(request: Request):
-        """Who the app thinks you are: used to verify Windows sign-in (docs/WINDOWS-SIGN-IN.md)."""
-        return {"user": request.state.user, "via": "windows" if header_mode else "password"}
+        return {"user": request.state.user, "role": request.state.role}
 
     @app.post("/logout")
     def logout():
         resp = RedirectResponse("/login", status_code=303)
         resp.delete_cookie(COOKIE)
         return resp
+
+    # ---------- your account ----------
+    @app.get("/account", response_class=HTMLResponse)
+    def account_page(request: Request, done: str = "", error: str = ""):
+        with database.connect() as c:
+            me = accounts.find(c, request.state.user)
+        return render(request, "account.html", me=me, done=done, error=error)
+
+    @app.post("/account/password")
+    def change_password(request: Request, current: str = Form(""), new: str = Form(""), confirm: str = Form("")):
+        def fail(msg):
+            return RedirectResponse("/account?" + urlencode({"error": msg}), status_code=303)
+        if cfg.open_access:
+            return fail("Demo mode has no passwords")
+        with database.connect() as c:
+            if not accounts.authenticate(c, request.state.user, current):
+                return fail("Your current password is not right")
+            if new != confirm:
+                return fail("The two new passwords are different")
+            try:
+                accounts.set_password(c, request.state.user, new)
+            except accounts.AccountError as e:
+                return fail(str(e))
+            u = accounts.find(c, request.state.user)
+        # keep this browser signed in (the old cookie stopped working with the old password)
+        return set_session(RedirectResponse("/account?done=1", status_code=303), str(u["id"]), u["pw_hash"])
+
+    # ---------- people (editors only: the middleware refuses viewers' POSTs) ----------
+    def people_page(request: Request, **ctx):
+        with database.connect() as c:
+            people = accounts.all_users(c)
+        return render(request, "people.html", people=people, ROLES=accounts.ROLES, **ctx)
+
+    @app.get("/people", response_class=HTMLResponse)
+    def people(request: Request):
+        if request.state.role != "editor":
+            raise HTTPException(403, "Only editors manage people")
+        return people_page(request)
+
+    @app.post("/people", response_class=HTMLResponse)
+    def people_add(request: Request, name: str = Form(""), role: str = Form("viewer")):
+        pw = accounts.generate_password()
+        try:
+            with database.connect() as c:
+                u = accounts.add(c, name, pw, role)
+        except accounts.AccountError as e:
+            return people_page(request, error=str(e), form={"name": name, "role": role})
+        # Shown once, on this response only (never in a URL, log or email).
+        return people_page(request, issued={"name": u["name"], "password": pw, "new": True})
+
+    @app.post("/people/{uid:int}", response_class=HTMLResponse)
+    def people_change(request: Request, uid: int, action: str = Form(""), role: str = Form("")):
+        with database.connect() as c:
+            u = c.execute("SELECT name FROM users WHERE id=?", (uid,)).fetchone()
+            if not u:
+                raise HTTPException(404)
+            try:
+                if action == "reset":
+                    pw = accounts.generate_password()
+                    accounts.set_password(c, u["name"], pw)
+                    return people_page(request, issued={"name": u["name"], "password": pw})
+                if action == "role":
+                    accounts.set_role(c, u["name"], role)
+                elif action in ("disable", "enable"):
+                    if action == "disable" and u["name"].lower() == request.state.user.lower():
+                        raise accounts.AccountError("You can't turn off your own account")
+                    accounts.set_active(c, u["name"], action == "enable")
+                else:
+                    raise HTTPException(400)
+            except accounts.AccountError as e:
+                return people_page(request, error=str(e))
+        return RedirectResponse("/people", status_code=303)
 
     # ---------- dashboard ----------
     @app.get("/", response_class=HTMLResponse)
@@ -428,9 +505,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return {"ok": True, "updated": updated}
 
     # ---------- inventory ----------
+    def review_cutoff() -> str:
+        """Inventory rows last checked before this need a look (versions drift; see README > Inventory)."""
+        return (datetime.now(timezone.utc) - timedelta(days=cfg.review_days)).replace(microsecond=0).isoformat()
+
     @app.get("/assets", response_class=HTMLResponse)
-    def assets(request: Request, q: str = "", category: str = ""):
+    def assets(request: Request, q: str = "", category: str = "", unchecked: str = ""):
         o = ",".join("?" * len(OPEN))
+        cutoff = review_cutoff()
         with database.connect() as c:
             rows = c.execute(f"""SELECT a.*,
                        (SELECT COUNT(*) FROM findings f WHERE f.asset_id=a.id AND f.status IN ({o})) open_n,
@@ -438,9 +520,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                        (SELECT COUNT(*) FROM findings f JOIN cves ON cves.id=f.cve_id WHERE f.asset_id=a.id AND f.status IN ({o}) AND cves.kev=1) kev_n
                 FROM assets a WHERE (? = '' OR a.category = ?)
                   AND (? = '' OR a.name LIKE ? OR a.model LIKE ? OR a.vendor LIKE ? OR a.location LIKE ?)
+                  AND (? = '' OR (a.active = 1 AND COALESCE(a.verified_at, '') < ?))
                 ORDER BY a.category, a.vendor, a.model, a.name""",
-                (*OPEN, *OPEN, *OPEN, category, category, q, f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%")).fetchall()
-        return render(request, "assets.html", rows=rows, q=q, category=category)
+                (*OPEN, *OPEN, *OPEN, category, category, q, f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%",
+                 unchecked, cutoff)).fetchall()
+            unchecked_n = c.execute("SELECT COUNT(*) FROM assets WHERE active=1 AND preset != ? AND COALESCE(verified_at,'') < ?",
+                                    (selfcheck.PRESET_KEY, cutoff)).fetchone()[0]
+        return render(request, "assets.html", rows=rows, q=q, category=category, unchecked=unchecked,
+                      unchecked_n=unchecked_n, cutoff=cutoff)
 
     def asset_form(request: Request, asset=None, error: str = ""):
         prods = catalog.all_products(database)
@@ -449,6 +536,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.get("/assets/new", response_class=HTMLResponse)
     def asset_new(request: Request):
+        if request.state.role != "editor":
+            return RedirectResponse("/assets", status_code=303)
         return asset_form(request)
 
     @app.get("/assets/{aid:int}/edit", response_class=HTMLResponse)
@@ -458,6 +547,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if not a:
             raise HTTPException(404)
         return asset_form(request, a)
+
+    @app.post("/assets/{aid:int}/checked")
+    def asset_checked(aid: int):
+        """Someone confirmed the recorded version is still what runs."""
+        with database.connect() as c:
+            if not c.execute("UPDATE assets SET verified_at=? WHERE id=?", (dbm.now(), aid)).rowcount:
+                raise HTTPException(404)
+        return RedirectResponse(f"/assets/{aid}/edit?checked=1", status_code=303)
 
     def _clean_asset(form) -> dict:
         idents = []

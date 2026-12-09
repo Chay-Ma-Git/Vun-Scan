@@ -4,11 +4,14 @@
     python -m vunscan scan             # one scan; exit code 0 = ok, 1 = failed (for Task Scheduler)
     python -m vunscan import inv.csv   # bulk-load inventory
     python -m vunscan test-email       # send a sample digest
+    python -m vunscan user reset-password jdoe   # locked out? run this on the server as an administrator
 """
 from __future__ import annotations
 
 import argparse
+import getpass
 import sys
+import tempfile
 from pathlib import Path
 
 from . import __version__, db as dbm
@@ -30,15 +33,20 @@ def main(argv=None) -> int:
     sub.add_parser("test-email", help="send a sample digest to the configured recipients")
     sub.add_parser("check", help="check config, database and connectivity to the feeds")
     sub.add_parser("backup", help="write a consistent copy of the database to the backup folder now")
+    us = sub.add_parser("user", help="sign-in accounts: list, add, reset-password, role, disable, enable")
+    us.add_argument("action", choices=["list", "add", "reset-password", "role", "disable", "enable"])
+    us.add_argument("name", nargs="?", help="account name")
+    us.add_argument("--role", choices=["editor", "viewer"], help="for add (default editor) and role")
+    us.add_argument("--generate", action="store_true", help="make up a password and print it instead of asking for one")
     args = ap.parse_args(argv)
     cfg = load(args.config)
     database = dbm.Database(cfg.db_path)
 
     if args.cmd == "serve":
-        import uvicorn
-        from .web import create_app
-        uvicorn.run(create_app(cfg), host=cfg.host, port=cfg.port, log_level="info", server_header=False)
-        return 0
+        return serve(cfg)
+
+    if args.cmd == "user":
+        return user_command(cfg, database, args)
 
     if args.cmd == "scan":
         from .scanner import Scanner, ScanError
@@ -131,6 +139,97 @@ def main(argv=None) -> int:
                 ok = False
                 print(f"{name:9} FAILED: {e}")
         return 0 if ok else 1
+    return 0
+
+
+def serve(cfg) -> int:
+    import uvicorn
+    from .web import create_app
+    app = create_app(cfg)
+    kw = {"host": cfg.host, "port": cfg.port, "log_level": "info", "server_header": False}
+    if not cfg.tls_cert:
+        uvicorn.run(app, **kw)
+        return 0
+    from . import tls
+    with tempfile.TemporaryDirectory(dir=cfg.data_dir, prefix="tls-") as tmp:
+        try:
+            kw.update(tls.files(cfg.tls_cert, cfg.tls_key, cfg.tls_password, tmp))
+        except tls.TLSError as e:
+            raise SystemExit(f"config.toml [app] tls_cert: {e}") from e
+        config = uvicorn.Config(app, **kw)
+        config.load()   # reads the key into memory...
+    # ...so the temporary PEM copy of a .pfx key is already deleted while the server runs.
+    print(f"HTTPS on port {cfg.port} with {cfg.tls_cert}", flush=True)
+    uvicorn.Server(config).run()
+    return 0
+
+
+def _ask_password(generate: bool) -> str | None:
+    from . import accounts
+    if generate:
+        return accounts.generate_password()
+    for _ in range(3):
+        pw = getpass.getpass("New password (at least 10 characters, not shown): ")
+        if pw != getpass.getpass("Same password again: "):
+            print("The two passwords are different. Try again.", file=sys.stderr)
+            continue
+        try:
+            return accounts.check_password(pw)
+        except accounts.AccountError as e:
+            print(e, file=sys.stderr)
+    return None
+
+
+def user_command(cfg, database, args) -> int:
+    from . import accounts
+    # Print where we are working, so nobody resets an account in the wrong copy of VunScan.
+    print(f"Config:   {cfg.config_path}{'' if Path(cfg.config_path).exists() else '  (not found: using defaults)'}")
+    print(f"Database: {cfg.db_path}")
+    if args.action == "list":
+        with database.connect() as c:
+            rows = accounts.all_users(c)
+        if not rows:
+            print("No accounts yet. Add one:  python -m vunscan user add <name>")
+        for u in rows:
+            print(f"  {u['name']:<30} {u['role']:<7} {'on ' if u['active'] else 'off'}  last sign-in {u['last_login'] or 'never'}")
+        return 0
+    if not args.name:
+        print("ERROR: give the account name, e.g.  python -m vunscan user " + args.action + " jdoe", file=sys.stderr)
+        return 2
+    try:
+        with database.connect() as c:
+            if args.action == "add":
+                pw = _ask_password(args.generate)
+                if pw is None:
+                    return 1
+                u = accounts.add(c, args.name, pw, args.role or "editor")
+                print(f"Added {u['name']} ({u['role']}).")
+            elif args.action == "reset-password":
+                u = accounts.find(c, args.name)
+                if not u:
+                    raise accounts.AccountError(f"No account named '{args.name}'. "
+                                                "See them with:  python -m vunscan user list")
+                pw = _ask_password(args.generate)
+                if pw is None:
+                    return 1
+                accounts.set_password(c, args.name, pw)
+                if not u["active"]:   # locked out because the account was turned off: turn it back on
+                    accounts.set_active(c, args.name, True)
+                    print("The account was turned off; it is on again.")
+                print(f"New password set for {u['name']}. They are signed out everywhere.")
+            elif args.action == "role":
+                if not args.role:
+                    raise accounts.AccountError("Give the new role: --role editor  or  --role viewer")
+                accounts.set_role(c, args.name, args.role)
+                print(f"{args.name} is now {args.role}.")
+            else:
+                accounts.set_active(c, args.name, args.action == "enable")
+                print(f"{args.name} is {'on' if args.action == 'enable' else 'off'}.")
+    except accounts.AccountError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    if args.generate and args.action in ("add", "reset-password"):
+        print(f"Password: {pw}")
     return 0
 
 

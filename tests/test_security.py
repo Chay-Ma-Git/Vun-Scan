@@ -17,7 +17,7 @@ O = {"origin": "http://testserver"}
 @pytest.fixture
 def client(tmp_path):
     c = TestClient(create_app(Config(data_dir=tmp_path, secret_key=SECRET, password="pw")))
-    r = c.post("/login", data={"name": "Ana", "password": "pw"}, headers=O, follow_redirects=False)
+    r = c.post("/login", data={"name": "admin", "password": "pw"}, headers=O, follow_redirects=False)
     assert r.status_code == 303
     return c
 
@@ -33,9 +33,11 @@ def test_refuses_weak_config(tmp_path):
 def test_wrong_password_and_password_change_invalidate(tmp_path, client):
     r = client.post("/login", data={"name": "Bo", "password": "nope"}, headers=O, follow_redirects=False)
     assert "error" in r.headers["location"]
-    other = TestClient(create_app(Config(data_dir=tmp_path, secret_key=SECRET, password="new")))
-    other.cookies = client.cookies
-    assert other.get("/api/catalog").status_code == 401
+    assert client.get("/api/catalog").status_code == 200
+    from vunscan import accounts, db as dbm
+    with dbm.Database(tmp_path / "vunscan.db").connect() as c:
+        accounts.set_password(c, "admin", "a-new-password")   # e.g. reset from the server
+    assert client.get("/api/catalog").status_code == 401         # signed out everywhere
 
 
 def test_csrf_and_logout(client):
@@ -112,19 +114,3 @@ def test_throttle_total_limit_spares_clients_that_did_not_fail():
     assert th.wait("10.0.0.1") == 0      # and it all clears after the window
 
 
-def test_windows_sign_in_header_mode(tmp_path):
-    with pytest.raises(SystemExit, match="127.0.0.1"):    # never trust the header on a reachable port
-        create_app(Config(data_dir=tmp_path, secret_key=SECRET, trusted_user_header="X-Remote-User"))
-    c = TestClient(create_app(Config(data_dir=tmp_path, secret_key=SECRET, host="127.0.0.1",
-                                     trusted_user_header="X-Remote-User")))
-    assert c.get("/").status_code == 401                                    # IIS did not pass anyone on
-    assert c.get("/", headers={"X-Remote-User": "  "}).status_code == 401
-    assert c.get("/", headers={"X-Remote-User": "a\x01b"}).status_code == 401
-    page = c.get("/", headers={"X-Remote-User": "CORP\\jdoe"})
-    assert page.status_code == 200 and ">jdoe<" in page.text and "Sign Out" not in page.text
-    assert c.get("/login", headers={"X-Remote-User": "CORP\\jdoe"}, follow_redirects=False).status_code == 303   # nothing to type
-    assert c.get("/healthz").status_code in (200, 503)                       # monitors need no sign-in
-    r = c.post("/api/findings/status", json={"ids": [], "status": "triage"},
-               headers={**O, "X-Remote-User": "CORP\\jdoe"})
-    assert r.status_code == 400                                              # reached the app as jdoe
-    assert c.get("/api/whoami", headers={"X-Remote-User": "CORP\\jdoe"}).json() == {"user": "CORP\\jdoe", "via": "windows"}

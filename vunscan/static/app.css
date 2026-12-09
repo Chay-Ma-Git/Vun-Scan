@@ -230,8 +230,16 @@ main:focus{outline:none}
 .nav .count{margin-left:auto;font:500 var(--fs-caption) var(--mono);color:var(--label-2)}   /* a plain count, like Mail's sidebar */
 .side-add{margin:var(--sp-3) var(--sp-1) 0;justify-content:center}
 .side-foot{margin-top:auto;padding:var(--sp-2h);display:grid;gap:var(--sp-1);font-size:var(--fs-caption);color:var(--label-3)}
-.side-foot .who{display:flex;align-items:center;gap:var(--sp-2);color:var(--label);font-size:var(--fs-footnote);font-weight:500;margin-bottom:var(--sp-1h)}
-.side-foot .who form{margin-left:auto}
+.side-foot .who{display:flex;align-items:center;gap:var(--sp-2);min-width:0;color:var(--label);font-size:var(--fs-footnote);font-weight:500;margin-bottom:var(--sp-1h)}
+.side-foot .who form{margin-left:auto;flex:none}
+.side-foot .who .badge{flex:none}
+.side-foot .who .linkbtn{white-space:nowrap;flex:none}
+.side-foot .who-name{flex:1 1 auto;color:inherit;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side-foot .built{display:flex;align-items:center;gap:var(--sp-1);color:var(--label-3);font-size:var(--fs-caption);margin-top:var(--sp-1)}
+.side-foot .built svg{width:12px;height:12px;flex:none;opacity:.8}
+.login .built{display:flex;align-items:center;justify-content:center;gap:var(--sp-1);color:var(--label-3);font-size:var(--fs-caption);margin-top:var(--sp-2)}
+.login .built svg{width:12px;height:12px;opacity:.8}
+.side-foot .who-name:hover{text-decoration:underline}
 .avatar{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;flex:none;font:600 var(--fs-caption2) var(--font);color:var(--on-color);background:var(--avatar-grad)}
 .status-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:var(--sp-1h);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 20%,transparent)}
 .status-dot.bad{background:var(--red);box-shadow:0 0 0 3px color-mix(in srgb,var(--red) 22%,transparent)}
@@ -303,6 +311,16 @@ label{display:block;font-size:var(--fs-footnote);font-weight:400;margin-bottom:v
 .chk{display:inline-flex;align-items:center;gap:var(--sp-2);font-size:var(--fs-subhead);color:var(--label);margin:0 var(--sp-1);cursor:pointer}
 .inline-form{display:flex;gap:var(--sp-2);align-items:center}
 .inline-form input{flex:1;min-width:0}
+fieldset.bare{border:0;margin:0;padding:0;min-width:0}
+/* a viewer's locked form stays fully readable: locked, not faded; the buttons that can't work are hidden */
+fieldset.bare:disabled :is(input,select,textarea){opacity:1;color:var(--label);cursor:default}
+fieldset.bare:disabled :is(.actions,.preset:not(.on),.ident-row button){display:none}
+form.inline{display:inline-flex;margin:0;vertical-align:middle}
+form.inline+form.inline{margin-left:var(--sp-1)}
+table.data form.inline select{width:auto;min-width:110px}
+table.data tr.dim td{color:var(--label-2)}
+form.card.narrow{max-width:520px}
+.secret{user-select:all;background:var(--fill);padding:0 var(--sp-1);border-radius:var(--r-sm)}
 
 /* segmented control */
 .seg{display:inline-flex;background:var(--fill-3);padding:2px;border-radius:var(--r-sm);gap:0;position:relative}
@@ -382,6 +400,7 @@ main>.card+.card,main>.card+.section-title{margin-top:var(--sp-4)}   /* only ver
 table.data{width:100%;border-collapse:separate;border-spacing:0;font-size:var(--fs-subhead)}
 table.data th{position:sticky;top:0;z-index:var(--z-sticky);background:var(--bg-2);
   text-align:left;font-size:var(--fs-caption);font-weight:500;color:var(--label-2);padding:var(--sp-2) var(--sp-2h);border-bottom:.5px solid var(--sep);white-space:nowrap}
+table.data th.right{text-align:right}
 table.data th:first-child,table.data td:first-child{padding-left:var(--sp-4h)}
 table.data th:last-child,table.data td:last-child{padding-right:var(--sp-4h)}
 table.data th.check{width:34px}
@@ -595,7 +614,8 @@ details summary{cursor:pointer;font-weight:500}
   .side-label{display:none}
   .side-foot{width:100%;margin:var(--sp-1) 0 0;padding:var(--sp-2) var(--sp-1) 0;border-top:.5px solid var(--sep);
     display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2) var(--sp-3)}
-  .side-foot .who{margin:0;flex:1}
+  .side-foot .who{margin:0;flex:1 1 100%;min-width:0}
+  .side-foot .built{flex-basis:100%}
   .side-add{margin:0 0 0 auto}
   .side-toggle,.side-show{display:none!important}   /* the sidebar is a top bar here; nothing to hide */
   .brand{padding:var(--sp-1) var(--sp-2)}

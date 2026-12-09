@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-head">
   <div><div class="eyebrow"><b>$</b> vunscan sources ls</div><h1>Sources</h1><p>Where vulnerability data comes from. Every source is read on each scan. If NVD, CISA KEV or OSV.dev can't be read, the scan fails loudly and changes nothing; the others show a warning on the scan.</p></div>
-  <div class="actions"><button class="btn primary" type="button" data-open-add="feed">{{ icon('plus') }}Add Feed…</button></div>
+  {% if can_edit %}<div class="actions"><button class="btn primary" type="button" data-open-add="feed">{{ icon('plus') }}Add Feed…</button></div>{% endif %}
 </div>
 
 <div class="section-title"><h3>Built-in</h3></div>
@@ -22,7 +22,7 @@
     <td><div class="cell-title">{{ f.name }}</div><div class="cell-sub mono mid">{{ f.url }}</div></td>
     <td class="mono small p2">{{ f.vendor or 'any' }}</td><td class="mono p1">{{ f.n }}</td><td class="mono p1">{{ f.hits }}</td>
     <td class="small">{% if f.last_error %}<span class="badge bad" title="{{ f.last_error }}">error</span>{% elif f.last_ok %}<span class="status-dot"></span>{{ f.last_ok|ago }}{% else %}<span class="faint">next scan</span>{% endif %}</td>
-    <td class="right nowrap"><button class="btn sm" data-action="toggle" data-url="/api/feeds/{{ f.id }}/toggle">{{ 'Pause' if f.enabled else 'Resume' }}</button> <button class="btn sm danger" data-action="delete" data-url="/api/feeds/{{ f.id }}">Delete</button></td>
+    <td class="right nowrap">{% if can_edit %}<button class="btn sm" data-action="toggle" data-url="/api/feeds/{{ f.id }}/toggle">{{ 'Pause' if f.enabled else 'Resume' }}</button> <button class="btn sm danger" data-action="delete" data-url="/api/feeds/{{ f.id }}">Delete</button>{% endif %}</td>
   </tr>{% if f.last_error %}<tr><td colspan="6" class="small text-bad">{{ f.last_error }}</td></tr>{% endif %}{% endfor %}
 </tbody></table></div>{% else %}<div class="empty">{{ icon('rss') }}<h3>No feeds</h3>Add the Cisco feed to start.</div>{% endif %}</section>
 
@@ -31,14 +31,14 @@
   {% for p in products %}<tr><td><div class="cell-title">{{ p.label }}</div><div class="cell-sub">{{ p.category }}{% if p.version_hint %} · {{ p.version_hint }}{% endif %}</div></td>
     <td class="mono small p1">{{ p.identifiers|join('  ') }}{% if p.keywords %}<div class="faint">kw: {{ p.keywords|join(', ') }}</div>{% endif %}</td>
     <td class="small p1">{{ p.created_by }}</td>
-    <td class="right"><button class="btn sm danger" data-action="delete" data-url="/api/products/{{ p.id }}">Delete</button></td></tr>{% endfor %}
-</tbody></table></div>{% else %}<div class="empty compact">{{ icon('cube') }}<h3>None yet</h3><a href="#" data-open-add="product">Create one</a> for anything the built-in presets don't cover.</div>{% endif %}</section>
+    <td class="right">{% if can_edit %}<button class="btn sm danger" data-action="delete" data-url="/api/products/{{ p.id }}">Delete</button>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}<div class="empty compact">{{ icon('cube') }}<h3>None yet</h3>{% if can_edit %}<a href="#" data-open-add="product">Create one</a> for anything the built-in presets don't cover.{% else %}Product types an editor adds show up here.{% endif %}</div>{% endif %}</section>
 
 <div class="section-title"><h3>Recent matched advisories</h3></div>
 <section class="card"><div class="card-body tight">
   {% for a in advisories %}<div class="adv{% if a.dismissed %} is-dim{% endif %}"><a href="{{ a.link|safe_url }}" target="_blank" rel="noopener noreferrer"><div class="t">{{ a.title }}</div>
     <div class="s">{{ [a.feed, a.published or a.first_seen|d, a.assets|join(', '), a.cve_list[:4]|join(' ')]|select|join(' · ') }}</div></a>
-    {% if not a.dismissed %}<button class="btn sm ghost" data-action="dismiss" data-url="/api/advisories/{{ a.id }}/dismiss">Dismiss</button>{% endif %}</div>
+    {% if not a.dismissed and can_edit %}<button class="btn sm ghost" data-action="dismiss" data-url="/api/advisories/{{ a.id }}/dismiss">Dismiss</button>{% endif %}</div>
   {% else %}<p class="muted mt-3 mb-0">Nothing yet.</p>{% endfor %}
 </div></section>
 {% endblock %}

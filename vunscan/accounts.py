@@ -1,0 +1,150 @@
+"""Named sign-in accounts.
+
+Passwords are stored as scrypt hashes (Python standard library, no extra package). Two roles:
+- editor: everything (inventory, triage, scans, sources, people)
+- viewer: reads everything, changes nothing except their own password
+
+Lost every password? On the server, as an administrator:
+    python -m vunscan user reset-password <name>
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import re
+import secrets
+
+from . import db as dbm
+
+ROLES = {"editor": "Editor", "viewer": "Viewer"}
+MIN_PASSWORD = 10
+# A username/login id: letters or digits, then letters, digits, dot, underscore or hyphen; no spaces.
+# \w matches any language's letters and digits, so jürgen or zoë work; 1-32 characters.
+NAME_RE = re.compile(r"^\w[\w.-]{0,31}$")
+# scrypt cost: ~50 ms and 16 MB per check on a server; enough to make guessing a stolen hash slow.
+N, R, P = 2 ** 14, 8, 1
+
+
+class AccountError(ValueError):
+    pass
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    h = hashlib.scrypt(password.encode(), salt=salt, n=N, r=R, p=P, dklen=32)
+    b = lambda x: base64.b64encode(x).decode()
+    return f"scrypt${N}${R}${P}${b(salt)}${b(h)}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        kind, n, r, p, salt, h = stored.split("$")
+        if kind != "scrypt":
+            return False
+        want = base64.b64decode(h)
+        got = hashlib.scrypt(password.encode(), salt=base64.b64decode(salt), n=int(n), r=int(r), p=int(p),
+                             dklen=len(want), maxmem=64 * 1024 * 1024)
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(got, want)
+
+
+# A real hash to check against when the name is unknown, so a wrong name takes as long as a wrong password.
+_DUMMY = hash_password(secrets.token_hex(8))
+
+
+def check_name(name: str) -> str:
+    name = (name or "").strip()
+    if not NAME_RE.match(name):
+        raise AccountError("A username is 1-32 characters: letters, digits, . _ or - (no spaces), starting with a letter or digit")
+    return name
+
+
+def check_password(password: str) -> str:
+    if len(password or "") < MIN_PASSWORD:
+        raise AccountError(f"A password needs at least {MIN_PASSWORD} characters")
+    if len(password) > 200:
+        raise AccountError("A password can be at most 200 characters")
+    return password
+
+
+def generate_password() -> str:
+    """Easy to read out or type: four groups of four, no look-alike characters."""
+    alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+    return "-".join("".join(secrets.choice(alphabet) for _ in range(4)) for _ in range(4))
+
+
+def find(conn, name: str):
+    return conn.execute("SELECT * FROM users WHERE name = ? COLLATE NOCASE", (name.strip(),)).fetchone()
+
+
+def authenticate(conn, name: str, password: str):
+    """The user row when the name and password match an active account, else None."""
+    u = find(conn, name) if name and name.strip() else None
+    ok = verify_password(password, u["pw_hash"] if u else _DUMMY)
+    if not (u and ok and u["active"]):
+        return None
+    conn.execute("UPDATE users SET last_login=? WHERE id=?", (dbm.now(), u["id"]))
+    return u
+
+
+def add(conn, name: str, password: str, role: str = "editor"):
+    name = check_name(name)
+    if role not in ROLES:
+        raise AccountError(f"Role must be one of: {', '.join(ROLES)}")
+    if find(conn, name):
+        raise AccountError(f"There is already an account named '{name}'")
+    now = dbm.now()
+    conn.execute("INSERT INTO users (name, role, pw_hash, created_at, pw_changed_at) VALUES (?,?,?,?,?)",
+                 (name, role, hash_password(check_password(password)), now, now))
+    return find(conn, name)
+
+
+def _get(conn, name: str):
+    u = find(conn, name)
+    if not u:
+        raise AccountError(f"No account named '{name}'")
+    return u
+
+
+def set_password(conn, name: str, password: str) -> None:
+    u = _get(conn, name)
+    conn.execute("UPDATE users SET pw_hash=?, pw_changed_at=? WHERE id=?",
+                 (hash_password(check_password(password)), dbm.now(), u["id"]))
+
+
+def _editors_left(conn, without_id: int) -> int:
+    return conn.execute("SELECT COUNT(*) FROM users WHERE role='editor' AND active=1 AND id != ?",
+                        (without_id,)).fetchone()[0]
+
+
+def set_role(conn, name: str, role: str) -> None:
+    u = _get(conn, name)
+    if role not in ROLES:
+        raise AccountError(f"Role must be one of: {', '.join(ROLES)}")
+    if u["role"] == "editor" and role != "editor" and u["active"] and not _editors_left(conn, u["id"]):
+        raise AccountError("Keep at least one active editor, or nobody can manage VunScan from the web page")
+    conn.execute("UPDATE users SET role=? WHERE id=?", (role, u["id"]))
+
+
+def set_active(conn, name: str, active: bool) -> None:
+    u = _get(conn, name)
+    if not active and u["role"] == "editor" and u["active"] and not _editors_left(conn, u["id"]):
+        raise AccountError("Keep at least one active editor, or nobody can manage VunScan from the web page")
+    conn.execute("UPDATE users SET active=? WHERE id=?", (int(active), u["id"]))
+
+
+def all_users(conn):
+    return conn.execute("SELECT * FROM users ORDER BY active DESC, name COLLATE NOCASE").fetchall()
+
+
+def seed(conn, password: str) -> bool:
+    """First start (or upgrade from the shared password): no accounts yet -> an 'admin' editor with the
+    password from config.toml. Returns True when it created one."""
+    if not password or conn.execute("SELECT 1 FROM users").fetchone():
+        return False
+    now = dbm.now()
+    conn.execute("INSERT INTO users (name, role, pw_hash, created_at, pw_changed_at) VALUES ('admin','editor',?,?,?)",
+                 (hash_password(password), now, now))
+    return True

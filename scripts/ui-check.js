@@ -3,7 +3,7 @@
 //   node scripts/ui-check.js [base_url] [--shots DIR]
 //
 // Needs Node and Playwright with Chromium, and a running VunScan (e.g. `python scripts/demo.py`).
-// Signs in with the demo setup (open_access = true); with a password, set VUNSCAN_PASSWORD.
+// Signs in with the demo setup (open_access = true); with accounts, set VUNSCAN_USER and VUNSCAN_PASSWORD.
 //
 // Contrast is measured on pixels, not CSS: for every visible text run the script reads the text
 // colour (with the opacity of all its ancestors), then hides all text, screenshots, and takes the
@@ -32,7 +32,8 @@ const IMPORT_CSV = 'Asset Group,Vendor,Model,Quantity,Version,Location\n' +
   'Storage Zürich — Rack 22,Dell,PowerStore 1200T,1,,Building 7 / Floor 3\n' +
   'Bad row,Dell,PowerStore 500T,many,3.6,DC2\n' +
   'Fabric A,Cisco,MDS 9132T,3,9.4(2),DC1\n';
-const PAGES = ['/', '/findings', '/findings?status=all', '/assets', '/assets/new', '/scans', '/sources', '/settings'];
+const PAGES = ['/', '/findings', '/findings?status=all', '/assets', '/assets?unchecked=1', '/assets/new', '/scans', '/sources',
+               '/settings', '/people', '/account'];
 const ONLY = (args.find(a => a.startsWith('--only=')) || '').slice(7);   // e.g. --only=desk13 to run one size
 // 13" laptops: 1280x720 (Windows, 1920x1080 at 150%), 1366x768, 1440x900 (MacBook Air default); big: 1920x1080.
 const VIEWPORTS = { desk13: [1280, 720], desk1366: [1366, 768], desk1440: [1440, 900], desk1920: [1920, 1080], phone: [390, 844] };
@@ -261,7 +262,8 @@ async function focusRings(page, sampler, label, failures) {
   const still = await page.addStyleTag({ content: '*,*::before,*::after{transition:none!important;animation:none!important}' });
   await page.keyboard.press('Tab');                      // last input = keyboard (modifier keys don't count)
   const res = await page.evaluate(() => {
-    const all = [...document.querySelectorAll('a[href],button:not([disabled]),input:not([type=hidden]):not([disabled]),select,textarea,[tabindex="0"]')]
+    const all = [...document.querySelectorAll('a[href],button,input:not([type=hidden]),select,textarea,[tabindex="0"]')]
+      .filter(el => !el.matches(':disabled'))   // disabled controls (also inside a disabled fieldset) can't take focus
       .filter(el => { const r = el.getBoundingClientRect(); if (r.width < 4 || r.left < 8 || r.top < 8 || r.bottom > innerHeight - 8 || el.closest('[hidden]')) return false;
         const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return hit && (hit === el || el.contains(hit)); });
     const step = Math.max(1, Math.ceil(all.length / 12));
@@ -304,10 +306,11 @@ async function focusRings(page, sampler, label, failures) {
     const errors = []; page.on('console', m => m.type() === 'error' && errors.push(m.text())); page.on('pageerror', e => errors.push(e.message));
     const tag = `${theme}/${vpName}`;
     await page.goto(BASE + '/login'); checked += await audit(page, sampler, `${tag} /login`, failures, layout);
-    await page.fill('input[name=name]', 'UI check');
+    await page.fill('input[name=name]', process.env.VUNSCAN_USER || 'UI check');
     if (await page.$('input[name=password]')) await page.fill('input[name=password]', process.env.VUNSCAN_PASSWORD || '');
     await page.click('button.primary'); await page.waitForURL(BASE + '/');
-    for (const p of PAGES) { await page.goto(BASE + p); checked += await audit(page, sampler, `${tag} ${p}`, failures, layout); }
+    const role = (await (await page.request.get(BASE + '/api/whoami')).json()).role;   // viewers can't open /people
+    for (const p of PAGES.filter(p => role === 'editor' || !['/people', '/assets/new'].includes(p))) { await page.goto(BASE + p); checked += await audit(page, sampler, `${tag} ${p}`, failures, layout); }
     // the same pages with the sidebar hidden (wider content, floating show-sidebar button)
     await page.evaluate(() => localStorage.setItem('vunscan-sidebar', 'hidden'));
     for (const p of ['/', '/findings', '/assets']) { await page.goto(BASE + p); checked += await audit(page, sampler, `${tag} ${p} (sidebar hidden)`, failures, layout); }

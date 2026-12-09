@@ -17,7 +17,7 @@ param(
   [int]$Port = 8080,
   [string[]]$ScanTimes = @("06:30", "14:30"),
   [string]$WheelDir = "",
-  [string]$UiPassword = "",          # shared UI password; generated and printed once if omitted
+  [string]$UiPassword = "",          # first password of the 'admin' account; generated and printed once if omitted
   [switch]$NoFirewall
 )
 $ErrorActionPreference = "Stop"
@@ -74,7 +74,7 @@ foreach ($dir in "vunscan", "scripts") {
   New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir $dir) | Out-Null
   Copy-Item -Recurse -Force (Join-Path $src "$dir\*") (Join-Path $InstallDir $dir)
 }
-foreach ($file in "requirements.txt", "config.example.toml", "inventory-sample.csv", "README.md") {
+foreach ($file in "requirements.txt", "config.example.toml", "inventory-sample.csv", "README.md", "vunscan.cmd") {
   Copy-Item -Force (Join-Path $src $file) $InstallDir
 }
 }
@@ -100,7 +100,7 @@ if (-not (Test-Path $cfg)) {
   if ($newPassword -match '["\\]') { throw "-UiPassword must not contain quotes or backslashes." }
   (Get-Content (Join-Path $InstallDir "config.example.toml") -Raw) `
     -replace 'CHANGE-ME-to-a-long-random-string', $secret `
-    -replace 'password = ""(\s+# shared team password)', ('password = "' + $newPassword.Replace('$', '$$') + '"$1') `
+    -replace 'password = ""(\s+# first sign-in)', ('password = "' + $newPassword.Replace('$', '$$') + '"$1') `
     -replace 'port = 8080', "port = $Port" `
     -replace 'vunscan.corp.local:8080', "$($env:COMPUTERNAME.ToLower()):$Port" `
     -replace 'times = \["06:30", "14:30"\]', ('times = [' + (($ScanTimes | ForEach-Object { '"' + $_ + '"' }) -join ', ') + ']') |
@@ -110,11 +110,13 @@ if (-not (Test-Path $cfg)) {
   Write-Utf8 $cfg ((Get-Content $cfg -Raw -Encoding UTF8) -replace 'CHANGE-ME-to-a-long-random-string', (New-RandomString 48))
   Write-Host "Replaced the placeholder secret_key in $cfg." -ForegroundColor Yellow
 }
-# Upgrades from older versions: the app now refuses to start without a UI password.
+# Upgrades from versions that allowed no password: the first start needs one to create the 'admin' account.
+# (Harmless once accounts exist: the app then ignores this line.) A shared password from an older version
+# becomes the 'admin' account's password on the first start.
 $raw = Get-Content $cfg -Raw -Encoding UTF8
-if ($raw -match '(?m)^password = ""(\s+# (optional )?shared team password)') {
+if ($raw -match '(?m)^password = ""(\s+# ((optional )?shared team password|first sign-in))') {
   $newPassword = if ($UiPassword) { $UiPassword } else { New-RandomString 15 }
-  Write-Utf8 $cfg ($raw -replace '(?m)^password = ""(\s+# (optional )?shared team password)', ('password = "' + $newPassword.Replace('$', '$$') + '"$1'))
+  Write-Utf8 $cfg ($raw -replace '(?m)^password = ""(\s+# ((optional )?shared team password|first sign-in))', ('password = "' + $newPassword.Replace('$', '$$') + '"$1'))
 }
 
 # 5. Scheduled tasks
@@ -146,7 +148,8 @@ Start-ScheduledTask -TaskPath "\VunScan\" -TaskName "VunScan Web"
 Start-Sleep 4
 Write-Host ""
 Write-Host "Installed. Next steps:" -ForegroundColor Green
-if ($newPassword) { Write-Host "  UI password (share with the team, it is also in config.toml):  $newPassword" -ForegroundColor Yellow }
+if ($newPassword) { Write-Host "  First sign-in: name 'admin', password $newPassword  (then add people under People, and change it under your name)" -ForegroundColor Yellow }
+Write-Host "  Locked out? On this server, as an administrator:  $InstallDir\vunscan.cmd user reset-password admin" -ForegroundColor Yellow
 Write-Host "  1. Edit $cfg (email relay + recipients, NVD API key, proxy)"
 Write-Host "  2. Check connectivity:   & '$venvPy' -m vunscan check"
 Write-Host "  3. Load inventory:       & '$venvPy' -m vunscan import your-inventory.csv   (or use the web UI)"

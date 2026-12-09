@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-head">
   <div><div class="eyebrow"><b>$</b> vunscan scan --history</div><h1>Scans</h1><p>Scheduled jobs run at {{ cfg.schedule_times|join(' and ') }}. A scan that cannot reach NVD or CISA KEV is marked failed and changes nothing; optional sources that fail show as a warning.</p></div>
-  <form method="post" action="/scans/run"><button class="btn primary" id="scan-btn" {% if running %}disabled{% endif %}>{% if running %}<svg class="spin" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 1 0 9 9"/></svg>Scanning…{% else %}{{ icon('play') }}Scan Now{% endif %}</button></form>
+  {% if can_edit %}<form method="post" action="/scans/run"><button class="btn primary" id="scan-btn" {% if running %}disabled{% endif %}>{% if running %}<svg class="spin" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 1 0 9 9"/></svg>Scanning…{% else %}{{ icon('play') }}Scan Now{% endif %}</button></form>{% endif %}
 </div>
 {% if running %}<div class="banner info" id="running-banner">A scan is running. The first scan downloads full history for every product and can take several minutes without an NVD API key. This page refreshes when it finishes.</div>{% endif %}
 <section class="card">

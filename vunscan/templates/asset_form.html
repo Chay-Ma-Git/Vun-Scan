@@ -5,11 +5,13 @@
 {% set kws = (a.keywords|loads) if a and a.keywords else [] %}
 <div class="page-head">
   <div><a href="/assets" class="back">← Inventory</a><h1>{{ a.name if a and a.id else 'Add asset group' }}</h1></div>
-  {% if a and a.id %}<form method="post" action="/assets/{{ a.id }}/delete" data-confirm="Delete this asset group and all its findings and history?"><button class="btn danger">Delete</button></form>{% endif %}
+  {% if a and a.id and can_edit %}<div class="actions">{% if a.preset != 'vunscan-self' %}<form method="post" action="/assets/{{ a.id }}/checked"><button class="btn" title="Confirm the version below is what these devices run today">{{ icon('check') }}Still Accurate</button></form>{% endif %}<form method="post" action="/assets/{{ a.id }}/delete" data-confirm="Delete this asset group and all its findings and history?"><button class="btn danger">Delete</button></form></div>{% endif %}
 </div>
 {% if error %}<div class="banner err">{{ icon('alert') }}<div>{{ error }}</div></div>{% endif %}
+{% if a and a.id and a.preset != 'vunscan-self' %}{% if request.query_params.get('checked') %}<div class="banner ok" role="status">{{ icon('check') }}<div>Marked as checked today.</div></div>{% else %}<p class="small muted">Version last confirmed {{ a.verified_at|ago if a.verified_at else 'never' }}. Editing, importing or <strong>Still Accurate</strong> updates this.</p>{% endif %}{% endif %}
 {% if a and a.preset == 'vunscan-self' %}<div class="banner info">{{ icon('logo') }}<div><strong>Managed automatically.</strong> This row is VunScan itself. Every scan refreshes its Python version, Windows build and package list, so edits to those fields don't stick. Owner, location and support dates are kept. Untick "Include in scans" to stop self-monitoring, or set <span class="mono">self_monitor = false</span>.</div></div>{% endif %}
-<form method="post" action="{{ '/assets/' ~ a.id if a and a.id else '/assets' }}" class="card" id="asset-form">
+{% if not can_edit %}<div class="banner info" role="status">{{ icon('alert') }}<div>View only: an editor changes inventory.</div></div>{% endif %}
+<form method="post" action="{{ '/assets/' ~ a.id if a and a.id else '/assets' }}" class="card" id="asset-form"><fieldset class="bare" {% if not can_edit %}disabled{% endif %}>
   <div class="form-section">
     <h2>What is it?</h2><p>Pick a preset to fill in the product identifiers, or set them up yourself below.</p>
     <div class="preset-grid" id="presets">
@@ -51,6 +53,6 @@
     <label class="chk"><input type="checkbox" name="active" value="1" {% if not a or a.active is not defined or a.active %}checked{% endif %}>Include in scans</label>
   </div>
   <div class="form-section actions end"><a class="btn ghost" href="/assets">Cancel</a><button class="btn primary">Save Asset Group</button></div>
-</form>
+</fieldset></form>
 <script type="application/json" id="presets-data">{{ presets_map|tojson }}</script>
 {% endblock %}

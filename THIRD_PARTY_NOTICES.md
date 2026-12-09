@@ -28,6 +28,8 @@ All licenses are permissive. None is copyleft except MPL-2.0 (certifi), whose fi
 | openpyxl | 3.1.5 | MIT | reads uploaded Excel workbooks (.xlsx) and writes the inventory template / export |
 | et-xmlfile | 2.0.0 | MIT | used by openpyxl to write .xlsx |
 | defusedxml | 0.7.1 | PSF-2.0 | safe XML parsing for uploaded workbooks; openpyxl switches to it automatically, and VunScan refuses .xlsx uploads if it is missing (see below) |
+| cryptography | 51.0.1 | Apache-2.0 OR BSD-3-Clause | reads a `.pfx` certificate for HTTPS (only used when `tls_cert` is a .pfx) |
+| cffi / pycparser | 2.1.1 / 3.12 | MIT / BSD-3-Clause | used by cryptography |
 
 **About opentelemetry-api.** Recent FastAPI releases depend on the OpenTelemetry *API* package. On its own it is a no-op interface: it has no exporter and makes no network calls. VunScan also turns FastAPI's telemetry off explicitly (`vunscan/web.py`), so nothing is collected or sent even if `OTEL_*` / `FASTAPI_OTEL_*` environment variables are set on the server.
 

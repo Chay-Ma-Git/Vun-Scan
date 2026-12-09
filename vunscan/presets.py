@@ -15,7 +15,8 @@ PRESETS: list[dict] = [
         "identifiers": ["o:cisco:nx-os@{v}", "h:cisco:{hw}"],
         "hw": {r"9132t|ds-c9132t": "mds_9132t", r"9148t": "mds_9148t", r"9396t": "mds_9396t", r"9148s": "mds_9148s"},
         "version_hint": "NX-OS version, e.g. 9.4(2a)  (show version)",
-        "keywords": [],
+        # NVD no longer analyses every CVE (April 2026): these catch MDS CVEs it has not given product data
+        "keywords": ["Cisco MDS 9000", "Cisco NX-OS"],
     },
     {
         "key": "cisco-ucs-c", "label": "Cisco UCS C-Series rack server (CIMC)", "category": "Compute",
@@ -78,14 +79,14 @@ PRESETS: list[dict] = [
         "vendor": "VMware", "match": r"esxi?\b",
         "identifiers": ["o:vmware:esxi@{v}#{u}"],
         "version_hint": "Major.minor = 8.0, update = update3e  (build number goes in Build)",
-        "keywords": [],
+        "keywords": ["VMware ESXi"],
     },
     {
         "key": "vmware-vcenter", "label": "VMware vCenter Server", "category": "Virtualization",
         "vendor": "VMware", "match": r"vcenter|vcsa",
         "identifiers": ["a:vmware:vcenter_server@{v}#{u}"],
         "version_hint": "Major.minor = 8.0, update = update3e",
-        "keywords": [],
+        "keywords": ["VMware vCenter Server"],
     },
     {
         "key": "vmware-vcf", "label": "VMware Cloud Foundation (VCF)", "category": "Virtualization",

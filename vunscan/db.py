@@ -145,6 +145,17 @@ CREATE INDEX IF NOT EXISTS idx_history_finding ON history(finding_id);
 -- CVEs newly added to CISA KEV that nobody has been emailed about yet (survives a scan that fails later)
 CREATE TABLE IF NOT EXISTS kev_pending (cve_id TEXT PRIMARY KEY);
 CREATE INDEX IF NOT EXISTS idx_cve_products_cve ON cve_products(cve_id);
+-- sign-in accounts (see accounts.py); reset from the server with `python -m vunscan user reset-password`
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    role TEXT NOT NULL DEFAULT 'editor',
+    pw_hash TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    pw_changed_at TEXT,
+    last_login TEXT
+);
 """
 
 
@@ -166,6 +177,7 @@ def today() -> str:
 # (table, column, definition): added to databases created by an older version.
 MIGRATIONS = [
     ("scans", "warnings", "TEXT NOT NULL DEFAULT ''"),   # optional sources that could not be read (scan still ok)
+    ("assets", "verified_at", "TEXT"),                    # when someone last confirmed the version is current
 ]
 
 
@@ -178,6 +190,25 @@ class Database:
             for table, column, ddl in MIGRATIONS:   # columns added after the first release
                 if column not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
                     c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+                    if (table, column) == ("assets", "verified_at"):   # until now, the last edit is the best guess
+                        c.execute("UPDATE assets SET verified_at = updated_at")
+            # An edit, quick add or import is someone confirming the asset's details: that's "last checked".
+            c.executescript("""
+                CREATE TRIGGER IF NOT EXISTS assets_checked_insert AFTER INSERT ON assets WHEN NEW.verified_at IS NULL
+                BEGIN UPDATE assets SET verified_at = NEW.updated_at WHERE id = NEW.id; END;
+                CREATE TRIGGER IF NOT EXISTS assets_checked_update AFTER UPDATE OF updated_at ON assets
+                BEGIN UPDATE assets SET verified_at = NEW.updated_at WHERE id = NEW.id; END;
+            """)
+            # One-time data upgrades, numbered with SQLite's user_version.
+            version = c.execute("PRAGMA user_version").fetchone()[0]
+            if version < 1:   # presets gained watch keywords (NVD stopped analysing every CVE in 2026)
+                from .presets import BY_KEY
+                for a in c.execute("SELECT id, preset, keywords FROM assets WHERE preset IN ('cisco-mds','vmware-esxi','vmware-vcenter')").fetchall():
+                    have = loads(a["keywords"])
+                    add = [k for k in BY_KEY[a["preset"]]["keywords"] if k.lower() not in {h.lower() for h in have}]
+                    if add:
+                        c.execute("UPDATE assets SET keywords=? WHERE id=?", (json.dumps(have + add), a["id"]))
+                c.execute("PRAGMA user_version = 1")
             if not c.execute("SELECT 1 FROM feeds LIMIT 1").fetchone():
                 for name, url, vendor in DEFAULT_FEEDS:
                     c.execute("INSERT INTO feeds (name, url, vendor, created_by, created_at) VALUES (?,?,?,?,?)",

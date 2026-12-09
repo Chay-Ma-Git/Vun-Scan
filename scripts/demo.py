@@ -146,6 +146,15 @@ with database.connect() as c:
     setst("CVE-2099-1202", "PowerStore 500T", "risk_accepted", "Mgmt port on isolated OOB VLAN; upgrade in Q1 change window", until="2027-01-05")
     setst("CVE-2099-1101", "UCS C240 M6SX", "in_progress", "CIMC upgrade scheduled", owner="Compute team")
     setst("CVE-2099-1601", "ProLiant DL360 Gen9", "eol", "Gen9 past HPE support; replacement in FY27 budget")
+from vunscan import accounts  # noqa: E402
+with database.connect() as c:  # demo accounts (used when open_access is switched off), one stale inventory row
+    accounts.add(c, "dana", "demo-password-1", "editor")
+    accounts.add(c, "clientview", "demo-password-1", "viewer")
+    accounts.add(c, "contractor", "demo-password-1", "viewer")
+    accounts.set_active(c, "contractor", False)
+    c.execute("UPDATE assets SET verified_at='2025-01-15T09:00:00+00:00' WHERE name=(SELECT MIN(name) FROM assets WHERE preset != 'vunscan-self')")
 if "--stress" in sys.argv:
     stress(database)
+    with database.connect() as c:
+        accounts.add(c, "maximilian_von_hohenzollern_1234", "demo-password-1", "viewer")
 print("Demo ready: python -m vunscan --config demo.toml serve")

@@ -400,6 +400,8 @@
     if (row && !t.closest('a, button, input, select')) location.href = row.dataset.href;
   });
   document.addEventListener('change', e => { if (e.target.matches('[data-autosubmit]')) e.target.form.submit(); });
+  // a viewer's locked form: example text in empty fields would read as data
+  $$('fieldset:disabled [placeholder]').forEach(el => el.removeAttribute('placeholder'));
   document.addEventListener('submit', e => {
     const f = e.target;
     if (f.dataset.confirm && !confirm(f.dataset.confirm)) e.preventDefault();

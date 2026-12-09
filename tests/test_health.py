@@ -62,6 +62,6 @@ def test_sidebar_shows_the_same_problem(setup):
     database, client = setup
     scan(database, "ok", 2)
     scan(database, "ok_email_failed", 1)
-    client.post("/login", data={"name": "Ana", "password": "pw"}, headers={"origin": "http://testserver"})
+    client.post("/login", data={"name": "admin", "password": "pw"}, headers={"origin": "http://testserver"})
     page = client.get("/").text
     assert "Email failing" in page and "Email is not being sent" in page

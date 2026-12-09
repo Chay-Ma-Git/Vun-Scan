@@ -118,7 +118,7 @@ def test_finding_opens_as_a_page(env):
     Scanner(cfg, database).run(notify=False)
     fid = next(iter(findings(database).values()))["id"]
     c = TestClient(create_app(replace(cfg, secret_key="s" * 40, password="pw")))
-    c.post("/login", data={"name": "Ana", "password": "pw"}, headers={"origin": "http://testserver"})
+    c.post("/login", data={"name": "admin", "password": "pw"}, headers={"origin": "http://testserver"})
     page = c.get(f"/findings/{fid}?back=/findings%3Fstatus%3Dall").text
     assert '<a href="/findings?status=all" class="back">← Findings</a>' in page and 'id="status-form"' in page
     assert 'href="/" class="back"' in c.get(f"/findings/{fid}?back=//evil.example").text

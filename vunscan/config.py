@@ -16,13 +16,15 @@ class Config:
     host: str = "0.0.0.0"
     port: int = 8080
     data_dir: Path = ROOT / "data"
-    password: str = ""              # optional shared password for the UI
+    password: str = ""              # first start only: the password of the 'admin' account it creates
     secret_key: str = "change-me"   # signs the login cookie (must be replaced; the app refuses to start otherwise)
-    open_access: bool = False       # allow no UI password (only behind another auth layer such as IIS Windows Auth)
+    open_access: bool = False       # demo / lab only: anyone who types a name is an editor
     trusted_origins: list[str] = field(default_factory=list)  # extra Origin hosts for a reverse proxy
-    # Windows sign-in through IIS: the header IIS sets to the signed-in Windows user (e.g. "X-Remote-User").
-    # When set, people are not asked for a name or password, and the app only listens on localhost.
-    trusted_user_header: str = ""
+    # HTTPS: a certificate for the server's name, as a .pfx (with tls_password) or PEM files (cert + key).
+    tls_cert: str = ""
+    tls_key: str = ""
+    tls_password: str = ""
+    review_days: int = 180          # inventory rows nobody has checked for this long are flagged
     # scanning
     schedule_times: list[str] = field(default_factory=lambda: ["06:30", "14:30"])
     nvd_api_key: str = ""
@@ -50,6 +52,7 @@ class Config:
     mail_to: list[str] = field(default_factory=list)
     send_when: str = "new"          # "new" = only when something new/changed, "always" = every scan
     min_severity: str = "LOW"       # ignore new findings below this in emails
+    config_path: str = ""           # the file these settings were read from (shown by the command line)
 
     @property
     def db_path(self) -> Path:
@@ -62,7 +65,7 @@ class Config:
 
 def load(path: str | os.PathLike | None = None) -> Config:
     path = Path(path or os.environ.get("VUNSCAN_CONFIG") or ROOT / "config.toml")
-    cfg = Config()
+    cfg = Config(config_path=str(path))
     if not path.exists():
         return cfg
     raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))   # utf-8-sig: PowerShell 5.1 writes a BOM
@@ -77,7 +80,10 @@ def load(path: str | os.PathLike | None = None) -> Config:
     cfg.secret_key = app.get("secret_key", cfg.secret_key)
     cfg.open_access = bool(app.get("open_access", False))
     cfg.trusted_origins = list(app.get("trusted_origins", []))
-    cfg.trusted_user_header = app.get("trusted_user_header", "").strip()
+    cfg.tls_cert = app.get("tls_cert", "")
+    cfg.tls_key = app.get("tls_key", "")
+    cfg.tls_password = app.get("tls_password", "") or os.environ.get("VUNSCAN_TLS_PASSWORD", "")
+    cfg.review_days = int(app.get("review_days", cfg.review_days))
     cfg.backup_dir = app.get("backup_dir", "")
     cfg.backup_keep = int(app.get("backup_keep", cfg.backup_keep))
     if app.get("data_dir"):

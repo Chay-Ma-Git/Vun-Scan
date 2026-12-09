@@ -6,12 +6,12 @@
   <div><div class="eyebrow"><b>$</b> vunscan status --fleet</div><h1>Overview</h1><p><span class="mono">{{ assets_total[0] }}</span> asset groups · <span class="mono">{{ assets_total[1] }}</span> devices · <span class="mono">{{ affected }}</span> with open findings</p></div>
   <div class="actions">
     <a class="btn" href="/findings.csv">{{ icon('download') }}Export</a>
-    <button class="btn" type="button" data-open-add>{{ icon('plus') }}Add…</button>
-    <form method="post" action="/scans/run"><button class="btn primary" {% if running %}disabled{% endif %}>{{ icon('play') }}{{ 'Scanning…' if running else 'Scan Now' }}</button></form>
+    {% if can_edit %}<button class="btn" type="button" data-open-add>{{ icon('plus') }}Add…</button>
+    <form method="post" action="/scans/run"><button class="btn primary" {% if running %}disabled{% endif %}>{{ icon('play') }}{{ 'Scanning…' if running else 'Scan Now' }}</button></form>{% endif %}
   </div>
 </div>
 
-{% if not setup.done %}
+{% if not setup.done and can_edit %}
 {% macro step(n, done, title, body) %}<li class="{{ 'done' if done }}"><span class="step-mark" aria-hidden="true">{% if done %}{{ icon('check') }}{% else %}{{ n }}{% endif %}</span><div class="step-text"><strong>{{ title }}</strong><span>{{ body }}</span></div><div class="step-act">{% if done %}<span class="small faint">Done</span>{% else %}{{ caller() }}{% endif %}</div></li>{% endmacro %}
 <h2 class="group-title" id="setup-title">Get started</h2>
 <section class="card setup" aria-labelledby="setup-title"><ol class="steps">
@@ -108,7 +108,7 @@
       {% for a in advisories %}
         <div class="adv"><a href="{{ a.link|safe_url }}" target="_blank" rel="noopener noreferrer"><div class="t">{{ a.title }}</div>
           <div class="s">{{ [a.feed, a.first_seen|ago, a.assets|join(', '), a.cve_list[:3]|join(' ')]|select|join(' · ') }}</div></a></div>
-      {% else %}<p class="muted mt-3 mb-0">No advisories matched yet. Feeds are read on every scan — <a href="#" data-open-add="feed">add a feed</a>.</p>{% endfor %}
+      {% else %}<p class="muted mt-3 mb-0">No advisories matched yet. Feeds are read on every scan{% if can_edit %} — <a href="#" data-open-add="feed">add a feed</a>{% endif %}.</p>{% endfor %}
     </div>
   </section>
 </div>
