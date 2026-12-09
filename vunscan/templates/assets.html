@@ -2,11 +2,12 @@
 {% block title %}Inventory{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>Inventory</h1><p>Group identical devices (same model and firmware) into one row with a quantity. Versions drive the matching — keep them current.</p></div>
+  <div><div class="eyebrow"><b>$</b> vunscan inventory ls</div><h1>Inventory</h1><p>Group identical devices (same model and firmware) into one row with a quantity. Versions drive the matching — keep them current.</p></div>
   <div class="actions">
     <a class="btn" href="/assets.csv">{{ icon('download') }}Export</a>
     <button class="btn" type="button" onclick="document.getElementById('import').showModal()">{{ icon('upload') }}Import CSV</button>
-    <a class="btn primary" href="/assets/new">{{ icon('plus') }}Add asset group</a>
+    <a class="btn" href="/assets/new">Advanced form</a>
+    <button class="btn primary" type="button" data-open-add>{{ icon('plus') }}Add asset</button>
   </div>
 </div>
 {% if request.query_params.get('saved') %}<div class="banner ok">{{ icon('check') }}Saved. The next scan will use the new details.</div>{% endif %}

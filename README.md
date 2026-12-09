@@ -6,9 +6,17 @@ It does **not** connect to your devices. No agents, no credentials and no networ
 
 ![Overview](docs/img/overview.png)
 
-| Finding detail & triage | Email digest |
+| Add from the dashboard (⌘K / Ctrl+K) | Finding detail & triage |
 |---|---|
-| ![Finding](docs/img/finding.png) | ![Email](docs/img/email.png) |
+| ![Add sheet](docs/img/add-sheet.png) | ![Finding](docs/img/finding.png) |
+
+| Sources & advisory feeds | Inventory |
+|---|---|
+| ![Sources](docs/img/sources.png) | ![Inventory](docs/img/inventory.png) |
+
+| Sign-in | Email digest |
+|---|---|
+| ![Login](docs/img/login.png) | ![Email](docs/img/email.png) |
 
 > Screenshots use synthetic demo data (`CVE-2099-*`, marked `[DEMO]`). They are not real vulnerabilities.
 
@@ -35,6 +43,28 @@ It does **not** connect to your devices. No agents, no credentials and no networ
    - **Keyword watch**: NVD hasn't analysed the CVE yet (common in 2024–2026). It mentions a product you watch, so a person needs to read it.
 5. **Enrichment.** CISA KEV marks vulnerabilities that are actually being exploited. EPSS gives the probability of exploitation in the next 30 days. Each finding also gets a **"fixed in"** hint taken from the affected range, and a **due date** from a per-severity SLA. A CISA KEV due date wins when it is sooner.
 6. **Email.** After each scan, if anything is new or newly exploited, one digest goes out, grouped by CVE and sorted with exploited and critical first. **A failed scan always sends an alert.**
+
+### Adding things from the dashboard
+
+Press **Add** in the sidebar, or **⌘K / Ctrl+K**, to open one sheet with three tabs:
+
+- **Asset**: type a model ("9132T", "PowerStore", "ESXi") and pick the product type. Then enter version and quantity; the identifiers are filled in for you.
+- **Product type**: teach VunScan a product it has no preset for, for example a NVIDIA BlueField or a new Cisco model. Search NVD's product dictionary, tick the identifiers, and add watch keywords. The new type then appears in the Asset search.
+- **Advisory feed**: add a vendor RSS/Atom feed. VunScan fetches it once before saving, so you can't add a URL that doesn't work.
+
+### Which URLs to watch
+
+NVD is the core source: every vendor's CVEs end up there, with machine-readable version ranges. Vendor feeds are an **early-warning layer**, because they publish days or weeks before NVD finishes its analysis. Each feed item is matched against your inventory by model, product and keyword. Matches appear on the dashboard and in the email.
+
+| Vendor | Feed | Status |
+|---|---|---|
+| Cisco | `https://sec.cloudapps.cisco.com/security/center/psirtrss20/CiscoSecurityAdvisory.xml` | **built in**, enabled by default |
+| CISA advisories | `https://www.cisa.gov/cybersecurity-advisories/cybersecurity-advisories.xml` | optional; check the URL on cisa.gov before adding |
+| Broadcom / VMware | no public feed; VMSA notices go out by email only | NVD + keywords cover it; subscribe the team mailbox on the Broadcom support portal |
+| NVIDIA | publishes on its product-security page and as CSAF on GitHub, with no RSS | NVD + keywords |
+| Dell (PowerStore, Unity, Avamar), HPE, Nasuni | no public feed | NVD + keywords |
+
+The first fetch of a new feed is treated as a **baseline**: old items are stored but not emailed, so adding a feed doesn't flood the inbox. A feed that can't be fetched or parsed **fails the scan**, like any other source.
 
 ### Failing loudly
 
@@ -64,8 +94,13 @@ There is no SaaS and nothing to install on devices. The only outbound calls are 
 | `services.nvd.nist.gov` | product names (`cisco:nx-os`) and watch keywords | CVE records |
 | `www.cisa.gov` | nothing (downloads one public JSON file) | Known Exploited Vulnerabilities |
 | `api.first.org` | CVE IDs | EPSS scores. Turn off with `use_epss = false` |
+| `sec.cloudapps.cisco.com` and any feed you add | nothing (downloads the public feed) | vendor advisories |
 
 Asset names, hostnames, serials, IPs and locations never leave the server. The web UI uses no CDNs or external fonts.
+
+### Design
+
+The UI follows Apple's Human Interface Guidelines in dark appearance: system colors (`#0A84FF` blue, `#FF453A` red, and so on), grouped label opacities, a translucent sidebar, large titles, inset grouped lists, segmented controls, sheets and an inspector. Versions, CVE IDs and identifiers are set in a monospace face, so they read like command-line output. It uses SF Pro and SF Mono where available (macOS). Everywhere else it uses the bundled **Inter** and **JetBrains Mono** (SIL Open Font License, in `vunscan/static/fonts/`), so nothing is loaded from the internet.
 
 ---
 
@@ -136,7 +171,7 @@ python -m pytest -q                                    # matcher + end-to-end sc
 python scripts/demo.py && python -m vunscan --config demo.toml serve   # demo UI on :8080
 ```
 
-Code layout: `vunscan/cpe.py` (applicability evaluation), `versions.py` (version comparison), `scanner.py` (scan job), `sources/feeds.py` (NVD/KEV/EPSS), `notifier.py` + `templates/email*.html` (email), `web.py` + `templates/` + `static/` (UI).
+Code layout: `vunscan/cpe.py` (applicability evaluation), `versions.py` (version comparison), `scanner.py` (scan job), `sources/feeds.py` (NVD/KEV/EPSS), `sources/advisories.py` (RSS/Atom feeds), `catalog.py` (presets + custom product types), `notifier.py` + `templates/email*.html` (email), `web.py` + `templates/` + `static/` (UI).
 
 ## Why not an existing tool?
 
@@ -152,7 +187,8 @@ VunScan borrows the matching approach from Dependency-Track, the "watch a vendor
 
 ## Roadmap ideas
 
-- Vendor advisory sources alongside NVD: Cisco PSIRT openVuln API (free, per NX-OS version), Broadcom VMSA, and Dell DSA. These would catch CVEs before NVD analyses them.
+- **Secure sign-in.** Today users enter their name, with an optional shared password. The plan: put IIS in front with Windows Authentication (AD single sign-on, no passwords in the app), or bind to AD over LDAPS. Then add roles, so that only named approvers can set *risk accepted*.
+- Cisco PSIRT openVuln API (free; answers "is NX-OS 9.4(2a) affected?" directly)
 - End-of-life dates from endoflife.date
 - Microsoft Teams webhook for alerts
 - Per-team email routing based on asset owner

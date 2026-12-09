@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"><channel><title>[DEMO] Vendor Security Advisories</title>
+<item><title>[DEMO] Cisco NX-OS Software CLI Command Injection Vulnerability</title><link>https://example.invalid/advisory/nxos-demo</link>
+<guid>demo-nxos-1</guid><pubDate>Mon, 07 Dec 2026 16:00:00 GMT</pubDate><description>&lt;p&gt;A vulnerability in the CLI of Cisco NX-OS Software affecting MDS 9000 switches. CVE-2099-2001&lt;/p&gt;</description></item>
+<item><title>[DEMO] Cisco Integrated Management Controller Privilege Escalation</title><link>https://example.invalid/advisory/imc-demo</link>
+<guid>demo-imc-1</guid><pubDate>Tue, 08 Dec 2026 16:00:00 GMT</pubDate><description>Affects UCS C-Series. CVE-2099-2002, CVE-2099-2003</description></item>
+<item><title>[DEMO] Cisco Webex Meetings Cross-Site Scripting</title><link>https://example.invalid/advisory/webex-demo</link>
+<guid>demo-webex-1</guid><pubDate>Tue, 08 Dec 2026 17:00:00 GMT</pubDate><description>Not in our inventory. CVE-2099-2004</description></item>
+</channel></rss>

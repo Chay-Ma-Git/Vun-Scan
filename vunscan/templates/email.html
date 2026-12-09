@@ -58,6 +58,9 @@
         <p class="muted" style="margin:12px 0 0 0;font-size:15px;line-height:23px;color:#4A5260;">
           {% if kev %}<strong style="color:#B4123A;">{{ kev }} {{ 'is' if kev == 1 else 'are' }} being exploited in the wild</strong> (CISA KEV) &mdash; start there. {% endif %}Here is what changed since the last scan.
         </p>
+        {% elif advisories %}
+        <h1 class="h1 ink" style="margin:10px 0 0 0;font-size:30px;line-height:36px;font-weight:700;color:#11151C;letter-spacing:-0.6px;">{{ advisories|length }} new vendor advisor{{ 'y' if advisories|length == 1 else 'ies' }}</h1>
+        <p class="muted" style="margin:12px 0 0 0;font-size:15px;line-height:23px;color:#4A5260;">A vendor published something that mentions products you run. NVD usually catches up within days &mdash; read these now.</p>
         {% else %}
         <h1 class="h1 ink" style="margin:10px 0 0 0;font-size:30px;line-height:36px;font-weight:700;color:#11151C;letter-spacing:-0.6px;">All clear since the last scan</h1>
         <p class="muted" style="margin:12px 0 0 0;font-size:15px;line-height:23px;color:#4A5260;">No new vulnerabilities matched your inventory. Here is where things stand.</p>
@@ -98,6 +101,20 @@
           </td></tr>
         {% endfor %}
         {% if more %}<tr><td class="muted" style="padding:14px 0 0 0;font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:13px;color:#5B6472;">+ {{ more }} more in the dashboard</td></tr>{% endif %}
+        </table>
+      </td></tr>
+      {% endif %}
+
+      {% if advisories %}
+      <tr><td class="px" style="padding:26px 44px 0 44px;font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;">
+        <div class="muted" style="font-size:12px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:#5B6472;">Vendor advisories</div>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+        {% for a in advisories[:10] %}
+          <tr><td class="line" style="padding:14px 0;border-bottom:1px solid #EEF0F3;">
+            <a href="{{ a.link }}" class="ink" style="font-size:14px;line-height:20px;font-weight:600;color:#11151C;text-decoration:none;">{{ a.title }}</a>
+            <div class="muted" style="margin-top:4px;font-size:12px;line-height:18px;color:#5B6472;">{{ a.feed }} &middot; mentions {{ a.assets|join(', ') }}{% if a.cves %} &middot; {{ a.cves[:4]|join(', ') }}{% endif %}</div>
+          </td></tr>
+        {% endfor %}
         </table>
       </td></tr>
       {% endif %}

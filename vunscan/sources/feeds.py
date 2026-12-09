@@ -128,6 +128,16 @@ class Feeds:
             out.extend(v["cve"] for v in data.get("vulnerabilities", []) if pred(v["cve"]))
         return out
 
+    # ---- vendor advisory feeds -------------------------------------------
+    def fetch_url(self, url: str) -> bytes:
+        if url.startswith("file://"):
+            return Path(url[7:]).read_bytes()
+        if self.offline:
+            raise RuntimeError("offline mode: only file:// feeds can be read")
+        r = self.client.get(url)
+        r.raise_for_status()
+        return r.content
+
     # ---- enrichment -----------------------------------------------------
     def kev(self) -> dict[str, dict]:
         if self.offline:

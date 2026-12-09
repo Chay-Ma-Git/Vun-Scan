@@ -3,7 +3,7 @@
 {% block content %}
 {% set st = params.get('status', 'open') %}
 <div class="page-head">
-  <div><h1>Findings</h1><p>One row per CVE per asset group. Select rows to triage several at once.</p></div>
+  <div><div class="eyebrow"><b>$</b> vunscan findings --{{ st }}</div><h1>Findings</h1><p>One row per CVE per asset group. Select rows to triage several at once.</p></div>
   <div class="actions"><a class="btn" href="/findings.csv?{{ request.query_params }}">{{ icon('download') }}Export CSV</a></div>
 </div>
 <section class="card">

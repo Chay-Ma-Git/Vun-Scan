@@ -1,0 +1,99 @@
+"""Vendor advisory feeds (RSS 2.0 / Atom). Items that mention a product in the inventory
+become 'advisories' - an early warning that often arrives before NVD has analysed the CVE."""
+from __future__ import annotations
+
+import html
+import json
+import re
+import xml.etree.ElementTree as ET
+
+from .. import db as dbm
+
+CVE_RE = re.compile(r"CVE-\d{4}-\d{4,7}", re.I)
+TAG_RE = re.compile(r"<[^>]+>")
+MAX_BYTES = 8 * 1024 * 1024
+
+
+def _text(el, *names) -> str:
+    for n in names:
+        found = el.find(n)
+        if found is not None:
+            if found.text and found.text.strip():
+                return found.text.strip()
+            if found.get("href"):
+                return found.get("href")
+    return ""
+
+
+def parse(xml_bytes: bytes) -> list[dict]:
+    if len(xml_bytes) > MAX_BYTES:
+        raise ValueError("feed is larger than 8 MB")
+    if b"<!ENTITY" in xml_bytes[:4096]:
+        raise ValueError("feed declares XML entities; refusing to parse")
+    root = ET.fromstring(xml_bytes)
+    atom = "{http://www.w3.org/2005/Atom}"
+    items = root.findall(".//item") or root.findall(f".//{atom}entry")
+    if not items and root.tag not in ("rss", f"{atom}feed") and not root.tag.endswith("RDF"):
+        raise ValueError("not an RSS or Atom feed")
+    out = []
+    for it in items:
+        title = _text(it, "title", f"{atom}title")
+        link = _text(it, "link", f"{atom}link")
+        guid = _text(it, "guid", f"{atom}id") or link or title
+        pub = _text(it, "pubDate", f"{atom}updated", f"{atom}published", "{http://purl.org/dc/elements/1.1/}date")
+        raw = _text(it, "description", f"{atom}summary", f"{atom}content")
+        summary = re.sub(r"\s+", " ", html.unescape(TAG_RE.sub(" ", raw))).strip()
+        cves = sorted({c.upper() for c in CVE_RE.findall(f"{title} {raw}")})
+        out.append({"guid": guid[:500], "title": html.unescape(title)[:400], "link": link[:1000],
+                    "published": pub[:60], "summary": summary[:1200], "cves": cves})
+    return out
+
+
+def watch_terms(asset) -> list[str]:
+    """Words that identify an asset in advisory titles: keywords, model, product names."""
+    terms = {k.strip().lower() for k in dbm.loads(asset["keywords"]) if len(k.strip()) >= 3}
+    if asset["model"] and len(asset["model"]) >= 4:
+        terms.add(asset["model"].lower())
+    for ident in dbm.loads(asset["identifiers"]):
+        product = ident.split("@")[0].split("#")[0].split(":")
+        if len(product) == 3:
+            name = product[2].replace("_", " ")
+            if len(name) >= 4:
+                terms.add(name)
+    return sorted(terms)
+
+
+def vendors_of(asset) -> set[str]:
+    out = {asset["vendor"].lower().split()[0]} if asset["vendor"] else set()
+    for ident in dbm.loads(asset["identifiers"]):
+        bits = ident.split(":")
+        if len(bits) >= 2:
+            out.add(bits[1].lower())
+    return out
+
+
+def match_assets(item: dict, assets, feed_vendor: str) -> list[int]:
+    text = f"{item['title']} {item['summary']}".lower()
+    hits = []
+    for a in assets:
+        if feed_vendor and feed_vendor.lower() not in vendors_of(a):
+            continue
+        if any(re.search(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])", text) for t in watch_terms(a)):
+            hits.append(a["id"])
+    return hits
+
+
+def store(conn, feed_id: int, items: list[dict], assets, feed_vendor: str) -> list[int]:
+    """Insert unseen items. Returns ids of new advisories that matched at least one asset."""
+    new = []
+    for it in items:
+        if conn.execute("SELECT 1 FROM advisories WHERE feed_id=? AND guid=?", (feed_id, it["guid"])).fetchone():
+            continue
+        ids = match_assets(it, assets, feed_vendor)
+        aid = conn.execute("""INSERT INTO advisories (feed_id, guid, title, link, published, summary, cves, asset_ids, first_seen)
+                              VALUES (?,?,?,?,?,?,?,?,?)""",
+                           (feed_id, it["guid"], it["title"], it["link"], it["published"], it["summary"],
+                            ",".join(it["cves"]), json.dumps(ids), dbm.now())).lastrowid
+        if ids:
+            new.append(aid)
+    return new

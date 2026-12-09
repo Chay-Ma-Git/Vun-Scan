@@ -3,16 +3,6 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
-  // theme
-  const tt = $('#theme-toggle');
-  if (tt) tt.addEventListener('click', () => {
-    const cur = document.documentElement.dataset.theme ||
-      (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-    const next = cur === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = next;
-    try { localStorage.setItem('vs-theme', next); } catch (e) {}
-  });
-
   // durations on scan page
   $$('.dur').forEach(el => {
     if (!el.dataset.b) { el.textContent = '…'; return; }
@@ -190,6 +180,150 @@
     };
     $('#cpe-q').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#cpe-go').click(); } });
   }
+
+
+  // ---------- Add sheet (asset / product type / feed) ----------
+  const sheet = $('#add-sheet');
+  if (sheet) {
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const msg = (form, text, ok) => { const m = $('[data-msg]', form); m.className = ok ? 'ok-msg' : 'err-msg'; m.textContent = text || ''; };
+    async function api(url, body, method = 'POST') {
+      const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `Request failed (${r.status})`);
+      return j;
+    }
+    function tab(name) {
+      $$('[data-tab]', sheet).forEach(b => b.setAttribute('aria-selected', b.dataset.tab === name));
+      $$('.tab-pane', sheet).forEach(p => (p.hidden = p.dataset.pane !== name));
+      const first = $(`[data-pane=${name}] input`, sheet);
+      if (first) setTimeout(() => first.focus(), 30);
+    }
+    $$('[data-tab]', sheet).forEach(b => b.addEventListener('click', () => tab(b.dataset.tab)));
+    $$('[data-goto]', sheet).forEach(a => a.addEventListener('click', e => { e.preventDefault(); tab(a.dataset.goto); }));
+    $$('[data-close-sheet]', sheet).forEach(b => b.addEventListener('click', () => sheet.close()));
+    sheet.addEventListener('click', e => { if (e.target === sheet) sheet.close(); });
+
+    let catalog = [];
+    async function open(which = 'asset') {
+      if (!sheet.open) sheet.showModal();
+      tab(which);
+      const j = await fetch('/api/catalog').then(r => r.json());
+      catalog = j.products;
+      renderProducts();
+    }
+    $$('[data-open-add]').forEach(b => b.addEventListener('click', () => open(b.dataset.openAdd || 'asset')));
+    document.addEventListener('keydown', e => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); sheet.open ? sheet.close() : open(); }
+    });
+
+    // asset: pick product
+    const q = $('#prod-q'), list = $('#prod-list');
+    let picked = null, cursor = 0;
+    function renderProducts() {
+      const t = q.value.trim().toLowerCase();
+      const rows = catalog.filter(p => !t || (p.label + ' ' + p.vendor + ' ' + p.category + ' ' + p.identifiers.join(' ')).toLowerCase().includes(t));
+      cursor = Math.min(cursor, Math.max(rows.length - 1, 0));
+      list.innerHTML = rows.map((p, i) => `<button type="button" role="option" data-key="${esc(p.key)}" class="${i === cursor ? 'active' : ''}">
+          <div><div class="t">${esc(p.label)}${p.builtin ? '' : ' <span class="badge accent">custom</span>'}</div>
+          <div class="s">${esc(p.category)} · ${esc(p.identifiers.map(x => x.split('@')[0]).join('  ') || 'keywords: ' + p.keywords.join(', '))}</div></div>
+          <span class="chev">›</span></button>`).join('') || '<div class="empty" style="padding:24px">No match. <a href="#" data-goto2>Create a product type</a></div>';
+      $$('button', list).forEach(b => b.addEventListener('click', () => pick(b.dataset.key)));
+      const g = $('[data-goto2]', list); if (g) g.onclick = e => { e.preventDefault(); $('#np-label').value = q.value; $('#np-q').value = q.value; tab('product'); };
+    }
+    q.addEventListener('input', () => { cursor = 0; renderProducts(); });
+    q.addEventListener('keydown', e => {
+      const btns = $$('button', list);
+      if (e.key === 'ArrowDown') { cursor = Math.min(cursor + 1, btns.length - 1); renderProducts(); e.preventDefault(); }
+      if (e.key === 'ArrowUp') { cursor = Math.max(cursor - 1, 0); renderProducts(); e.preventDefault(); }
+      if (e.key === 'Enter') { e.preventDefault(); if (btns[cursor]) pick(btns[cursor].dataset.key); }
+    });
+    function pick(key) {
+      picked = catalog.find(p => p.key === key);
+      $('#asset-step1').hidden = true; $('#asset-step2').hidden = false;
+      $('#picked-label').textContent = picked.label;
+      $('#picked-ids').textContent = picked.identifiers.map(x => x.split('@')[0]).join('  ') || 'keyword watch: ' + picked.keywords.join(', ');
+      $('#qa-hint').textContent = picked.version_hint || '';
+      $('#qa-name').placeholder = picked.label;
+      $('#qa-save').disabled = false;
+      setTimeout(() => $('#qa-name').focus(), 20);
+    }
+    $('#change-prod').onclick = () => { picked = null; $('#asset-step1').hidden = false; $('#asset-step2').hidden = true; $('#qa-save').disabled = true; q.focus(); };
+    $('#add-asset').addEventListener('submit', async e => {
+      e.preventDefault();
+      const f = e.target;
+      try {
+        await api('/api/assets/quick', { product: picked.key, name: f.name.value, model: f.model.value, version: f.version.value,
+          version_update: f.version_update.value, quantity: f.quantity.value, build: f.build.value, location: f.location.value });
+        msg(f, 'Added. It will be checked on the next scan.', true);
+        setTimeout(() => location.reload(), 700);
+      } catch (ex) { msg(f, ex.message); }
+    });
+
+    // product type
+    const chosen = new Set();
+    function chips() {
+      const box = $('#np-chips');
+      box.innerHTML = chosen.size ? [...chosen].map(c => `<span class="chip">${esc(c)}<button type="button" data-rm="${esc(c)}" aria-label="Remove">×</button></span>`).join('')
+        : '<span class="faint small">Nothing yet.</span>';
+      $$('[data-rm]', box).forEach(b => b.onclick = () => { chosen.delete(b.dataset.rm); chips(); });
+    }
+    $('#np-add-manual').onclick = () => { const v = $('#np-manual').value.trim(); if (v) { chosen.add(v); $('#np-manual').value = ''; chips(); } };
+    $('#np-search').onclick = async () => {
+      const box = $('#np-results'), form = $('#add-product');
+      const term = $('#np-q').value.trim() || $('#np-label').value.trim();
+      if (!term) return;
+      box.hidden = false; box.innerHTML = '<div class="empty" style="padding:18px">Searching NVD…</div>';
+      try {
+        const r = await fetch(`/api/cpe-search?q=${encodeURIComponent(term)}`);
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error);
+        box.innerHTML = j.results.map(x => `<button type="button" data-k="${esc(x.key)}"><div><div class="t">${esc(x.title)}</div><div class="s">${esc(x.key)}</div></div><span class="chev">＋</span></button>`).join('')
+          || '<div class="empty" style="padding:18px">Nothing in NVD under that name — try fewer words, or use keywords.</div>';
+        $$('[data-k]', box).forEach(b => b.onclick = () => { chosen.add(b.dataset.k); chips(); b.classList.add('active'); });
+        msg(form, '');
+      } catch (ex) { box.hidden = true; msg(form, ex.message); }
+    };
+    $('#np-q').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#np-search').click(); } });
+    $('#add-product').addEventListener('submit', async e => {
+      e.preventDefault();
+      const f = e.target;
+      try {
+        const j = await api('/api/products', { label: $('#np-label').value, category: $('#np-cat').value, identifiers: [...chosen],
+          keywords: $('#np-kw').value.split(','), match: $('#np-match').value, version_hint: $('#np-hint').value,
+          vendor: ([...chosen][0] || '').split(':')[1] || '' });
+        const r = await fetch('/api/catalog').then(r => r.json()); catalog = r.products;
+        chosen.clear(); chips(); f.reset();
+        tab('asset'); pick(j.key);
+      } catch (ex) { msg(f, ex.message); }
+    });
+
+    // feed
+    $$('[data-feed]', sheet).forEach(b => b.addEventListener('click', () => {
+      const d = JSON.parse(b.dataset.feed);
+      $('#nf-name').value = d.name; $('#nf-url').value = d.url; $('#nf-vendor').value = d.vendor;
+    }));
+    $('#add-feed').addEventListener('submit', async e => {
+      e.preventDefault();
+      const f = e.target, btn = $('button.primary', f);
+      btn.disabled = true; msg(f, 'Testing feed…', true);
+      try {
+        const j = await api('/api/feeds', { name: $('#nf-name').value, url: $('#nf-url').value, vendor: $('#nf-vendor').value });
+        msg(f, `Added — ${j.items} items readable. Latest: ${j.sample[0] || '—'}`, true);
+        setTimeout(() => location.reload(), 1200);
+      } catch (ex) { msg(f, ex.message); }
+      btn.disabled = false;
+    });
+  }
+
+  // feeds/products/advisories actions on the Sources page
+  $$('[data-action]').forEach(b => b.addEventListener('click', async e => {
+    e.stopPropagation();
+    const { action, url } = b.dataset;
+    if (action === 'delete' && !confirm('Delete this? Its history goes with it.')) return;
+    const r = await fetch(url, { method: action === 'delete' ? 'DELETE' : 'POST' });
+    if (r.ok) location.reload(); else alert((await r.json()).error || 'Failed');
+  }));
 
   // ---------- scan polling ----------
   window.pollScan = function () {

@@ -100,9 +100,55 @@ CREATE TABLE IF NOT EXISTS scans (
     emailed INTEGER NOT NULL DEFAULT 0,
     log TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS products (
+    id INTEGER PRIMARY KEY,
+    key TEXT UNIQUE NOT NULL,
+    label TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'Other',
+    vendor TEXT NOT NULL DEFAULT '',
+    match TEXT NOT NULL DEFAULT '',
+    identifiers TEXT NOT NULL DEFAULT '[]',
+    keywords TEXT NOT NULL DEFAULT '[]',
+    version_hint TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS feeds (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    url TEXT UNIQUE NOT NULL,
+    vendor TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_ok TEXT,
+    last_error TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS advisories (
+    id INTEGER PRIMARY KEY,
+    feed_id INTEGER NOT NULL REFERENCES feeds(id) ON DELETE CASCADE,
+    guid TEXT NOT NULL,
+    title TEXT NOT NULL,
+    link TEXT NOT NULL DEFAULT '',
+    published TEXT,
+    summary TEXT NOT NULL DEFAULT '',
+    cves TEXT NOT NULL DEFAULT '',
+    asset_ids TEXT NOT NULL DEFAULT '[]',
+    first_seen TEXT NOT NULL,
+    notified INTEGER NOT NULL DEFAULT 0,
+    dismissed INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (feed_id, guid)
+);
 CREATE INDEX IF NOT EXISTS idx_findings_status ON findings(status);
 CREATE INDEX IF NOT EXISTS idx_cve_products_cve ON cve_products(cve_id);
 """
+
+
+# Official, free, no-login advisory feeds. Vendors without a feed (Dell, Broadcom/VMware,
+# NVIDIA, Nasuni) are covered through NVD; see README "Advisory feeds".
+DEFAULT_FEEDS = [
+    ("Cisco Security Advisories", "https://sec.cloudapps.cisco.com/security/center/psirtrss20/CiscoSecurityAdvisory.xml", "cisco"),
+]
 
 
 def now() -> str:
@@ -119,6 +165,10 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as c:
             c.executescript(SCHEMA)
+            if not c.execute("SELECT 1 FROM feeds LIMIT 1").fetchone():
+                for name, url, vendor in DEFAULT_FEEDS:
+                    c.execute("INSERT INTO feeds (name, url, vendor, created_by, created_at) VALUES (?,?,?,?,?)",
+                              (name, url, vendor, "default", now()))
 
     @contextmanager
     def connect(self):

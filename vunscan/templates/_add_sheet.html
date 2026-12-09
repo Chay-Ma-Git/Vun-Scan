@@ -1,0 +1,82 @@
+{% from "_macros.html" import icon %}
+<dialog class="sheet" id="add-sheet" aria-labelledby="add-title">
+  <div class="sheet-head"><h2 id="add-title">Add to {{ cfg.app_name }}</h2><button class="btn icon ghost" type="button" data-close-sheet aria-label="Close">{{ icon('x', 18) }}</button></div>
+  <div class="tabs"><div class="seg" role="tablist">
+    <button type="button" role="tab" aria-selected="true" data-tab="asset">Asset</button>
+    <button type="button" role="tab" aria-selected="false" data-tab="product">Product type</button>
+    <button type="button" role="tab" aria-selected="false" data-tab="feed">Advisory feed</button>
+  </div></div>
+
+  <!-- ASSET -->
+  <form class="tab-pane" data-pane="asset" id="add-asset" autocomplete="off">
+    <div class="sheet-body">
+      <div id="asset-step1">
+        <label for="prod-q">What is it?</label>
+        <input id="prod-q" placeholder="Search products — e.g. mds, powerstore, esxi, vcenter" autofocus>
+        <div class="list" id="prod-list" role="listbox" style="margin-top:10px"></div>
+        <p class="hint">Not listed? <a href="#" data-goto="product">Create a product type</a> — it finds the identifiers in NVD for you.</p>
+      </div>
+      <div id="asset-step2" hidden>
+        <div class="picked"><span class="brand-mark" style="width:32px;height:32px">{{ icon('cube', 18) }}</span><div><div class="t" id="picked-label"></div><div class="s" id="picked-ids"></div></div><button class="btn sm ghost" type="button" id="change-prod" style="margin-left:auto">Change</button></div>
+        <div class="grid g2">
+          <div class="field"><label for="qa-name">Name</label><input id="qa-name" name="name" placeholder="e.g. MDS fabric A — DC1"></div>
+          <div class="field"><label for="qa-model">Model</label><input id="qa-model" name="model" placeholder="e.g. DS-C9132T-K9"></div>
+        </div>
+        <div class="grid g3">
+          <div class="field"><label for="qa-version">Version</label><input id="qa-version" name="version" class="mono"><div class="hint" id="qa-hint"></div></div>
+          <div class="field"><label for="qa-update">Update</label><input id="qa-update" name="version_update" class="mono" placeholder="update3e"></div>
+          <div class="field"><label for="qa-qty">Quantity</label><input id="qa-qty" name="quantity" type="number" min="1" value="1" class="mono"></div>
+        </div>
+        <div class="grid g2">
+          <div class="field"><label for="qa-build">Build</label><input id="qa-build" name="build" class="mono"></div>
+          <div class="field"><label for="qa-loc">Location</label><input id="qa-loc" name="location"></div>
+        </div>
+      </div>
+      <div class="err-msg" data-msg></div>
+    </div>
+    <div class="sheet-foot"><button class="btn" type="button" data-close-sheet>Cancel</button><button class="btn primary" id="qa-save" disabled>Add asset</button></div>
+  </form>
+
+  <!-- PRODUCT TYPE -->
+  <form class="tab-pane" data-pane="product" id="add-product" hidden autocomplete="off">
+    <div class="sheet-body">
+      <p class="muted small" style="margin-top:0">A product type tells the scanner what to look up. Search NVD's product dictionary, tick what matches, done. Your team can then add assets of this type in two clicks.</p>
+      <div class="grid g2">
+        <div class="field"><label for="np-label">Name</label><input id="np-label" placeholder="e.g. NVIDIA vGPU software" required></div>
+        <div class="field"><label for="np-cat">Category</label><select id="np-cat">{% for c in CATEGORIES %}<option>{{ c }}</option>{% endfor %}</select></div>
+      </div>
+      <label for="np-q">Find identifiers in NVD</label>
+      <div style="display:flex;gap:8px"><input id="np-q" placeholder="e.g. nvidia virtual gpu"><button class="btn" type="button" id="np-search">{{ icon('search') }}Search</button></div>
+      <div class="list" id="np-results" style="margin-top:10px" hidden></div>
+      <div class="field" style="margin-top:14px"><label>Watching</label><div class="chips" id="np-chips"><span class="faint small">Nothing yet — pick from the search, or type <span class="mono">type:vendor:product</span> below.</span></div>
+        <div style="display:flex;gap:8px;margin-top:8px"><input id="np-manual" class="mono" placeholder="o:vendor:product"><button class="btn" type="button" id="np-add-manual">Add</button></div></div>
+      <div class="grid g2">
+        <div class="field"><label for="np-kw">Keywords <span class="faint">(optional)</span></label><input id="np-kw" placeholder="Nasuni, Edge Appliance"><div class="hint">Catch CVEs NVD hasn't analysed yet.</div></div>
+        <div class="field"><label for="np-match">CSV auto-match <span class="faint">(optional)</span></label><input id="np-match" class="mono" placeholder="vgpu|grid"><div class="hint">Model text that maps imported rows to this type.</div></div>
+      </div>
+      <div class="field"><label for="np-hint">Version format hint</label><input id="np-hint" placeholder="e.g. 17.4 (nvidia-smi)"></div>
+      <div class="err-msg" data-msg></div>
+    </div>
+    <div class="sheet-foot"><button class="btn" type="button" data-close-sheet>Cancel</button><button class="btn primary">Create product type</button></div>
+  </form>
+
+  <!-- FEED -->
+  <form class="tab-pane" data-pane="feed" id="add-feed" hidden autocomplete="off">
+    <div class="sheet-body">
+      <p class="muted small" style="margin-top:0">An RSS or Atom feed of vendor security advisories. Each scan reads it and flags posts that mention products in your inventory — often days before NVD has version data. The feed is tested before it's saved.</p>
+      <label>Known feeds</label>
+      <div class="list" style="margin-bottom:16px">
+        <button type="button" data-feed='{"name":"Cisco Security Advisories","url":"https://sec.cloudapps.cisco.com/security/center/psirtrss20/CiscoSecurityAdvisory.xml","vendor":"cisco"}'><span>{{ icon('rss', 18) }}</span><div><div class="t">Cisco Security Advisories</div><div class="s">official · RSS 2.0 · no login</div></div><span class="chev">{{ icon('chev', 14) }}</span></button>
+        <button type="button" data-feed='{"name":"CISA Cybersecurity Advisories","url":"https://www.cisa.gov/cybersecurity-advisories/cybersecurity-advisories.xml","vendor":""}'><span>{{ icon('rss', 18) }}</span><div><div class="t">CISA Cybersecurity Advisories</div><div class="s">all vendors · verify URL on first test</div></div><span class="chev">{{ icon('chev', 14) }}</span></button>
+      </div>
+      <div class="grid g2">
+        <div class="field"><label for="nf-name">Name</label><input id="nf-name" placeholder="Vendor advisories"></div>
+        <div class="field"><label for="nf-vendor">Only match this vendor <span class="faint">(optional)</span></label><input id="nf-vendor" class="mono" placeholder="cisco"></div>
+      </div>
+      <div class="field"><label for="nf-url">Feed URL</label><input id="nf-url" class="mono" placeholder="https://…" required></div>
+      <p class="hint">Dell, Broadcom (VMware) and NVIDIA don't publish RSS feeds; their advisories arrive through NVD. NVIDIA publishes machine-readable bulletins on GitHub, which may become a source later.</p>
+      <div class="err-msg" data-msg></div>
+    </div>
+    <div class="sheet-foot"><button class="btn" type="button" data-close-sheet>Cancel</button><button class="btn primary">Test &amp; add feed</button></div>
+  </form>
+</dialog>

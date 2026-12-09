@@ -43,8 +43,22 @@ def _digest_rows(database: dbm.Database, finding_ids: list[int]) -> list[dict]:
     return sorted(grouped.values(), key=lambda g: (not g["kev"], SEV_RANK.get(g["severity"], 4), -(g["score"] or 0)))
 
 
-def render_digest(cfg: Config, database: dbm.Database, finding_ids: list[int], scan: dict | None = None) -> tuple[str, str, str]:
+def _advisories(database: dbm.Database, ids: list[int]) -> list[dict]:
+    if not ids:
+        return []
+    import json
+    with database.connect() as c:
+        names = {r["id"]: r["name"] for r in c.execute("SELECT id, name FROM assets")}
+        rows = c.execute(f"""SELECT a.*, f.name feed FROM advisories a JOIN feeds f ON f.id=a.feed_id
+                             WHERE a.id IN ({','.join('?'*len(ids))}) ORDER BY a.id DESC""", ids).fetchall()
+    return [{"title": r["title"], "link": r["link"], "feed": r["feed"], "cves": [x for x in r["cves"].split(",") if x],
+             "assets": [names[i] for i in json.loads(r["asset_ids"]) if i in names]} for r in rows]
+
+
+def render_digest(cfg: Config, database: dbm.Database, finding_ids: list[int], scan: dict | None = None,
+                  advisory_ids: list[int] | None = None) -> tuple[str, str, str]:
     items = _digest_rows(database, finding_ids)
+    advisories = _advisories(database, advisory_ids or [])
     counts = {s: sum(1 for i in items if i["severity"] == s) for s in ("CRITICAL", "HIGH", "MEDIUM", "LOW")}
     kev = sum(1 for i in items if i["kev"])
     with database.connect() as c:
@@ -55,11 +69,13 @@ def render_digest(cfg: Config, database: dbm.Database, finding_ids: list[int], s
     n = len(items)
     if n:
         subject = f"{'[KEV] ' if kev else ''}{n} new vulnerabilit{'y' if n == 1 else 'ies'} in your inventory"
+    elif advisories:
+        subject = f"{len(advisories)} new vendor advisor{'y' if len(advisories) == 1 else 'ies'} for your inventory"
     else:
         subject = "No new vulnerabilities - scan summary"
     ctx = dict(cfg=cfg, items=items[:25], more=max(0, n - 25), counts=counts, kev=kev, n=n, open_total=open_total,
                overdue=overdue, expiring=expiring, colors=SEV_COLORS, subject=subject,
-               when=datetime.now().strftime("%A %d %B, %H:%M"), scan=scan or {})
+               when=datetime.now().strftime("%A %d %B, %H:%M"), scan=scan or {}, advisories=advisories)
     html = _env.get_template("email.html").render(**ctx)
     text = _env.get_template("email.txt").render(**ctx)
     return subject, html, text
@@ -112,10 +128,13 @@ def after_scan(cfg: Config, database: dbm.Database, result: dict) -> bool:
             q = ",".join("?" * len(result["kev_new"]))
             ids += [r[0] for r in c.execute(f"SELECT id FROM findings WHERE cve_id IN ({q}) AND status NOT IN ('resolved','not_affected')",
                                             result["kev_new"]) if r[0] not in ids]
-    if not ids and cfg.send_when != "always":
+        adv_ids = [r[0] for r in c.execute("SELECT id FROM advisories WHERE notified=0 AND asset_ids != '[]'")]
+    if not ids and not adv_ids and cfg.send_when != "always":
         return False
-    send(cfg, *render_digest(cfg, database, ids, result))
+    send(cfg, *render_digest(cfg, database, ids, result, adv_ids))
     with database.connect() as c:
+        if adv_ids:
+            c.execute(f"UPDATE advisories SET notified=1 WHERE id IN ({','.join('?'*len(adv_ids))})", adv_ids)
         all_ids = [r["id"] for r in rows] + ids
         if all_ids:
             c.execute(f"UPDATE findings SET notified=1 WHERE id IN ({','.join('?'*len(all_ids))})", all_ids)

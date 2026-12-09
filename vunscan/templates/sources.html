@@ -1,0 +1,42 @@
+{% extends "base.html" %}{% from "_macros.html" import icon %}
+{% block title %}Sources{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><div class="eyebrow"><b>$</b> vunscan sources ls</div><h1>Sources</h1><p>Where vulnerability data comes from. Every source is read on each scan; if one can't be read, the scan fails loudly.</p></div>
+  <div class="actions"><button class="btn primary" type="button" data-open-add="feed">{{ icon('plus') }}Add feed</button></div>
+</div>
+
+<div class="section-title"><h3>Built-in</h3></div>
+<section class="card"><div class="table-wrap"><table class="data"><tbody>
+  <tr style="cursor:default"><td><div class="cell-title">NVD — National Vulnerability Database</div><div class="cell-sub" style="max-width:none">CVE records with affected version ranges · services.nvd.nist.gov</div></td><td><span class="badge accent">matching</span></td></tr>
+  <tr style="cursor:default"><td><div class="cell-title">CISA Known Exploited Vulnerabilities</div><div class="cell-sub" style="max-width:none">Flags CVEs exploited in the wild · www.cisa.gov</div></td><td>{% if cfg.use_kev %}<span class="badge good">on</span>{% else %}<span class="badge">off</span>{% endif %}</td></tr>
+  <tr style="cursor:default"><td><div class="cell-title">FIRST EPSS</div><div class="cell-sub" style="max-width:none">Probability of exploitation in 30 days · api.first.org</div></td><td>{% if cfg.use_epss %}<span class="badge good">on</span>{% else %}<span class="badge">off</span>{% endif %}</td></tr>
+</tbody></table></div></section>
+
+<div class="section-title"><h3>Advisory feeds</h3><span class="faint small">RSS / Atom</span></div>
+<section class="card">{% if feeds %}<div class="table-wrap"><table class="data">
+  <thead><tr><th>Feed</th><th>Vendor filter</th><th>Items</th><th>Matched</th><th>Last read</th><th></th></tr></thead><tbody>
+  {% for f in feeds %}<tr style="cursor:default{% if not f.enabled %};opacity:.5{% endif %}">
+    <td><div class="cell-title">{{ f.name }}</div><div class="cell-sub mono" style="max-width:420px">{{ f.url }}</div></td>
+    <td class="mono small">{{ f.vendor or 'any' }}</td><td class="mono">{{ f.n }}</td><td class="mono">{{ f.hits }}</td>
+    <td class="small">{% if f.last_error %}<span class="badge bad" title="{{ f.last_error }}">error</span>{% elif f.last_ok %}<span class="status-dot"></span>{{ f.last_ok|ago }}{% else %}<span class="faint">next scan</span>{% endif %}</td>
+    <td style="text-align:right;white-space:nowrap"><button class="btn sm" data-action="toggle" data-url="/api/feeds/{{ f.id }}/toggle">{{ 'Pause' if f.enabled else 'Resume' }}</button> <button class="btn sm danger" data-action="delete" data-url="/api/feeds/{{ f.id }}">Delete</button></td>
+  </tr>{% if f.last_error %}<tr style="cursor:default"><td colspan="6" class="small" style="color:var(--red)">{{ f.last_error }}</td></tr>{% endif %}{% endfor %}
+</tbody></table></div>{% else %}<div class="empty">{{ icon('rss') }}<h3>No feeds</h3>Add the Cisco feed to start.</div>{% endif %}</section>
+
+<div class="section-title"><h3>Custom product types</h3><span class="faint small">added by your team</span></div>
+<section class="card">{% if products %}<div class="table-wrap"><table class="data"><thead><tr><th>Product type</th><th>Watching</th><th>By</th><th></th></tr></thead><tbody>
+  {% for p in products %}<tr style="cursor:default"><td><div class="cell-title">{{ p.label }}</div><div class="cell-sub">{{ p.category }}{% if p.version_hint %} · {{ p.version_hint }}{% endif %}</div></td>
+    <td class="mono small">{{ p.identifiers|join('  ') }}{% if p.keywords %}<div class="faint">kw: {{ p.keywords|join(', ') }}</div>{% endif %}</td>
+    <td class="small">{{ p.created_by }}</td>
+    <td style="text-align:right"><button class="btn sm danger" data-action="delete" data-url="/api/products/{{ p.id }}">Delete</button></td></tr>{% endfor %}
+</tbody></table></div>{% else %}<div class="empty" style="padding:32px">{{ icon('cube') }}<h3>None yet</h3><a href="#" data-open-add="product">Create one</a> for anything the built-in presets don't cover.</div>{% endif %}</section>
+
+<div class="section-title"><h3>Recent matched advisories</h3></div>
+<section class="card"><div class="card-body" style="padding-top:4px">
+  {% for a in advisories %}<div class="adv" style="display:flex;gap:12px;align-items:flex-start{% if a.dismissed %};opacity:.45{% endif %}"><a href="{{ a.link }}" target="_blank" rel="noopener noreferrer" style="flex:1;color:inherit"><div class="t">{{ a.title }}</div>
+    <div class="s">{{ a.feed }} · {{ a.published or a.first_seen|d }} · {{ a.assets|join(', ') }}{% if a.cve_list %} · {{ a.cve_list[:4]|join(' ') }}{% endif %}</div></a>
+    {% if not a.dismissed %}<button class="btn sm ghost" data-action="dismiss" data-url="/api/advisories/{{ a.id }}/dismiss">Dismiss</button>{% endif %}</div>
+  {% else %}<p class="muted" style="margin:10px 0 0">Nothing yet.</p>{% endfor %}
+</div></section>
+{% endblock %}

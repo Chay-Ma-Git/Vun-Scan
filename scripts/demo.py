@@ -25,6 +25,10 @@ cfg = load(cfg_path)
 if cfg.db_path.exists():
     cfg.db_path.unlink()
 database = dbm.Database(cfg.db_path)
+with database.connect() as c:  # offline demo: read a local sample feed instead of Cisco's live one
+    c.execute("DELETE FROM feeds")
+    c.execute("INSERT INTO feeds (name, url, vendor, created_by, created_at) VALUES (?,?,?,?,?)",
+              ("[DEMO] Vendor advisories", (ROOT / "tests" / "fixtures" / "advisories-demo.xml").as_uri(), "cisco", "demo", dbm.now()))
 import_csv(database, (ROOT / "inventory-sample.csv").read_text())
 demo_versions = {  # example versions so the demo shows matches
     "MDS 9132T": ("9.4(2)", ""), "UCS C240 M6SX": ("4.3(2.240002)", ""), "UCS C220 M7S": ("4.3(4.242038)", ""),
@@ -40,6 +44,8 @@ with database.connect() as c:
     c.execute("UPDATE assets SET warranty_end='2026-03-31' WHERE name='ProLiant DL360 Gen9'")
     c.execute("UPDATE assets SET warranty_end='2028-09-30' WHERE name LIKE 'UCS C2%' OR name LIKE 'PowerStore%'")
 Scanner(cfg, database).run(trigger="demo", notify=False)
+with database.connect() as c:  # pretend the advisories arrived after the baseline so they show as new
+    c.execute("UPDATE advisories SET notified=0")
 with database.connect() as c:
     def setst(cve, asset, status, note, by="Priya (infra)", until=None, owner=""):
         fid = c.execute("SELECT f.id FROM findings f JOIN assets a ON a.id=f.asset_id WHERE cve_id=? AND a.name=?", (cve, asset)).fetchone()

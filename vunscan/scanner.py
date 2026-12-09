@@ -103,7 +103,8 @@ class Scanner:
     def _run(self, trigger: str, notify: bool) -> dict:
         with self.db.connect() as c:
             scan_id = c.execute("INSERT INTO scans (started_at, trigger) VALUES (?,?)", (dbm.now(), trigger)).lastrowid
-        result = {"scan_id": scan_id, "status": "failed", "new": [], "closed": 0, "fetched": 0, "kev_new": []}
+        result = {"scan_id": scan_id, "status": "failed", "new": [], "closed": 0, "fetched": 0, "kev_new": [],
+                  "advisories_new": []}
         try:
             self.log(f"Scan #{scan_id} started ({trigger})")
             with self.db.connect() as c:
@@ -112,6 +113,7 @@ class Scanner:
                 raise ScanError("Inventory is empty - add assets before scanning")
             result["fetched"] = self._sync(assets)
             result["kev_new"] = self._enrich()
+            result["advisories_new"] = self._advisories(assets)
             new, closed = self._match(assets)
             result["new"], result["closed"] = new, closed
             result["status"] = "ok"
@@ -175,6 +177,31 @@ class Scanner:
                       (query_key, started.isoformat()))
         self.log(f"  {len(cves)} records")
         return len(cves)
+
+    def _advisories(self, assets) -> list[int]:
+        from .sources import advisories as adv
+        with self.db.connect() as c:
+            feeds = c.execute("SELECT * FROM feeds WHERE enabled=1 ORDER BY id").fetchall()
+        new: list[int] = []
+        for f in feeds:
+            if self.feeds.offline and not f["url"].startswith("file://"):
+                self.log(f"Feed {f['name']}: skipped in offline mode")
+                continue
+            try:
+                items = adv.parse(self.feeds.fetch_url(f["url"]))
+            except Exception as e:
+                with self.db.connect() as c:
+                    c.execute("UPDATE feeds SET last_error=? WHERE id=?", (str(e)[:500], f["id"]))
+                raise ScanError(f"Could not read advisory feed '{f['name']}' ({f['url']}): {e}") from e
+            with self.db.connect() as c:
+                ids = adv.store(c, f["id"], items, assets, f["vendor"])
+                if f["last_ok"] is None and ids:  # first fetch = baseline, don't email history
+                    c.execute(f"UPDATE advisories SET notified=1 WHERE id IN ({','.join('?'*len(ids))})", ids)
+                    ids = []
+                c.execute("UPDATE feeds SET last_ok=?, last_error='' WHERE id=?", (dbm.now(), f["id"]))
+            new += ids
+            self.log(f"Feed {f['name']}: {len(items)} items, {len(ids)} new matching your inventory")
+        return new
 
     def _enrich(self) -> list[str]:
         kev_new: list[str] = []

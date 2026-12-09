@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% from "_macros.html" import icon %}
 {% block title %}Settings{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>Settings</h1><p>Settings live in <span class="mono">config.toml</span> on the server. Restart the service after editing it.</p></div></div>
+<div class="page-head"><div><div class="eyebrow"><b>$</b> vunscan config show</div><h1>Settings</h1><p>Settings live in <span class="mono">config.toml</span> on the server. Restart the service after editing it.</p></div></div>
 {% if sent %}<div class="banner ok">{{ icon('check') }}Test email sent to {{ cfg.mail_to|join(', ') }}.</div>{% endif %}
 {% if error %}<div class="banner err">{{ icon('alert') }}{{ error }}</div>{% endif %}
 <div class="row r-1-1">

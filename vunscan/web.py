@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import re
 import hashlib
 import hmac
 import io
@@ -16,7 +17,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import __version__, cpe, db as dbm, notifier, presets
+from . import __version__, catalog, cpe, db as dbm, notifier, presets
 from .config import Config, load
 from .scanner import Scanner, ScanError, asset_identities
 from .sources.feeds import Feeds
@@ -127,13 +128,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                                     WHERE f.status='risk_accepted' AND f.accepted_until <= date('now','+30 day')
                                     ORDER BY f.accepted_until LIMIT 5""").fetchall()
             scans = c.execute("SELECT * FROM scans ORDER BY id DESC LIMIT 14").fetchall()
+            advisories = _advisory_rows(c, limit=6)
         cats: dict[str, dict] = {}
         for r in by_cat:
             cats.setdefault(r["category"], {s: 0 for s in SEVERITIES})[r["severity"] or "NONE"] = r["n"]
         cats = dict(sorted(cats.items(), key=lambda kv: -sum(kv[1].values())))
         return render(request, "dashboard.html", sev=sev, kev=kev, overdue=overdue, status_counts=status_counts,
                       assets_total=assets_total, affected=affected, oow=oow, attention=attention, cats=cats,
-                      expiring=expiring, scans=list(reversed(scans)))
+                      expiring=expiring, scans=list(reversed(scans)), advisories=advisories)
 
     # ---------- findings ----------
     def query_findings(params: dict):
@@ -251,8 +253,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return render(request, "assets.html", rows=rows, q=q, category=category)
 
     def asset_form(request: Request, asset=None, error: str = ""):
-        return render(request, "asset_form.html", a=asset, error=error, presets=presets.PRESETS,
-                      presets_json=json.dumps({p["key"]: p for p in presets.PRESETS}))
+        prods = catalog.all_products(database)
+        return render(request, "asset_form.html", a=asset, error=error, presets=prods,
+                      presets_json=json.dumps({p["key"]: p for p in prods}))
 
     @app.get("/assets/new", response_class=HTMLResponse)
     def asset_new(request: Request):
@@ -335,6 +338,123 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         added, skipped, errors = import_csv(database, text)
         return RedirectResponse("/assets?" + urlencode({"imported": added, "skipped": skipped, "errors": "; ".join(errors[:5])}), status_code=303)
 
+    # ---------- add-anything (dashboard sheet) ----------
+    @app.get("/api/catalog")
+    def api_catalog():
+        return {"products": [{k: p.get(k) for k in ("key", "label", "category", "vendor", "identifiers", "keywords",
+                                                       "version_hint", "builtin", "hw")} for p in catalog.all_products(database)]}
+
+    @app.post("/api/assets/quick")
+    async def api_asset_quick(request: Request):
+        b = await request.json()
+        prod = catalog.find(database, b.get("product") or "")
+        if not prod:
+            return JSONResponse({"error": "Pick a product type first"}, status_code=400)
+        name = (b.get("name") or "").strip() or prod["label"]
+        model = (b.get("model") or "").strip()
+        idents = presets.expand(prod, model, "", "")
+        try:
+            idents = [str(cpe.Identity.parse(i)) for i in idents]
+            qty = max(1, int(b.get("quantity") or 1))
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        if not idents and not prod["keywords"]:
+            return JSONResponse({"error": "This product type has nothing to match on"}, status_code=400)
+        now = dbm.now()
+        with database.connect() as c:
+            aid = c.execute("""INSERT INTO assets (name, category, vendor, model, quantity, version, version_update, build,
+                               location, identifiers, keywords, preset, created_at, updated_at)
+                               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                            (name, prod["category"], prod["vendor"], model, qty, (b.get("version") or "").strip(),
+                             (b.get("version_update") or "").strip(), (b.get("build") or "").strip(),
+                             (b.get("location") or "").strip(), json.dumps(idents), json.dumps(prod["keywords"]),
+                             prod["key"], now, now)).lastrowid
+        return {"ok": True, "id": aid, "identifiers": idents}
+
+    @app.post("/api/products")
+    async def api_product_create(request: Request):
+        b = await request.json()
+        label = (b.get("label") or "").strip()
+        if not label:
+            return JSONResponse({"error": "Give the product a name"}, status_code=400)
+        try:
+            idents = [str(cpe.Identity.parse(i)).split("@")[0] for i in b.get("identifiers", []) if i.strip()]
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        kws = [k.strip() for k in b.get("keywords", []) if k.strip()]
+        if not idents and not kws:
+            return JSONResponse({"error": "Add at least one identifier or keyword"}, status_code=400)
+        match = (b.get("match") or "").strip()
+        if match:
+            try:
+                re.compile(match)
+            except Exception:  # noqa: BLE001
+                match = re.escape(match.lower())
+        key = catalog.slug(label)
+        with database.connect() as c:
+            if c.execute("SELECT 1 FROM products WHERE key=?", (key,)).fetchone() or catalog.find(database, key):
+                return JSONResponse({"error": "A product with that name already exists"}, status_code=400)
+            c.execute("""INSERT INTO products (key, label, category, vendor, match, identifiers, keywords, version_hint,
+                         created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                      (key, label, b.get("category") or "Other", (b.get("vendor") or "").strip(), match,
+                       json.dumps(idents), json.dumps(kws), (b.get("version_hint") or "").strip(),
+                       request.state.user, dbm.now()))
+        return {"ok": True, "key": key}
+
+    @app.delete("/api/products/{pid}")
+    def api_product_delete(pid: int):
+        with database.connect() as c:
+            c.execute("DELETE FROM products WHERE id=?", (pid,))
+        return {"ok": True}
+
+    @app.post("/api/feeds")
+    async def api_feed_create(request: Request):
+        from .sources import advisories as adv
+        b = await request.json()
+        url = (b.get("url") or "").strip()
+        if not url.startswith("https://"):
+            return JSONResponse({"error": "Feed URL must start with https://"}, status_code=400)
+        try:
+            items = adv.parse(Feeds(cfg).fetch_url(url))
+        except Exception as e:  # noqa: BLE001
+            return JSONResponse({"error": f"Could not read that feed: {e}"}, status_code=400)
+        name = (b.get("name") or "").strip() or url.split("/")[2]
+        try:
+            with database.connect() as c:
+                c.execute("INSERT INTO feeds (name, url, vendor, created_by, created_at) VALUES (?,?,?,?,?)",
+                          (name, url, (b.get("vendor") or "").strip().lower(), request.state.user, dbm.now()))
+        except Exception:  # noqa: BLE001
+            return JSONResponse({"error": "That feed is already added"}, status_code=400)
+        return {"ok": True, "items": len(items), "sample": [i["title"] for i in items[:3]]}
+
+    @app.post("/api/feeds/{fid}/toggle")
+    def api_feed_toggle(fid: int):
+        with database.connect() as c:
+            c.execute("UPDATE feeds SET enabled = 1 - enabled WHERE id=?", (fid,))
+        return {"ok": True}
+
+    @app.delete("/api/feeds/{fid}")
+    def api_feed_delete(fid: int):
+        with database.connect() as c:
+            c.execute("DELETE FROM feeds WHERE id=?", (fid,))
+        return {"ok": True}
+
+    @app.post("/api/advisories/{aid}/dismiss")
+    def api_advisory_dismiss(aid: int):
+        with database.connect() as c:
+            c.execute("UPDATE advisories SET dismissed=1 WHERE id=?", (aid,))
+        return {"ok": True}
+
+    @app.get("/sources", response_class=HTMLResponse)
+    def sources(request: Request):
+        with database.connect() as c:
+            feeds = c.execute("""SELECT f.*, (SELECT COUNT(*) FROM advisories a WHERE a.feed_id=f.id) n,
+                                        (SELECT COUNT(*) FROM advisories a WHERE a.feed_id=f.id AND a.asset_ids != '[]') hits
+                                 FROM feeds f ORDER BY f.id""").fetchall()
+            advisories = _advisory_rows(c, limit=50, include_dismissed=True)
+        return render(request, "sources.html", feeds=feeds, advisories=advisories,
+                      products=[p for p in catalog.all_products(database) if not p["builtin"]])
+
     # ---------- scans / settings ----------
     @app.get("/scans", response_class=HTMLResponse)
     def scans(request: Request):
@@ -365,7 +485,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.get("/settings", response_class=HTMLResponse)
     def settings(request: Request, sent: str = "", error: str = ""):
-        return render(request, "settings.html", sent=sent, error=error, presets=presets.PRESETS)
+        return render(request, "settings.html", sent=sent, error=error, presets=catalog.all_products(database))
 
     @app.post("/settings/test-email")
     def test_email(request: Request):
@@ -420,7 +540,7 @@ def import_csv(database: dbm.Database, text: str) -> tuple[int, int, list[str]]:
     now = dbm.now()
     with database.connect() as c:
         for g in groups.values():
-            preset = presets.guess(g.get("vendor", ""), g.get("model", ""))
+            preset = catalog.guess(database, g.get("vendor", ""), g.get("model", ""))
             idents = [s.strip() for s in g.get("identifiers", "").split(";") if s.strip()]
             kws = [s.strip() for s in g.get("keywords", "").split(";") if s.strip()]
             if not idents and preset:
@@ -445,6 +565,20 @@ def import_csv(database: dbm.Database, text: str) -> tuple[int, int, list[str]]:
                        json.dumps(idents), json.dumps(kws), (preset or {}).get("key", ""), now, now))
             added += 1
     return added, skipped, errors
+
+
+def _advisory_rows(c, limit=6, include_dismissed=False):
+    rows = c.execute(f"""SELECT a.*, f.name feed FROM advisories a JOIN feeds f ON f.id=a.feed_id
+                         WHERE a.asset_ids != '[]' {'' if include_dismissed else 'AND a.dismissed=0'}
+                         ORDER BY a.first_seen DESC, a.id DESC LIMIT ?""", (limit,)).fetchall()
+    names = {r["id"]: r["name"] for r in c.execute("SELECT id, name FROM assets")}
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["assets"] = [names[i] for i in json.loads(r["asset_ids"]) if i in names]
+        d["cve_list"] = [x for x in r["cves"].split(",") if x]
+        out.append(d)
+    return out
 
 
 def _form_back(form: dict, aid) -> dict:

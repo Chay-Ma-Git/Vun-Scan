@@ -10,7 +10,11 @@
   {% if i.fixed_in %}Fix: upgrade to {{ i.fixed_in }} or later. {% endif %}Due {{ i.due }}.
 {% endfor %}{% if more %}+ {{ more }} more in the dashboard
 {% endif %}{% else %}No new vulnerabilities matched your inventory.
-{% endif %}
+{% endif %}{% if advisories %}
+Vendor advisories:
+{% for a in advisories[:10] %}- {{ a.title }} ({{ a.feed }}; mentions {{ a.assets|join(', ') }})
+  {{ a.link }}
+{% endfor %}{% endif %}
 Open findings: {{ open_total }} | Past due: {{ overdue }} | Acceptances expiring in 14 days: {{ expiring }}
 
 Review: {{ cfg.base_url }}/findings?status=new
