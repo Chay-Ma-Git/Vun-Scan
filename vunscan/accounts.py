@@ -23,11 +23,10 @@ from . import db as dbm
 ROLES = {"admin": "Admin", "operator": "Operator", "viewer": "Viewer"}
 RANK = {"viewer": 0, "operator": 1, "admin": 2}
 MIN_PASSWORD = 10
-# A username/login id: letters or digits, then letters, digits, dot, underscore or hyphen; no spaces.
-# \w matches any language's letters and digits, so jürgen or zoë work; 1-32 characters.
+# A username/login id: 1-32 characters, a letter or digit first, then letters, digits, dot,
+# underscore or hyphen; no spaces.
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$")   # ASCII only: no look-alike letters
-# scrypt cost: ~50 ms and 16 MB per check on a server; enough to make guessing a stolen hash slow.
-# OWASP's scrypt baseline (N=2^17, r=8, p=1): about 0.35 s and 128 MB per check. Older, weaker hashes
+# scrypt cost: OWASP's scrypt baseline (N=2^17, r=8, p=1): about 0.35 s and 128 MB per check. Older, weaker hashes
 # are replaced at the next successful sign-in. At most two checks run at once, so a burst of sign-in
 # attempts cannot exhaust the server's memory.
 N, R, P = 2 ** 17, 8, 1
@@ -104,7 +103,9 @@ def authenticate(conn, name: str, password: str):
         return None
     if needs_rehash(u["pw_hash"]):
         # Same password, stronger hash. (Other browsers signed in with the old hash sign in again once.)
-        conn.execute("UPDATE users SET pw_hash=? WHERE id=?", (hash_password(password), u["id"]))
+        # Only if the hash is still the one just checked: a password reset in the meantime wins.
+        conn.execute("UPDATE users SET pw_hash=? WHERE id=? AND pw_hash=?",
+                     (hash_password(password), u["id"], u["pw_hash"]))
     conn.execute("UPDATE users SET last_login=? WHERE id=?", (dbm.now(), u["id"]))
     return find(conn, u["name"])
 

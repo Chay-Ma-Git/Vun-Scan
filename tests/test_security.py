@@ -123,3 +123,13 @@ def test_throttle_total_limit_spares_clients_that_did_not_fail():
     assert th.wait("10.0.0.1") == 0      # and it all clears after the window
 
 
+
+
+def test_connected_address_must_be_public():
+    import pytest
+    from vunscan.security import UnsafeURL, check_peer
+    check_peer("8.8.8.8", "example.org")
+    for bad in ("127.0.0.1", "10.1.2.3", "169.254.169.254", "::1", "fe80::1%eth0"):
+        with pytest.raises(UnsafeURL):
+            check_peer(bad, "example.org")
+

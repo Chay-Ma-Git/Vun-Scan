@@ -48,6 +48,12 @@ def compare(a: str, b: str) -> int:
     return 0
 
 
+def usable(value: str | None) -> bool:
+    """Can this be compared at all? Every real firmware version has a digit; "unknown", "n/a",
+    "TBD" or "latest" typed into a version field do not, and must count as no version."""
+    return bool(value) and any(c.isdigit() for c in unescape(value))
+
+
 def equal(a: str, b: str) -> bool:
     return compare(a, b) == 0
 

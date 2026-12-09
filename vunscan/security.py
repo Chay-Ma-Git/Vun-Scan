@@ -85,6 +85,14 @@ class UnsafeURL(ValueError):
     pass
 
 
+def check_peer(addr: str, host: str) -> None:
+    """The address actually connected to must be public too: a name that resolved to a public
+    address for the check and to an internal one for the connection (DNS rebinding) is refused."""
+    a = ipaddress.ip_address(addr.split("%")[0])
+    if not a.is_global or a.is_multicast:
+        raise UnsafeURL(f"{host} connected to an internal or reserved address; only public feeds are allowed")
+
+
 def check_public_https(url: str, *, proxy_configured: bool) -> None:
     """Refuse URLs that would make the server reach into the internal network (SSRF).
 

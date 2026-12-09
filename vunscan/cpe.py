@@ -82,7 +82,7 @@ class Identity:
 
 # CPE fields after version/update: edition, language, sw_edition, target_sw, target_hw, other.
 # Assets do not record these, so a criterion that narrows by one of them can be shown but never confirmed.
-_NARROWING = (7, 9, 10, 11, 12)
+_NARROWING = (7, 8, 9, 10, 11, 12)
 
 
 def _wild(v: str) -> bool:
@@ -158,20 +158,23 @@ def _criterion_hits(m: dict, identities: list[Identity]) -> tuple[bool, bool, Id
     for ident in identities:
         if part not in ("*", ident.part) or vendor != ident.vendor or not same_product(product, ident):
             continue
+        known = versions.usable(ident.version)   # "unknown" / "n/a" typed as a version = no version
         if ident.part == "h" and not has_range:
+            # A hardware revision is rarely recorded: only a recorded, different one rules it out.
+            if not _wild(ver) and known and not versions.equal(ver, ident.version):
+                continue
             return True, False, ident
         if has_range:
-            if not ident.version:
+            if not known:
                 return True, True, ident
             if not versions.in_range(ident.version, **rng):
                 continue
         elif not _wild(ver):
-            if not ident.version:
+            if not known:
                 return True, True, ident
             if not versions.equal(ver, ident.version):
                 continue
-        else:
-            return True, False, ident  # any version of the product
+        # Any version of the product, or a version that fits: the update restriction still applies.
         upd_state = _update_check(upd, ident)
         if upd_state == "no":
             continue
@@ -207,8 +210,15 @@ def _narrowed(criteria: list[str]) -> bool:
     return any(not _wild(split_cpe(c)[i]) for c in criteria for i in _NARROWING)
 
 
-def _platform_vendors(nodes) -> set[str]:
-    return {split_cpe(m.get("criteria", ""))[3].lower() for n in nodes for m in n[0].get("cpeMatch", [])}
+def _hardware_list_vendors(nodes) -> set[str]:
+    """Vendors of the failed platform nodes that are pure hardware lists. Only such a list can rule
+    the asset out: a failed non-hardware condition (another product we may simply not record) can't."""
+    out = set()
+    for n in nodes:
+        fields = [split_cpe(m.get("criteria", "")) for m in n[0].get("cpeMatch", [])]
+        if fields and all(f[2] == "h" for f in fields):
+            out |= {f[3].lower() for f in fields}
+    return out
 
 
 def evaluate(configurations: list[dict], identities: list[Identity],
@@ -239,8 +249,8 @@ def evaluate(configurations: list[dict], identities: list[Identity],
                 continue
             if pf_ok:
                 conf = VERSION_UNKNOWN if unknown else CONFIRMED
-            elif hw and {i.vendor for i in hw} & _platform_vendors(pf_nodes):
-                continue  # asset hardware is known and is not one of the listed platforms
+            elif hw and {i.vendor for i in hw} & _hardware_list_vendors([e for e in pf_nodes if not e[1]]):
+                continue  # asset hardware is known and is not in the CVE's list of that vendor's hardware
             else:
                 conf = PLATFORM_UNVERIFIED
         else:

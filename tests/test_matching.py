@@ -120,3 +120,46 @@ def test_real_vendor_version_orderings():
         for lo, hi in zip(seq, seq[1:]):
             assert versions.compare(lo, hi) < 0, (lo, hi)
             assert versions.compare(hi, lo) > 0, (hi, lo)
+
+
+# --- Review findings (independent audit) -------------------------------------------------------
+
+def _one(criteria, **rng):
+    return [{"nodes": [{"operator": "OR", "cpeMatch": [{"vulnerable": True, "criteria": criteria, **rng}]}]}]
+
+
+def test_any_version_still_honours_the_update_restriction():
+    cfg = _one("cpe:2.3:o:vmware:esxi:*:update3:*:*:*:*:*:*")
+    assert not evaluate(cfg, [Identity("o", "vmware", "esxi", "8.0", "update1")]).matched
+    assert evaluate(cfg, [Identity("o", "vmware", "esxi", "8.0", "update3")]).confidence == CONFIRMED
+    assert evaluate(cfg, [Identity("o", "vmware", "esxi", "8.0")]).confidence == VERSION_UNKNOWN
+
+
+def test_hardware_revision_rules_out_only_when_recorded_and_different():
+    cfg = _one("cpe:2.3:h:acme:box:2:*:*:*:*:*:*:*")
+    assert not evaluate(cfg, [Identity("h", "acme", "box", "3")]).matched
+    assert evaluate(cfg, [Identity("h", "acme", "box", "2")]).matched
+    assert evaluate(cfg, [Identity("h", "acme", "box")]).matched        # revision not recorded
+
+
+def test_language_narrowing_is_not_confirmed():
+    cfg = _one("cpe:2.3:a:acme:app:1.0:*:*:de:*:*:*:*")
+    assert evaluate(cfg, [Identity("a", "acme", "app", "1.0")]).confidence == PLATFORM_UNVERIFIED
+
+
+def test_placeholder_versions_count_as_no_version():
+    cfg = _one(NX, versionEndExcluding="9.4(3)")
+    for v in ("unknown", "n/a", "TBD", "latest", "-"):
+        assert evaluate(cfg, [Identity("o", "cisco", "nx-os", v)]).confidence == VERSION_UNKNOWN, v
+    assert versions.usable("9.4(2a)") and not versions.usable("n/a") and not versions.usable("")
+
+
+def test_failed_software_condition_does_not_exclude_known_hardware():
+    # Our MDS is in the hardware list; a second platform condition names software we don't record.
+    cfg = [{"operator": "AND", "nodes": [
+        {"operator": "OR", "cpeMatch": [{"vulnerable": True, "criteria": NX, "versionEndExcluding": "9.4(3)"}]},
+        {"operator": "OR", "cpeMatch": [{"vulnerable": False, "criteria": "cpe:2.3:h:cisco:mds_9132t:-:*:*:*:*:*:*:*"}]},
+        {"operator": "OR", "cpeMatch": [{"vulnerable": False, "criteria": "cpe:2.3:a:cisco:data_center_network_manager:-:*:*:*:*:*:*:*"}]}]}]
+    assert evaluate(cfg, MDS).confidence == PLATFORM_UNVERIFIED
+    # ...while a hardware list of the same vendor that leaves our model out still rules it out.
+    assert not evaluate(PLATFORM_CFG, [Identity("o", "cisco", "nx-os", "9.4(2)"), Identity("h", "cisco", "nexus_9300")]).matched

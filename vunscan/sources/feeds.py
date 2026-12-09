@@ -12,7 +12,7 @@ from urllib.request import url2pathname
 import httpx
 
 from ..config import Config
-from ..security import check_public_https, tls_context
+from ..security import check_peer, check_public_https, tls_context
 
 NVD_CVES = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 NVD_CPES = "https://services.nvd.nist.gov/rest/json/cpes/2.0"
@@ -149,6 +149,11 @@ class Feeds:
         for _ in range(5):
             check_public_https(url, proxy_configured=bool(self.cfg.proxy))
             with self.client.stream("GET", url, follow_redirects=False) as r:
+                if not self.cfg.proxy:   # through a proxy, the peer is the proxy and it resolves the name
+                    ns = r.extensions.get("network_stream")
+                    peer = ns.get_extra_info("server_addr") if ns else None
+                    if peer:
+                        check_peer(peer[0], urlsplit(url).hostname or "")
                 if r.is_redirect:
                     url = str(r.url.join(r.headers.get("location", "")))
                     continue
