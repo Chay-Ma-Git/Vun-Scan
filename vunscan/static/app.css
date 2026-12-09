@@ -319,3 +319,4 @@ dialog.card::backdrop{background:rgba(0,0,0,.55)}
   main{padding:20px}.kpis{grid-template-columns:repeat(2,1fr)}.g3,.g4{grid-template-columns:1fr 1fr}.ident-row{grid-template-columns:1fr 1fr}h1{font-size:28px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 .r-2-1 .cell-sub{max-width:230px}
+.linkbtn{background:none;border:0;padding:0;font:inherit;color:var(--blue,#0A84FF);cursor:pointer}.linkbtn:hover{text-decoration:underline}

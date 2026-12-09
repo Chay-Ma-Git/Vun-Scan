@@ -12,10 +12,12 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from . import cpe, db as dbm
 from .config import Config
 from .scanner import severity_ok
+from .security import safe_url
 from .statuses import OPEN, SEV_RANK
 
 _env = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"),
                    autoescape=select_autoescape(["html"]))
+_env.filters["safe_url"] = safe_url
 
 SEV_COLORS = {"CRITICAL": "#B4123A", "HIGH": "#C2410C", "MEDIUM": "#A16207", "LOW": "#1D5FBF", "NONE": "#5B6472"}
 

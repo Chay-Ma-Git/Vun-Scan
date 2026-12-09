@@ -94,7 +94,7 @@
     <div class="card-head"><h2>Vendor advisories mentioning your products</h2><a class="link" href="/sources">Sources →</a></div>
     <div class="card-body" style="padding-top:4px">
       {% for a in advisories %}
-        <a class="adv" href="{{ a.link }}" target="_blank" rel="noopener noreferrer"><div class="t">{{ a.title }}</div>
+        <a class="adv" href="{{ a.link|safe_url }}" target="_blank" rel="noopener noreferrer"><div class="t">{{ a.title }}</div>
           <div class="s">{{ a.feed }} · {{ a.first_seen|ago }} · {{ a.assets|join(', ') }}{% if a.cve_list %} · {{ a.cve_list[:3]|join(' ') }}{% endif %}</div></a>
       {% else %}<p class="muted" style="margin:10px 0 0">No advisories matched yet. Feeds are read on every scan — <a href="#" data-open-add="feed">add a feed</a>.</p>{% endfor %}
     </div>

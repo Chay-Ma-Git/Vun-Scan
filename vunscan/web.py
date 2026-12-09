@@ -7,10 +7,12 @@ import hashlib
 import hmac
 import io
 import json
+
+import httpx
 import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
@@ -20,6 +22,7 @@ from fastapi.templating import Jinja2Templates
 from . import __version__, catalog, cpe, db as dbm, notifier, presets
 from .config import Config, load
 from .scanner import Scanner, ScanError, asset_identities
+from .security import SECURITY_HEADERS, WEAK_SECRETS, UnsafeURL, csv_cell, redact_url, safe_next, safe_url
 from .sources.feeds import Feeds
 from .statuses import CATEGORIES, HANDLED, OPEN, SEV_RANK, SEVERITIES, STATUSES
 
@@ -29,8 +32,20 @@ COOKIE = "vunscan_user"
 
 def create_app(cfg: Config | None = None) -> FastAPI:
     cfg = cfg or load()
+    # Refuse to start insecurely: a guessable cookie key lets anyone forge a sign-in, and an
+    # empty password lets anyone on the network in. `open_access = true` is an explicit opt-out.
+    if cfg.secret_key in WEAK_SECRETS or len(cfg.secret_key) < 32:
+        raise SystemExit("config.toml: [app] secret_key must be a random string of 32+ characters "
+                         "(the Windows installer generates one).")
+    if not cfg.password and not cfg.open_access:
+        raise SystemExit("config.toml: set [app] password (shared UI password), or set open_access = true "
+                         "if the server is protected some other way (e.g. IIS Windows Authentication).")
     database = dbm.Database(cfg.db_path)
-    app = FastAPI(title=cfg.app_name, docs_url=None, redoc_url=None, openapi_url=None)
+    # Telemetry: FastAPI's built-in OpenTelemetry hooks are switched off explicitly, so the
+    # app never exports traces/metrics even if OTEL_* / FASTAPI_OTEL_* variables are set.
+    app = FastAPI(title=cfg.app_name, docs_url=None, redoc_url=None, openapi_url=None,
+                  telemetry={"tracing": False, "metrics": False, "logs": False,
+                             "operation_spans": False, "auto_configure": False})
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=HERE / "templates")
     tpl.env.globals.update(cfg=cfg, STATUSES=STATUSES, SEVERITIES=SEVERITIES, CATEGORIES=CATEGORIES,
@@ -38,12 +53,16 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     tpl.env.filters["ago"] = _ago
     tpl.env.filters["d"] = lambda v: (v or "")[:10]
     tpl.env.filters["loads"] = dbm.loads
+    tpl.env.filters["safe_url"] = safe_url
+    tpl.env.filters["redact_url"] = redact_url
     tpl.env.globals["qs"] = lambda params, **kw: urlencode({k: v for k, v in {**params, **kw}.items() if v not in (None, "")})
     state = {"scan_thread": None}
 
     # ---------- auth: optional shared password, always a name for the audit trail ----------
     def sign(name: str) -> str:
-        sig = hmac.new(cfg.secret_key.encode(), name.encode(), hashlib.sha256).hexdigest()[:24]
+        # The password is part of the key, so changing it signs everyone out.
+        key = hashlib.sha256(f"{cfg.secret_key}\0{cfg.password}".encode()).digest()
+        sig = hmac.new(key, name.encode(), hashlib.sha256).hexdigest()
         return f"{name}|{sig}"
 
     def current_user(request: Request) -> str | None:
@@ -53,9 +72,16 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             return name
         return None
 
+    trusted = {urlsplit(o).netloc.lower() for o in [cfg.base_url, *cfg.trusted_origins] if o}
+
     @app.middleware("http")
     async def require_login(request: Request, call_next):
         path = request.url.path
+        # CSRF: state-changing requests must come from a page served by this app.
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            src = request.headers.get("origin") or request.headers.get("referer") or ""
+            if urlsplit(src).netloc.lower() not in trusted | {request.url.netloc.lower()}:
+                return PlainTextResponse("Cross-site request refused", status_code=403)
         if path.startswith("/static") or path in ("/login", "/healthz"):
             return await call_next(request)
         user = current_user(request)
@@ -65,6 +91,15 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             return RedirectResponse("/login?" + urlencode({"next": str(request.url.path)}), status_code=303)
         request.state.user = user
         return await call_next(request)
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        resp = await call_next(request)
+        for k, v in SECURITY_HEADERS.items():
+            if k == "Cache-Control" and request.url.path.startswith("/static"):
+                continue
+            resp.headers.setdefault(k, v)
+        return resp
 
     def render(request: Request, name: str, **ctx):
         with database.connect() as c:
@@ -83,7 +118,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.get("/login", response_class=HTMLResponse)
     def login_page(request: Request, next: str = "/", error: str = ""):
-        return tpl.TemplateResponse(request, "login.html", {"next": next, "error": error, "need_password": bool(cfg.password)})
+        return tpl.TemplateResponse(request, "login.html", {"next": safe_next(next), "error": error, "need_password": bool(cfg.password)})
 
     @app.post("/login")
     def login(name: str = Form(...), password: str = Form(""), next: str = Form("/")):
@@ -92,11 +127,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             return RedirectResponse("/login?error=Enter+your+name", status_code=303)
         if cfg.password and not hmac.compare_digest(password, cfg.password):
             return RedirectResponse("/login?error=Wrong+password&" + urlencode({"next": next}), status_code=303)
-        resp = RedirectResponse(next if next.startswith("/") else "/", status_code=303)
-        resp.set_cookie(COOKIE, sign(name), httponly=True, samesite="lax", max_age=60 * 60 * 24 * 30)
+        resp = RedirectResponse(safe_next(next), status_code=303)
+        resp.set_cookie(COOKIE, sign(name), httponly=True, samesite="lax", max_age=60 * 60 * 24 * 7,
+                        secure=cfg.base_url.startswith("https://"))
         return resp
 
-    @app.get("/logout")
+    @app.post("/logout")
     def logout():
         resp = RedirectResponse("/login", status_code=303)
         resp.delete_cookie(COOKIE)
@@ -186,10 +222,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         w.writerow(["cve", "severity", "cvss", "kev", "epss", "asset", "model", "category", "quantity", "version", "status",
                     "owner", "ticket", "note", "accepted_until", "due_date", "fixed_in", "confidence", "first_seen", "last_seen"])
         for r in rows:
-            w.writerow([r["cve_id"], r["severity"], r["cvss_score"], "yes" if r["kev"] else "", r["epss"], r["asset"], r["model"],
+            w.writerow([csv_cell(v) for v in [r["cve_id"], r["severity"], r["cvss_score"], "yes" if r["kev"] else "", r["epss"], r["asset"], r["model"],
                         r["category"], r["quantity"], r["version"], STATUSES[r["status"]]["label"], r["owner"], r["ticket"],
                         r["status_note"], r["accepted_until"], r["due_date"], r["fixed_in"],
-                        cpe.CONFIDENCE_LABELS.get(r["confidence"]), r["first_seen"][:10], r["last_seen"][:10]])
+                        cpe.CONFIDENCE_LABELS.get(r["confidence"]), r["first_seen"][:10], r["last_seen"][:10]]])
         return Response(buf.getvalue(), media_type="text/csv",
                         headers={"Content-Disposition": f"attachment; filename=vunscan-findings-{dbm.today()}.csv"})
 
@@ -214,6 +250,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         status = body.get("status")
         note = (body.get("note") or "").strip()
         until = body.get("accepted_until") or None
+        if until:
+            try:
+                until = date.fromisoformat(str(until)).isoformat()
+            except ValueError:
+                return JSONResponse({"error": "Expiry must be a date (YYYY-MM-DD)"}, status_code=400)
+            if until <= dbm.today():
+                return JSONResponse({"error": "Expiry must be in the future"}, status_code=400)
         if status not in STATUSES or not ids:
             return JSONResponse({"error": "pick a status"}, status_code=400)
         if status == "risk_accepted":
@@ -255,7 +298,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     def asset_form(request: Request, asset=None, error: str = ""):
         prods = catalog.all_products(database)
         return render(request, "asset_form.html", a=asset, error=error, presets=prods,
-                      presets_json=json.dumps({p["key"]: p for p in prods}))
+                      presets_map={p["key"]: p for p in prods})
 
     @app.get("/assets/new", response_class=HTMLResponse)
     def asset_new(request: Request):
@@ -328,7 +371,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         w.writerow(cols)
         with database.connect() as c:
             for a in c.execute("SELECT * FROM assets ORDER BY category, name"):
-                w.writerow([("; ".join(dbm.loads(a[k])) if k in ("identifiers", "keywords") else a[k]) for k in cols])
+                w.writerow([csv_cell("; ".join(dbm.loads(a[k])) if k in ("identifiers", "keywords") else a[k]) for k in cols])
         return Response(buf.getvalue(), media_type="text/csv",
                         headers={"Content-Disposition": "attachment; filename=vunscan-inventory.csv"})
 
@@ -384,12 +427,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         kws = [k.strip() for k in b.get("keywords", []) if k.strip()]
         if not idents and not kws:
             return JSONResponse({"error": "Add at least one identifier or keyword"}, status_code=400)
-        match = (b.get("match") or "").strip()
-        if match:
-            try:
-                re.compile(match)
-            except Exception:  # noqa: BLE001
-                match = re.escape(match.lower())
+        # "Matches model text": plain words separated by |, never a user regex (ReDoS).
+        match = "|".join(re.escape(m.strip().lower()) for m in (b.get("match") or "").split("|") if m.strip())[:300]
         key = catalog.slug(label)
         with database.connect() as c:
             if c.execute("SELECT 1 FROM products WHERE key=?", (key,)).fetchone() or catalog.find(database, key):
@@ -411,14 +450,20 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def api_feed_create(request: Request):
         from .sources import advisories as adv
         b = await request.json()
-        url = (b.get("url") or "").strip()
+        url = (b.get("url") or "").strip()[:1000]
         if not url.startswith("https://"):
             return JSONResponse({"error": "Feed URL must start with https://"}, status_code=400)
         try:
             items = adv.parse(Feeds(cfg).fetch_url(url))
-        except Exception as e:  # noqa: BLE001
-            return JSONResponse({"error": f"Could not read that feed: {e}"}, status_code=400)
-        name = (b.get("name") or "").strip() or url.split("/")[2]
+        except UnsafeURL as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        except httpx.HTTPStatusError as e:
+            return JSONResponse({"error": f"The server answered HTTP {e.response.status_code}"}, status_code=400)
+        except httpx.HTTPError:
+            return JSONResponse({"error": "Could not connect to that address"}, status_code=400)
+        except Exception:  # noqa: BLE001 - parse errors etc.; details are not echoed back
+            return JSONResponse({"error": "That address did not return a valid RSS or Atom feed"}, status_code=400)
+        name = (b.get("name") or "").strip()[:80] or (urlsplit(url).hostname or "feed")
         try:
             with database.connect() as c:
                 c.execute("INSERT INTO feeds (name, url, vendor, created_by, created_at) VALUES (?,?,?,?,?)",

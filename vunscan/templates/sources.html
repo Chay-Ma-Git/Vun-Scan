@@ -34,7 +34,7 @@
 
 <div class="section-title"><h3>Recent matched advisories</h3></div>
 <section class="card"><div class="card-body" style="padding-top:4px">
-  {% for a in advisories %}<div class="adv" style="display:flex;gap:12px;align-items:flex-start{% if a.dismissed %};opacity:.45{% endif %}"><a href="{{ a.link }}" target="_blank" rel="noopener noreferrer" style="flex:1;color:inherit"><div class="t">{{ a.title }}</div>
+  {% for a in advisories %}<div class="adv" style="display:flex;gap:12px;align-items:flex-start{% if a.dismissed %};opacity:.45{% endif %}"><a href="{{ a.link|safe_url }}" target="_blank" rel="noopener noreferrer" style="flex:1;color:inherit"><div class="t">{{ a.title }}</div>
     <div class="s">{{ a.feed }} · {{ a.published or a.first_seen|d }} · {{ a.assets|join(', ') }}{% if a.cve_list %} · {{ a.cve_list[:4]|join(' ') }}{% endif %}</div></a>
     {% if not a.dismissed %}<button class="btn sm ghost" data-action="dismiss" data-url="/api/advisories/{{ a.id }}/dismiss">Dismiss</button>{% endif %}</div>
   {% else %}<p class="muted" style="margin:10px 0 0">Nothing yet.</p>{% endfor %}

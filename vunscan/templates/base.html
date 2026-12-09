@@ -27,7 +27,7 @@
     </nav>
     <button class="btn primary side-add" type="button" data-open-add>{{ icon('plus') }}Add <kbd style="background:rgba(255,255,255,.18);color:#fff;border-color:transparent">⌘K</kbd></button>
     <div class="side-foot">
-      <div class="who"><span class="avatar">{{ (user or '?')[:1]|upper }}</span><span>{{ user }}</span><a href="/logout" class="small" style="margin-left:auto">Sign out</a></div>
+      <div class="who"><span class="avatar">{{ (user or '?')[:1]|upper }}</span><span>{{ user }}</span><form method="post" action="/logout" style="margin-left:auto"><button class="linkbtn small">Sign out</button></form></div>
       <div>{% if last_scan and last_scan.status == 'failed' %}<span class="status-dot bad"></span>Last scan failed{% elif stale %}<span class="status-dot warn"></span>Scan overdue{% else %}<span class="status-dot"></span>Healthy{% endif %}{% if last_scan %} · <a href="/scans">{{ last_scan.started_at|ago }}</a>{% endif %}</div>
       <div class="mono" style="font-size:11px">cron {{ cfg.schedule_times|join(' · ') }}</div>
     </div>

@@ -32,7 +32,7 @@
         <div><dt>NVD API key</dt><dd>{{ 'configured' if cfg.nvd_api_key else 'none (slower)' }}</dd></div>
         <div><dt>CISA KEV</dt><dd>{{ 'on' if cfg.use_kev else 'off' }}</dd></div>
         <div><dt>FIRST EPSS</dt><dd>{{ 'on' if cfg.use_epss else 'off' }}</dd></div>
-        <div><dt>Proxy</dt><dd>{{ cfg.proxy or 'system / none' }}</dd></div>
+        <div><dt>Proxy</dt><dd>{{ cfg.proxy|redact_url if cfg.proxy else 'system / none' }}</dd></div>
         <div><dt>Keyword lookback</dt><dd>{{ cfg.keyword_lookback_days }} days</dd></div>
       </dl>
       <p class="small muted" style="margin-bottom:0">Due dates: {% for k, v in cfg.sla_days.items() %}{{ k|capitalize }} {{ v }}d{{ ', ' if not loop.last }}{% endfor %}. CISA KEV due dates win when sooner.</p>
@@ -49,6 +49,10 @@
       <tr><td class="mono">api.first.org</td><td>CVE IDs</td><td>EPSS exploit-probability scores (can be turned off)</td></tr>
     </tbody></table>
   </div>
+</section>
+<section class="card" style="margin-top:16px">
+  <div class="card-head"><h2>About</h2></div>
+  <p class="small" style="padding:0 16px 16px">VunScan {{ version }}. This product uses the NVD API but is not endorsed or certified by the NVD. Exploited-vulnerability data from CISA KEV; exploit probability from FIRST.org EPSS. Fonts: Inter and JetBrains Mono (SIL Open Font License).</p>
 </section>
 <section class="card" style="margin-top:16px">
   <div class="card-head"><h2>Product presets</h2></div>

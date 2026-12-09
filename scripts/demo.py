@@ -13,11 +13,15 @@ from vunscan.config import load  # noqa: E402
 from vunscan.scanner import Scanner  # noqa: E402
 from vunscan.web import import_csv  # noqa: E402
 
+import secrets  # noqa: E402
+
 cfg_path = ROOT / "demo.toml"
 cfg_path.write_text(f'''[app]
 name = "VunScan"
 data_dir = "data-demo"
-secret_key = "demo-only"
+secret_key = "{secrets.token_urlsafe(32)}"
+host = "127.0.0.1"
+open_access = true   # demo only: no password, bound to localhost
 [scan]
 offline_fixtures = "{(ROOT / 'tests' / 'fixtures').as_posix()}"
 ''')

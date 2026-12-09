@@ -37,7 +37,7 @@
   document.addEventListener('click', e => {
     if (e.target.closest('[data-close]') || e.target === scrim) return closeDrawer();
     const row = e.target.closest('[data-finding]');
-    if (row && !e.target.closest('a, input, button')) openFinding(row.dataset.finding);
+    if (row && !e.target.closest('a, input, button, [data-stop]')) openFinding(row.dataset.finding);
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
   const m = location.hash.match(/^#f(\d+)$/);
@@ -110,6 +110,8 @@
 
   // ---------- asset form ----------
   const af = $('#asset-form');
+  const presetsEl = $('#presets-data');
+  const PRESETS = presetsEl ? JSON.parse(presetsEl.textContent) : {};
   if (af) {
     const box = $('#idents'), hidden = $('#identifiers');
     const parts = { o: 'OS / firmware', a: 'Application', h: 'Hardware' };
@@ -149,7 +151,7 @@
     });
 
     $$('[data-preset]').forEach(b => b.addEventListener('click', () => {
-      const p = window.PRESETS[b.dataset.preset];
+      const p = PRESETS[b.dataset.preset];
       $$('[data-preset]').forEach(x => x.classList.toggle('on', x === b));
       $('#preset').value = p.key;
       af.category.value = p.category;
@@ -333,4 +335,23 @@
       if (!j.running) { clearInterval(t); location.reload(); }
     }, 4000);
   };
+  if ($('[data-poll-scan]')) pollScan();
+
+  // ---------- small behaviours (no inline handlers: the CSP forbids them) ----------
+  document.addEventListener('click', e => {
+    const t = e.target;
+    const open = t.closest('[data-open-dialog]');
+    if (open) return document.getElementById(open.dataset.openDialog).showModal();
+    if (t.closest('[data-close-dialog]')) return t.closest('dialog').close();
+    if (t.closest('[data-stop]')) return;
+    const tog = t.closest('[data-toggle-next]');
+    if (tog) { tog.nextElementSibling.hidden = !tog.nextElementSibling.hidden; return; }
+    const row = t.closest('[data-href]');
+    if (row && !t.closest('a, button, input, select')) location.href = row.dataset.href;
+  });
+  document.addEventListener('change', e => { if (e.target.matches('[data-autosubmit]')) e.target.form.submit(); });
+  document.addEventListener('submit', e => {
+    const f = e.target;
+    if (f.dataset.confirm && !confirm(f.dataset.confirm)) e.preventDefault();
+  });
 })();

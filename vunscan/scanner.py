@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from . import cpe, db as dbm
 from .config import Config
+from .security import redact_url
 from .sources.feeds import Feeds
 from .statuses import OPEN, SEV_RANK
 
@@ -192,7 +193,7 @@ class Scanner:
             except Exception as e:
                 with self.db.connect() as c:
                     c.execute("UPDATE feeds SET last_error=? WHERE id=?", (str(e)[:500], f["id"]))
-                raise ScanError(f"Could not read advisory feed '{f['name']}' ({f['url']}): {e}") from e
+                raise ScanError(f"Could not read advisory feed '{f['name']}' ({redact_url(f['url'])}): {e}") from e
             with self.db.connect() as c:
                 ids = adv.store(c, f["id"], items, assets, f["vendor"])
                 if f["last_ok"] is None and ids:  # first fetch = baseline, don't email history

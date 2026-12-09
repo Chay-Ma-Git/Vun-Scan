@@ -111,7 +111,7 @@
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
         {% for a in advisories[:10] %}
           <tr><td class="line" style="padding:14px 0;border-bottom:1px solid #EEF0F3;">
-            <a href="{{ a.link }}" class="ink" style="font-size:14px;line-height:20px;font-weight:600;color:#11151C;text-decoration:none;">{{ a.title }}</a>
+            <a href="{{ a.link|safe_url }}" class="ink" style="font-size:14px;line-height:20px;font-weight:600;color:#11151C;text-decoration:none;">{{ a.title }}</a>
             <div class="muted" style="margin-top:4px;font-size:12px;line-height:18px;color:#5B6472;">{{ a.feed }} &middot; mentions {{ a.assets|join(', ') }}{% if a.cves %} &middot; {{ a.cves[:4]|join(', ') }}{% endif %}</div>
           </td></tr>
         {% endfor %}

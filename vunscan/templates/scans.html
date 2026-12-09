@@ -12,7 +12,7 @@
     <thead><tr><th>#</th><th>Started</th><th>Trigger</th><th>Result</th><th>Duration</th><th>Records</th><th>New</th><th>Closed</th><th>Open after</th><th>Email</th></tr></thead>
     <tbody>
     {% for s in rows %}
-      <tr id="scan-{{ s.id }}" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">
+      <tr id="scan-{{ s.id }}" data-toggle-next>
         <td class="mono">{{ s.id }}</td>
         <td>{{ s.started_at|replace('T',' ')|truncate(16, True, '') }} <span class="faint small">{{ s.started_at|ago }}</span></td>
         <td class="small">{{ s.trigger }}</td>
@@ -28,4 +28,4 @@
   {% else %}<div class="empty">{{ icon('clock') }}<h3>No scans yet</h3>Run one now, or wait for the scheduled job.</div>{% endif %}
 </section>
 {% endblock %}
-{% block scripts %}{% if running %}<script>pollScan();</script>{% endif %}{% endblock %}
+{% block scripts %}{% if running %}<div data-poll-scan hidden></div>{% endif %}{% endblock %}

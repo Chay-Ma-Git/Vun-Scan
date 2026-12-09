@@ -116,20 +116,22 @@ Requirements: Windows Server 2016+ and **Python 3.11+** (from python.org, instal
 The installer:
 
 - creates a Python virtual environment in `C:\VunScan\.venv` and generates `config.toml`
-- registers two **Scheduled Tasks** under `\VunScan\` that run as SYSTEM:
+- locks the folder down **before** copying files in: owner Administrators, full control for SYSTEM and Administrators, read-only for the service account, write access only to `data\` and `logs\`
+- generates a random cookie-signing key and a **UI password**, which it prints once (or pass `-UiPassword`)
+- installs Python packages with `pip --require-hashes`, so every package is checked against the SHA-256 in `requirements.txt`
+- registers two **Scheduled Tasks** under `\VunScan\` that run as the built-in low-privilege **NETWORK SERVICE** account (not SYSTEM):
   - `VunScan Web`: the dashboard. It starts at boot and restarts if it stops.
   - `VunScan Scan`: `python -m vunscan scan`, run daily at each `-ScanTimes` entry. Exit code 0 = ok, 1 = scan failed, 3 = scan ok but email failed.
 - adds a firewall rule for the port on the **Domain** profile only
-- restricts the folder to SYSTEM and Administrators, because `config.toml` can hold the SMTP password
 
-If the server has no internet access for pip, run `pip download -r requirements.txt -d wheels` on a connected machine, copy the `wheels` folder over, and add `-WheelDir .\wheels`.
+If the server has no internet access for pip, run `pip download --require-hashes -r requirements.txt -d wheels --platform win_amd64 --python-version 3.11 --only-binary=:all:` on a connected machine (use the server's Python version), copy the `wheels` folder over, and add `-WheelDir .\wheels`.
 
 Then:
 
 1. Edit `C:\VunScan\config.toml`: set the SMTP relay and recipients, and add an NVD API key ([free](https://nvd.nist.gov/developers/request-an-api-key), makes scans ~10× faster) and a proxy if you need one.
 2. `C:\VunScan\.venv\Scripts\python -m vunscan check` tests reachability of NVD, KEV and EPSS.
 3. Load the inventory, either with **Inventory → Import CSV** in the UI or with `python -m vunscan import inventory.csv`.
-4. Restart the `VunScan Web` task, open `http://<server>:8080`, enter your name, and click **Scan now**. The first scan downloads full history per product. Without an API key that takes a few minutes; later scans only fetch changes.
+4. Restart the `VunScan Web` task, open `http://<server>:8080`, enter your name and the UI password, and click **Scan now**. The first scan downloads full history per product. Without an API key that takes a few minutes; later scans only fetch changes.
 5. **Settings → Send test email** checks delivery.
 
 To back up, copy `C:\VunScan\data\` (one SQLite file).
@@ -161,12 +163,31 @@ The CPE names come from NVD's dictionary. Use **Find CPE** on the asset form to 
 
 ## Configuration
 
-See [`config.example.toml`](config.example.toml). Main settings: SMTP (`smtp_host`, `starttls`/`ssl`, optional login), `send_when = "new" | "always"`, `min_severity`, per-severity SLA days, `proxy`, `ca_bundle` (for TLS-inspecting proxies), and an optional shared UI `password`. Users always enter their name on sign-in, for the audit trail. For single sign-on, put IIS with Windows Authentication in front of the app.
+See [`config.example.toml`](config.example.toml). Main settings: SMTP (`smtp_host`, `starttls`/`ssl`, optional login), `send_when = "new" | "always"`, `min_severity`, per-severity SLA days, `proxy`, `ca_bundle` (for TLS-inspecting proxies), and the shared UI `password`. Users always enter their name on sign-in, for the audit trail. The app **refuses to start** with the placeholder `secret_key` or without a password. The one exception is `open_access = true`, for when IIS with Windows Authentication sits in front and does the sign-in. Behind IIS, also list its public URL in `trusted_origins`.
+
+## Security
+
+Built to pass a client security review. The full component list and licenses are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+
+| Area | Control |
+|---|---|
+| Supply chain | Exact versions with SHA-256 hashes (`pip --require-hashes`). `pip-audit` found no known vulnerabilities at release. All licenses are permissive (MIT / BSD / Apache-2.0 / PSF / MPL-2.0 / OFL). |
+| Telemetry | None. FastAPI's OpenTelemetry hooks are switched off in code. There are no CDNs, analytics or web fonts from the internet. |
+| Sign-in | Shared password plus a name for the audit trail. The cookie is HMAC-SHA256 signed, HttpOnly, SameSite=Lax, valid 7 days, and `Secure` when `base_url` is https. Changing the password signs everyone out. |
+| CSRF | Every POST/DELETE must carry an `Origin`/`Referer` from this app. Sign-out is a POST. |
+| XSS / clickjacking | Jinja autoescaping, a strict Content-Security-Policy (`script-src 'self'`, no inline scripts), `frame-ancestors 'none'`, `nosniff`. Links from feeds and NVD are limited to http(s). |
+| SSRF | Feed URLs must be public `https://`. Every redirect hop is re-checked, and private, loopback, link-local and reserved addresses are refused. Fetches are capped at 8 MB, and errors are not echoed back. |
+| XML | Feeds with a DOCTYPE or entity declaration are rejected. ElementTree never resolves external entities. |
+| Exports | CSV cells starting with `= + - @` are prefixed with `'`, so they can't run as formulas in Excel. |
+| Host | Runs as NETWORK SERVICE with write access only to `data\` and `logs\`. The firewall rule covers the Domain profile only. |
+| Not yet | TLS on the app itself: put IIS or another reverse proxy with the client's certificate in front. Per-user accounts and roles are on the roadmap. |
+
+This product uses the NVD API but is not endorsed or certified by the NVD.
 
 ## Development
 
 ```bash
-pip install -r requirements.txt pytest
+pip install --require-hashes -r requirements.txt && pip install pytest
 python -m pytest -q                                    # matcher + end-to-end scan tests (offline fixtures)
 python scripts/demo.py && python -m vunscan --config demo.toml serve   # demo UI on :8080
 ```

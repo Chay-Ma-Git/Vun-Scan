@@ -68,6 +68,6 @@
 
   <section class="refs"><h3>References</h3>
     <a href="https://nvd.nist.gov/vuln/detail/{{ f.cve_id }}" target="_blank" rel="noopener">NVD — {{ f.cve_id }}</a>
-    {% for r in (f.refs|loads)[:12] %}<a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.url }}{% if 'Vendor Advisory' in r.tags %} <span class="badge accent">Vendor advisory</span>{% endif %}</a>{% endfor %}
+    {% for r in (f.refs|loads)[:12] %}<a href="{{ r.url|safe_url }}" target="_blank" rel="noopener noreferrer">{{ r.url }}{% if 'Vendor Advisory' in r.tags %} <span class="badge accent">Vendor advisory</span>{% endif %}</a>{% endfor %}
   </section>
 </div>

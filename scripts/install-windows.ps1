@@ -5,7 +5,10 @@
     "VunScan Scan" - the scan job, runs at each time in -ScanTimes
   Run from an elevated PowerShell in the unpacked repository folder:
     .\scripts\install-windows.ps1 -InstallDir C:\VunScan -Port 8080 -ScanTimes 06:30,14:30
-  Offline server? Run "pip download -r requirements.txt -d wheels" on a connected PC, copy the
+  The tasks run as the built-in low-privilege NETWORK SERVICE account (not SYSTEM). It can read the
+  app folder and write only to data\ and logs\.
+  Offline server? Run "pip download --require-hashes -r requirements.txt -d wheels --platform win_amd64 --python-version 3.11 --only-binary=:all:"
+  on a connected PC (match the server's Python version), copy the
   wheels folder next to this repo and add -WheelDir .\wheels
 #>
 [CmdletBinding()]
@@ -14,6 +17,7 @@ param(
   [int]$Port = 8080,
   [string[]]$ScanTimes = @("06:30", "14:30"),
   [string]$WheelDir = "",
+  [string]$UiPassword = "",          # shared UI password; generated and printed once if omitted
   [switch]$NoFirewall
 )
 $ErrorActionPreference = "Stop"
@@ -31,8 +35,28 @@ $ver = & $py.Source @pyArgs -c "import sys;print('%d.%d'%sys.version_info[:2])"
 if ([version]$ver -lt [version]"3.11") { throw "Python $ver found; 3.11 or newer is required." }
 Write-Host "Using Python $ver" -ForegroundColor Cyan
 
-# 2. Copy app
-New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+# Well-known SIDs, so this works on non-English Windows too.
+$SidSystem = "*S-1-5-18"; $SidAdmins = "*S-1-5-32-544"; $SidNetSvc = "*S-1-5-20"
+function New-RandomString([int]$Bytes) {
+  $buf = New-Object byte[] $Bytes
+  $rng = [Security.Cryptography.RandomNumberGenerator]::Create(); $rng.GetBytes($buf); $rng.Dispose()
+  return ([Convert]::ToBase64String($buf)).TrimEnd("=").Replace("+", "-").Replace("/", "_")
+}
+
+# 2. Folder: lock it down BEFORE copying anything in, so nobody else can plant code that the tasks run.
+if (Test-Path $InstallDir) {
+  $owner = (Get-Acl $InstallDir).GetOwner([Security.Principal.SecurityIdentifier]).Value
+  $okOwners = @("S-1-5-32-544", "S-1-5-18", [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+  if ($okOwners -notcontains $owner) {
+    throw "$InstallDir already exists and is owned by '$owner'. Remove it (or pick another -InstallDir) and re-run."
+  }
+} else {
+  New-Item -ItemType Directory -Path $InstallDir | Out-Null
+}
+icacls $InstallDir /setowner $SidAdmins /T /C /Q | Out-Null
+icacls $InstallDir /inheritance:r /grant:r "${SidSystem}:(OI)(CI)F" "${SidAdmins}:(OI)(CI)F" "${SidNetSvc}:(OI)(CI)RX" | Out-Null
+if (Get-ChildItem $InstallDir -Force) { icacls "$InstallDir\*" /reset /T /C /Q | Out-Null }   # drop any planted explicit ACEs
+if ($LASTEXITCODE -ne 0) { throw "Could not set permissions on $InstallDir" }
 foreach ($dir in "vunscan", "scripts") {   # copy contents so re-running upgrades in place
   New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir $dir) | Out-Null
   Copy-Item -Recurse -Force (Join-Path $src "$dir\*") (Join-Path $InstallDir $dir)
@@ -40,32 +64,49 @@ foreach ($dir in "vunscan", "scripts") {   # copy contents so re-running upgrade
 foreach ($file in "requirements.txt", "config.example.toml", "inventory-sample.csv", "README.md") {
   Copy-Item -Force (Join-Path $src $file) $InstallDir
 }
-New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir "data"), (Join-Path $InstallDir "logs") | Out-Null
+foreach ($w in "data", "logs") {   # the only folders the service account may write to
+  $d = Join-Path $InstallDir $w
+  New-Item -ItemType Directory -Force -Path $d | Out-Null
+  icacls $d /grant "${SidNetSvc}:(OI)(CI)M" | Out-Null
+}
 
 # 3. Virtual environment
 $venvPy = Join-Path $InstallDir ".venv\Scripts\python.exe"
 if (-not (Test-Path $venvPy)) { & $py.Source @pyArgs -m venv (Join-Path $InstallDir ".venv") }
-if ($WheelDir) { & $venvPy -m pip install --no-index --find-links $WheelDir -r (Join-Path $InstallDir "requirements.txt") }
-else { & $venvPy -m pip install --upgrade -r (Join-Path $InstallDir "requirements.txt") }
+if ($WheelDir) { & $venvPy -m pip install --no-index --find-links $WheelDir --require-hashes -r (Join-Path $InstallDir "requirements.txt") }
+else { & $venvPy -m pip install --require-hashes -r (Join-Path $InstallDir "requirements.txt") }
 if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 
 # 4. Config (never overwrite an existing one)
 $cfg = Join-Path $InstallDir "config.toml"
+$newPassword = $null
 if (-not (Test-Path $cfg)) {
-  $secret = -join ((48..57) + (97..122) | Get-Random -Count 40 | ForEach-Object { [char]$_ })
+  $secret = New-RandomString 48          # cryptographic RNG (Get-Random is not suitable for keys)
+  $newPassword = if ($UiPassword) { $UiPassword } else { New-RandomString 15 }
+  if ($newPassword -match '["\\]') { throw "-UiPassword must not contain quotes or backslashes." }
   (Get-Content (Join-Path $InstallDir "config.example.toml") -Raw) `
     -replace 'CHANGE-ME-to-a-long-random-string', $secret `
+    -replace 'password = ""(\s+# shared team password)', ('password = "' + $newPassword.Replace('$', '$$') + '"$1') `
     -replace 'port = 8080', "port = $Port" `
     -replace 'vunscan.corp.local:8080', "$($env:COMPUTERNAME.ToLower()):$Port" `
     -replace 'times = \["06:30", "14:30"\]', ('times = [' + (($ScanTimes | ForEach-Object { '"' + $_ + '"' }) -join ', ') + ']') |
     Set-Content -Encoding UTF8 $cfg
   Write-Host "Created $cfg - edit the [email] section, then restart the 'VunScan Web' task." -ForegroundColor Yellow
+} elseif ((Get-Content $cfg -Raw) -match 'CHANGE-ME-to-a-long-random-string') {
+  (Get-Content $cfg -Raw) -replace 'CHANGE-ME-to-a-long-random-string', (New-RandomString 48) | Set-Content -Encoding UTF8 $cfg
+  Write-Host "Replaced the placeholder secret_key in $cfg." -ForegroundColor Yellow
 }
-# Lock the folder down: config.toml can hold an SMTP password.
-icacls $InstallDir /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" | Out-Null
+# Upgrades from older versions: the app now refuses to start without a UI password.
+$raw = Get-Content $cfg -Raw
+if ($raw -match '(?m)^password = ""(\s+# (optional )?shared team password)') {
+  $newPassword = if ($UiPassword) { $UiPassword } else { New-RandomString 15 }
+  $raw -replace '(?m)^password = ""(\s+# (optional )?shared team password)', ('password = "' + $newPassword.Replace('$', '$$') + '"$1') |
+    Set-Content -Encoding UTF8 $cfg
+}
 
 # 5. Scheduled tasks
-$principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Limited
+# NETWORK SERVICE: built-in, no password, no admin rights; uses the computer account for an authenticating proxy.
+$principal = New-ScheduledTaskPrincipal -UserId "NT AUTHORITY\NETWORK SERVICE" -LogonType ServiceAccount -RunLevel Limited
 $webAction = New-ScheduledTaskAction -Execute $venvPy -Argument "-m vunscan serve" -WorkingDirectory $InstallDir
 $webTrigger = New-ScheduledTaskTrigger -AtStartup
 $webSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 `
@@ -91,6 +132,7 @@ Start-ScheduledTask -TaskPath "\VunScan\" -TaskName "VunScan Web"
 Start-Sleep 4
 Write-Host ""
 Write-Host "Installed. Next steps:" -ForegroundColor Green
+if ($newPassword) { Write-Host "  UI password (share with the team, it is also in config.toml):  $newPassword" -ForegroundColor Yellow }
 Write-Host "  1. Edit $cfg (email relay + recipients, NVD API key, proxy)"
 Write-Host "  2. Check connectivity:   & '$venvPy' -m vunscan check"
 Write-Host "  3. Load inventory:       & '$venvPy' -m vunscan import your-inventory.csv   (or use the web UI)"

@@ -10,6 +10,7 @@ from pathlib import Path
 import httpx
 
 from ..config import Config
+from ..security import check_public_https
 
 NVD_CVES = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 NVD_CPES = "https://services.nvd.nist.gov/rest/json/cpes/2.0"
@@ -129,14 +130,26 @@ class Feeds:
         return out
 
     # ---- vendor advisory feeds -------------------------------------------
-    def fetch_url(self, url: str) -> bytes:
-        if url.startswith("file://"):
-            return Path(url[7:]).read_bytes()
+    def fetch_url(self, url: str, max_bytes: int = 8 * 1024 * 1024) -> bytes:
+        """Fetch a user-supplied feed URL. Every hop (including redirects) must be public https."""
         if self.offline:
+            if url.startswith("file://"):        # demo / tests only
+                return Path(url[7:]).read_bytes()
             raise RuntimeError("offline mode: only file:// feeds can be read")
-        r = self.client.get(url)
-        r.raise_for_status()
-        return r.content
+        for _ in range(5):
+            check_public_https(url, proxy_configured=bool(self.cfg.proxy))
+            with self.client.stream("GET", url, follow_redirects=False) as r:
+                if r.is_redirect:
+                    url = str(r.url.join(r.headers.get("location", "")))
+                    continue
+                r.raise_for_status()
+                buf = bytearray()
+                for chunk in r.iter_bytes():
+                    buf += chunk
+                    if len(buf) > max_bytes:
+                        raise ValueError("feed is larger than 8 MB")
+                return bytes(buf)
+        raise ValueError("too many redirects")
 
     # ---- enrichment -----------------------------------------------------
     def kev(self) -> dict[str, dict]:

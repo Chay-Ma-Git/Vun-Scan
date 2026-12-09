@@ -5,6 +5,8 @@ from __future__ import annotations
 import html
 import json
 import re
+
+from ..security import safe_url
 import xml.etree.ElementTree as ET
 
 from .. import db as dbm
@@ -28,8 +30,9 @@ def _text(el, *names) -> str:
 def parse(xml_bytes: bytes) -> list[dict]:
     if len(xml_bytes) > MAX_BYTES:
         raise ValueError("feed is larger than 8 MB")
-    if b"<!ENTITY" in xml_bytes[:4096]:
-        raise ValueError("feed declares XML entities; refusing to parse")
+    low = xml_bytes.lower()
+    if b"<!entity" in low or b"<!doctype" in low:
+        raise ValueError("feed contains a DOCTYPE/entity declaration; refusing to parse")
     root = ET.fromstring(xml_bytes)
     atom = "{http://www.w3.org/2005/Atom}"
     items = root.findall(".//item") or root.findall(f".//{atom}entry")
@@ -44,7 +47,7 @@ def parse(xml_bytes: bytes) -> list[dict]:
         raw = _text(it, "description", f"{atom}summary", f"{atom}content")
         summary = re.sub(r"\s+", " ", html.unescape(TAG_RE.sub(" ", raw))).strip()
         cves = sorted({c.upper() for c in CVE_RE.findall(f"{title} {raw}")})
-        out.append({"guid": guid[:500], "title": html.unescape(title)[:400], "link": link[:1000],
+        out.append({"guid": guid[:500], "title": html.unescape(title)[:400], "link": safe_url(link)[:1000],
                     "published": pub[:60], "summary": summary[:1200], "cves": cves})
     return out
 

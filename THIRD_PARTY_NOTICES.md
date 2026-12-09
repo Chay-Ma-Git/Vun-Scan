@@ -1,0 +1,59 @@
+# Third-party components
+
+VunScan ships no third-party code of its own except the two fonts below. Python packages are installed from PyPI at install time, pinned to exact versions **with SHA-256 hashes** in [`requirements.txt`](requirements.txt). The installer uses `pip --require-hashes`, so a tampered or substituted package fails to install.
+
+All licenses are permissive. None is copyleft except MPL-2.0 (certifi), whose file-level terms only apply if certifi's own files are modified, and VunScan doesn't modify them.
+
+## Python packages (runtime)
+
+| Package | Version | License | Why it's here |
+|---|---|---|---|
+| fastapi | 0.166.0 | MIT | web framework |
+| starlette | 1.10.0 | BSD-3-Clause | used by FastAPI |
+| uvicorn | 0.56.0 | BSD-3-Clause | web server |
+| click | 8.5.1 | BSD-3-Clause | used by uvicorn |
+| h11 | 0.16.0 | MIT | HTTP/1.1 protocol (uvicorn, httpx) |
+| jinja2 | 3.1.6 | BSD-3-Clause | HTML templates (autoescaping on) |
+| markupsafe | 3.0.4 | BSD-3-Clause | used by Jinja2 |
+| httpx | 0.29.0 | BSD-3-Clause | outbound HTTPS to NVD / CISA / FIRST / feeds |
+| httpcore | 1.0.9 | BSD-3-Clause | used by httpx |
+| anyio | 4.16.0 | MIT | async I/O |
+| idna | 3.21 | BSD-3-Clause | hostname handling |
+| certifi | 2026.11.20 | MPL-2.0 | Mozilla CA bundle (or set `ca_bundle` to the client's own CA) |
+| pydantic / pydantic-core | 2.14.4 / 2.50.5 | MIT | request validation (used by FastAPI) |
+| python-multipart | 0.0.34 | Apache-2.0 | form and CSV uploads |
+| typing-extensions | 4.16.0 | PSF-2.0 | used by pydantic |
+| typing-inspection, annotated-types, annotated-doc | 0.4.5, 0.8.0, 0.0.7 | MIT | used by pydantic / FastAPI |
+| opentelemetry-api | 1.46.1 | Apache-2.0 | required by FastAPI; see the note below |
+
+**About opentelemetry-api.** Recent FastAPI releases depend on the OpenTelemetry *API* package. On its own it is a no-op interface: it has no exporter and makes no network calls. VunScan also turns FastAPI's telemetry off explicitly (`vunscan/web.py`), so nothing is collected or sent even if `OTEL_*` / `FASTAPI_OTEL_*` environment variables are set on the server.
+
+Python itself is licensed under the PSF License.
+
+## Bundled assets
+
+| Asset | License | File |
+|---|---|---|
+| Inter (variable font) | SIL Open Font License 1.1 | `vunscan/static/fonts/LICENSE-Inter.txt` |
+| JetBrains Mono | SIL Open Font License 1.1 | `vunscan/static/fonts/LICENSE-JetBrainsMono.txt` |
+
+The OFL permits bundling and redistribution with software. Icons are inline SVG drawn for this project. There are no CDNs, web fonts or analytics, and the browser loads nothing from outside the server.
+
+## Data sources (not redistributed)
+
+| Source | Terms |
+|---|---|
+| NIST NVD | US government work, public domain; NVD asks users to show "This product uses the NVD API but is not endorsed or certified by the NVD" (shown in Settings → About and the README) |
+| CISA KEV | US government work, public domain |
+| FIRST EPSS | free to use; attribution to FIRST.org requested |
+| Vendor advisory feeds (e.g. Cisco PSIRT RSS) | read for matching only; links point back to the vendor |
+
+## Re-checking
+
+```bash
+pip install pip-audit pip-licenses
+pip-audit -r requirements.txt          # known vulnerabilities (PyPI advisory DB / OSV)
+pip-licenses --from=mixed              # licenses of what's installed
+```
+
+To update dependencies, edit `requirements.in`, then run `uv pip compile requirements.in --universal --python-version 3.11 --generate-hashes -o requirements.txt` and re-run both checks.

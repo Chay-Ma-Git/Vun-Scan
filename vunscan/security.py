@@ -1,0 +1,86 @@
+"""Small, dependency-free security helpers shared by the web app, feeds and exports."""
+from __future__ import annotations
+
+import ipaddress
+import socket
+from urllib.parse import urlsplit, urlunsplit
+
+WEAK_SECRETS = {"", "change-me", "CHANGE-ME-to-a-long-random-string", "demo-only"}
+
+SECURITY_HEADERS = {
+    # Everything is served from this server; no inline scripts, no framing.
+    "Content-Security-Policy": ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                                "img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; "
+                                "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"),
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Cache-Control": "no-store",
+}
+
+
+def safe_url(url: str | None) -> str:
+    """Only http(s) links are rendered; anything else (javascript:, data:, ...) becomes inert."""
+    u = (url or "").strip()
+    return u if u.lower().startswith(("https://", "http://")) else "#"
+
+
+def safe_next(target: str | None) -> str:
+    """Post-login redirect target: a local path only (blocks //evil.example and /\\evil.example)."""
+    t = (target or "").strip()
+    if not t.startswith("/") or t.startswith("//") or t.startswith("/\\") or any(c in t for c in "\r\n"):
+        return "/"
+    return t
+
+
+def csv_cell(v):
+    """Neutralise spreadsheet formulas in exported CSV cells (CSV/formula injection)."""
+    if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + v
+    return v
+
+
+def redact_url(url: str) -> str:
+    """scheme://host/path - drops credentials and query strings (which may hold tokens) for logs."""
+    try:
+        p = urlsplit(url)
+        host = p.hostname or ""
+        if p.port:
+            host += f":{p.port}"
+        return urlunsplit((p.scheme, host, p.path, "", ""))
+    except ValueError:
+        return "<invalid url>"
+
+
+class UnsafeURL(ValueError):
+    pass
+
+
+def check_public_https(url: str, *, proxy_configured: bool) -> None:
+    """Refuse URLs that would make the server reach into the internal network (SSRF).
+
+    The host must resolve only to public addresses. When an outbound proxy is configured and
+    the name does not resolve locally (common on locked-down servers) the proxy resolves it;
+    internal names normally do resolve locally, so they are still caught here.
+    """
+    p = urlsplit(url)
+    if p.scheme != "https" or not p.hostname:
+        raise UnsafeURL("only https:// URLs are allowed")
+    if p.username or p.password:
+        raise UnsafeURL("URLs with embedded credentials are not allowed")
+    host = p.hostname
+    try:
+        addrs = {ipaddress.ip_address(host)}
+    except ValueError:
+        try:
+            addrs = {ipaddress.ip_address(ai[4][0].split("%")[0])
+                     for ai in socket.getaddrinfo(host, p.port or 443, proto=socket.IPPROTO_TCP)}
+        except socket.gaierror:
+            if proxy_configured:
+                return
+            raise UnsafeURL(f"cannot resolve {host}") from None
+    for a in addrs:
+        if not a.is_global or a.is_multicast:
+            raise UnsafeURL(f"{host} points to an internal or reserved address; only public feeds are allowed")

@@ -5,7 +5,7 @@
 {% set kws = (a.keywords|loads) if a and a.keywords else [] %}
 <div class="page-head">
   <div><a href="/assets" class="small">← Inventory</a><h1 style="margin-top:6px">{{ a.name if a and a.id else 'Add asset group' }}</h1></div>
-  {% if a and a.id %}<form method="post" action="/assets/{{ a.id }}/delete" onsubmit="return confirm('Delete this asset group and all its findings and history?')"><button class="btn danger">Delete</button></form>{% endif %}
+  {% if a and a.id %}<form method="post" action="/assets/{{ a.id }}/delete" data-confirm="Delete this asset group and all its findings and history?"><button class="btn danger">Delete</button></form>{% endif %}
 </div>
 {% if error %}<div class="banner err">{{ icon('alert') }}{{ error }}</div>{% endif %}
 <form method="post" action="{{ '/assets/' ~ a.id if a and a.id else '/assets' }}" class="card" id="asset-form">
@@ -51,5 +51,5 @@
   </div>
   <div class="form-section actions" style="justify-content:flex-end"><a class="btn ghost" href="/assets">Cancel</a><button class="btn primary">Save asset group</button></div>
 </form>
-<script>window.PRESETS = {{ presets_json|safe }};</script>
+<script type="application/json" id="presets-data">{{ presets_map|tojson }}</script>
 {% endblock %}

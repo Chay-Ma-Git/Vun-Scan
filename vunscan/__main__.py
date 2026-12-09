@@ -35,7 +35,7 @@ def main(argv=None) -> int:
     if args.cmd == "serve":
         import uvicorn
         from .web import create_app
-        uvicorn.run(create_app(cfg), host=cfg.host, port=cfg.port, log_level="info")
+        uvicorn.run(create_app(cfg), host=cfg.host, port=cfg.port, log_level="info", server_header=False)
         return 0
 
     if args.cmd == "scan":

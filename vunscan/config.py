@@ -17,7 +17,9 @@ class Config:
     port: int = 8080
     data_dir: Path = ROOT / "data"
     password: str = ""              # optional shared password for the UI
-    secret_key: str = "change-me"   # signs the login cookie
+    secret_key: str = "change-me"   # signs the login cookie (must be replaced; the app refuses to start otherwise)
+    open_access: bool = False       # allow no UI password (only behind another auth layer such as IIS Windows Auth)
+    trusted_origins: list[str] = field(default_factory=list)  # extra Origin hosts for a reverse proxy
     # scanning
     schedule_times: list[str] = field(default_factory=lambda: ["06:30", "14:30"])
     nvd_api_key: str = ""
@@ -61,6 +63,8 @@ def load(path: str | os.PathLike | None = None) -> Config:
     cfg.port = int(app.get("port", cfg.port))
     cfg.password = app.get("password", "")
     cfg.secret_key = app.get("secret_key", cfg.secret_key)
+    cfg.open_access = bool(app.get("open_access", False))
+    cfg.trusted_origins = list(app.get("trusted_origins", []))
     if app.get("data_dir"):
         d = Path(app["data_dir"])
         cfg.data_dir = d if d.is_absolute() else ROOT / d
