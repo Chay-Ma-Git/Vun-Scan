@@ -15,7 +15,7 @@ All licenses are permissive. None is copyleft except MPL-2.0 (certifi), whose fi
 | h11 | 0.16.0 | MIT | HTTP/1.1 protocol (uvicorn, httpx) |
 | jinja2 | 3.1.6 | BSD-3-Clause | HTML templates (autoescaping on) |
 | markupsafe | 3.0.4 | BSD-3-Clause | used by Jinja2 |
-| httpx | 0.29.0 | BSD-3-Clause | outbound HTTPS to NVD / CISA / FIRST / feeds |
+| httpx | 0.29.0 | BSD-3-Clause | outbound HTTPS to NVD / CISA / FIRST / OSV / feeds |
 | httpcore | 1.0.9 | BSD-3-Clause | used by httpx |
 | anyio | 4.16.0 | MIT | async I/O |
 | idna | 3.21 | BSD-3-Clause | hostname handling |
@@ -46,6 +46,7 @@ The OFL permits bundling and redistribution with software. Icons are inline SVG 
 | NIST NVD | US government work, public domain; NVD asks users to show "This product uses the NVD API but is not endorsed or certified by the NVD" (shown in Settings → About and the README) |
 | CISA KEV | US government work, public domain |
 | FIRST EPSS | free to use; attribution to FIRST.org requested |
+| OSV.dev (Google) | data under CC-BY 4.0 / per-source terms (GitHub Advisory Database: CC-BY 4.0); used to check VunScan's own packages; links point back to osv.dev |
 | Vendor advisory feeds (e.g. Cisco PSIRT RSS) | read for matching only; links point back to the vendor |
 
 ## Re-checking

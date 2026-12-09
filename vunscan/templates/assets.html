@@ -17,25 +17,24 @@
   <form class="filters" method="get">
     <input type="search" name="q" value="{{ q }}" placeholder="Search name, model, location…" aria-label="Search">
     <select name="category" data-autosubmit aria-label="Category"><option value="">All categories</option>{% for c in CATEGORIES %}<option {% if category == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>
-    <span class="muted small" style="margin-left:auto">{{ rows|length }} groups · {{ rows|sum(attribute='quantity') }} devices</span>
+    <span class="muted small push">{{ rows|length }} groups · {{ rows|sum(attribute='quantity') }} devices</span>
   </form>
   {% if rows %}
-  <div class="table-wrap" style="border-radius:0 0 12px 12px">
+  <div class="table-wrap">
   <table class="data">
-    <thead><tr><th>Asset group</th><th>Category</th><th>Model</th><th>Qty</th><th>Version</th><th>Watching</th><th>Support</th><th>Open findings</th><th></th></tr></thead>
+    <thead><tr><th>Asset group</th><th class="p1">Model</th><th>Qty</th><th>Version</th><th class="p3">Watching</th><th class="p2">Support</th><th>Open findings</th><th class="p1"></th></tr></thead>
     <tbody>
     {% for a in rows %}
       {% set ids = a.identifiers|loads %}
-      <tr data-href="/assets/{{ a.id }}/edit" {% if not a.active %}style="opacity:.55"{% endif %}>
-        <td><div class="cell-title">{{ a.name }}</div><div class="cell-sub">{{ a.location }}{% if a.owner %} · {{ a.owner }}{% endif %}</div></td>
-        <td class="small">{{ a.category }}</td>
-        <td><div class="small">{{ a.vendor }}</div><div class="cell-sub">{{ a.model }}</div></td>
+      <tr data-href="/assets/{{ a.id }}/edit" {% if not a.active %}class="is-dim"{% endif %}>
+        <td class="col-name"><div class="cell-title">{{ a.name }}{% if a.preset == "vunscan-self" %} <span class="badge accent" title="Managed automatically: VunScan checks its own Python, OS and packages">self · auto</span>{% endif %}</div><div class="cell-sub">{{ a.category }}{% if a.location %} · {{ a.location }}{% endif %}{% if a.owner %} · {{ a.owner }}{% endif %}</div></td>
+        <td class="p1"><div class="small">{{ a.vendor }}</div><div class="cell-sub narrow" title="{{ a.model }}">{{ a.model }}</div></td>
         <td><strong>{{ a.quantity }}</strong></td>
         <td class="mono small">{% if a.version %}{{ a.version }}{% if a.version_update %} {{ a.version_update }}{% endif %}{% else %}<span class="badge warn">missing</span>{% endif %}{% if a.build %}<div class="faint">build {{ a.build }}</div>{% endif %}</td>
-        <td class="small">{% for i in ids[:2] %}<div class="mono faint" style="font-size:11.5px">{{ i.split('@')[0] }}</div>{% endfor %}{% if ids|length > 2 %}<span class="faint">+{{ ids|length - 2 }}</span>{% endif %}{% if not ids %}<span class="badge">keywords only</span>{% endif %}</td>
-        <td>{% if a.eol_date and a.eol_date < today %}<span class="badge bad">EOL</span>{% elif a.warranty_end and a.warranty_end < today %}<span class="badge warn">Out of warranty</span>{% elif a.warranty_end %}<span class="badge good">until {{ a.warranty_end }}</span>{% else %}<span class="faint small">—</span>{% endif %}</td>
-        <td data-stop>{% if a.open_n %}<a href="/findings?asset={{ a.id }}"><strong>{{ a.open_n }}</strong></a>{% if a.crit_n %} <span class="badge bad">{{ a.crit_n }} critical</span>{% endif %}{% if a.kev_n %} <span class="badge kev">{{ a.kev_n }} KEV</span>{% endif %}{% else %}<span class="faint">0</span>{% endif %}</td>
-        <td><span class="faint">›</span></td>
+        <td class="small p3">{% for i in ids[:2] %}<div class="ident" title="{{ i.split('@')[0] }}">{{ i.split('@')[0] }}</div>{% endfor %}{% if ids|length > 2 %}<span class="faint">+{{ ids|length - 2 }}</span>{% endif %}{% if not ids %}<span class="badge">keywords only</span>{% endif %}</td>
+        <td class="p2">{% if a.eol_date and a.eol_date < today %}<span class="badge bad">EOL</span>{% elif a.warranty_end and a.warranty_end < today %}<span class="badge warn">Out of warranty</span>{% elif a.warranty_end %}<span class="badge good">until {{ a.warranty_end }}</span>{% else %}<span class="faint small">—</span>{% endif %}</td>
+        <td data-stop class="nowrap">{% if a.open_n %}<a href="/findings?asset={{ a.id }}"><strong>{{ a.open_n }}</strong></a>{% if a.crit_n %} <span class="badge bad">{{ a.crit_n }} critical</span>{% endif %}{% if a.kev_n %} <span class="badge kev">{{ a.kev_n }} KEV</span>{% endif %}{% else %}<span class="faint">0</span>{% endif %}</td>
+        <td class="chev-cell p1">›</td>
       </tr>
     {% endfor %}
     </tbody>
@@ -45,14 +44,14 @@
   {% endif %}
 </section>
 
-<dialog id="import" class="card" style="padding:0;width:min(560px,92vw);border:1px solid var(--line);color:var(--ink)">
+<dialog id="import" class="narrow" aria-labelledby="import-title">
   <form method="post" action="/assets/import" enctype="multipart/form-data">
-    <div class="form-section"><h2>Import inventory CSV</h2>
+    <div class="form-section"><h2 id="import-title" tabindex="-1" autofocus>Import inventory CSV</h2>
       <p>Columns: <span class="mono">vendor, model, version, quantity</span> are enough — product identifiers are filled in from presets. Optional: <span class="mono">name, category, version_update, build, location, owner, warranty_end, eol_date, identifiers, keywords, notes</span>. Identical rows are merged and their quantity summed.</p>
       <input type="file" name="file" accept=".csv,text/csv" required>
-      <p class="small" style="margin:12px 0 0"><a href="/static/inventory-template.csv" download>Download a template</a> pre-filled with example rows.</p>
+      <p class="small mt-3 mb-0"><a href="/static/inventory-template.csv" download>Download a template</a> pre-filled with example rows.</p>
     </div>
-    <div class="form-section actions" style="justify-content:flex-end"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button class="btn primary">Import</button></div>
+    <div class="form-section actions end"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button class="btn primary">Import</button></div>
   </form>
 </dialog>
 {% endblock %}

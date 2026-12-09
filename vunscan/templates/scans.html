@@ -9,19 +9,19 @@
 <section class="card">
   {% if rows %}
   <div class="table-wrap"><table class="data">
-    <thead><tr><th>#</th><th>Started</th><th>Trigger</th><th>Result</th><th>Duration</th><th>Records</th><th>New</th><th>Closed</th><th>Open after</th><th>Email</th></tr></thead>
+    <thead><tr><th>#</th><th>Started</th><th class="p2">Trigger</th><th>Result</th><th class="p1">Duration</th><th class="p2">Records</th><th>New</th><th class="p1">Closed</th><th class="p1">Open after</th><th class="p1">Email</th></tr></thead>
     <tbody>
     {% for s in rows %}
       <tr id="scan-{{ s.id }}" data-toggle-next>
         <td class="mono">{{ s.id }}</td>
         <td>{{ s.started_at|replace('T',' ')|truncate(16, True, '') }} <span class="faint small">{{ s.started_at|ago }}</span></td>
-        <td class="small">{{ s.trigger }}</td>
+        <td class="small p2">{{ s.trigger }}</td>
         <td>{% if s.status == 'ok' %}<span class="badge good">Completed</span>{% elif s.status == 'running' %}<span class="badge accent">Running</span>{% elif s.status == 'ok_email_failed' %}<span class="badge warn">Completed · email failed</span>{% else %}<span class="badge bad">Failed</span>{% endif %}</td>
-        <td class="small"><span class="dur" data-a="{{ s.started_at }}" data-b="{{ s.finished_at or '' }}"></span></td>
-        <td>{{ s.cves_fetched }}</td><td>{% if s.new_findings %}<strong>{{ s.new_findings }}</strong>{% else %}0{% endif %}</td><td>{{ s.closed_findings }}</td><td>{{ s.open_findings }}</td>
-        <td>{% if s.emailed %}{{ icon('mail', 16) }}{% else %}<span class="faint">—</span>{% endif %}</td>
+        <td class="small p1"><span class="dur" data-a="{{ s.started_at }}" data-b="{{ s.finished_at or '' }}"></span></td>
+        <td class="p2">{{ s.cves_fetched }}</td><td>{% if s.new_findings %}<strong>{{ s.new_findings }}</strong>{% else %}0{% endif %}</td><td class="p1">{{ s.closed_findings }}</td><td class="p1">{{ s.open_findings }}</td>
+        <td class="p1">{% if s.emailed %}{{ icon('mail', 16) }}{% else %}<span class="faint">—</span>{% endif %}</td>
       </tr>
-      <tr hidden><td colspan="10" style="background:var(--surface-2)"><pre class="log">{{ s.log }}</pre></td></tr>
+      <tr hidden><td colspan="10" class="log-cell"><pre class="log">{{ s.log }}</pre></td></tr>
     {% endfor %}
     </tbody>
   </table></div>

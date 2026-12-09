@@ -8,8 +8,8 @@ from urllib.parse import urlsplit, urlunsplit
 WEAK_SECRETS = {"", "change-me", "CHANGE-ME-to-a-long-random-string", "demo-only"}
 
 SECURITY_HEADERS = {
-    # Everything is served from this server; no inline scripts, no framing.
-    "Content-Security-Policy": ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    # Everything is served from this server: no inline scripts or styles, no framing.
+    "Content-Security-Policy": ("default-src 'self'; script-src 'self'; style-src 'self'; "
                                 "img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; "
                                 "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"),
     "X-Frame-Options": "DENY",

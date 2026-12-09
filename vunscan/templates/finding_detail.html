@@ -1,15 +1,15 @@
 {% from "_macros.html" import icon, sev as sevm, status %}
 <div class="drawer-head">
-  <div style="flex:1;min-width:0">
-    <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">{{ sevm(f.severity, f.cvss_score) }}{% if f.kev %}<span class="badge kev">KNOWN EXPLOITED</span>{% endif %}{{ status(f.status) }}</div>
+  <div class="grow">
+    <div class="hstack wrap mb-0">{{ sevm(f.severity, f.cvss_score) }}{% if f.kev %}<span class="badge kev">KNOWN EXPLOITED</span>{% endif %}{{ status(f.status) }}</div>
     <h2>{{ f.cve_id }}</h2>
-    <div class="muted small" style="margin-top:2px">{{ f.asset }}{% if f.quantity > 1 %} · {{ f.quantity }} units{% endif %} · {{ f.vendor }} {{ f.model }}</div>
+    <div class="muted small mt-1">{{ f.asset }}{% if f.quantity > 1 %} · {{ f.quantity }} units{% endif %} · {{ f.vendor }} {{ f.model }}</div>
   </div>
   <button class="btn ghost sm" data-close aria-label="Close">{{ icon('x', 18) }}</button>
 </div>
 <div class="drawer-body">
   {% if f.kev %}
-  <section class="callout kev"><strong>Exploited in the wild.</strong> CISA added this to the KEV catalog on {{ f.kev_added }}{% if f.kev_due %} (federal due date {{ f.kev_due }}){% endif %}.{% if f.kev_ransomware == 'Known' %} <strong>Used in ransomware campaigns.</strong>{% endif %}{% if f.kev_action %}<div class="small" style="margin-top:6px">{{ f.kev_action }}</div>{% endif %}</section>
+  <section class="callout kev"><strong>Exploited in the wild.</strong> CISA added this to the KEV catalog on {{ f.kev_added }}{% if f.kev_due %} (federal due date {{ f.kev_due }}){% endif %}.{% if f.kev_ransomware == 'Known' %} <strong>Used in ransomware campaigns.</strong>{% endif %}{% if f.kev_action %}<div class="small">{{ f.kev_action }}</div>{% endif %}</section>
   {% endif %}
   {% if f.fixed_in %}
   <section class="callout fix"><strong>Fix:</strong> upgrade to <span class="mono">{{ f.fixed_in }}</span> or later (currently <span class="mono">{{ f.version or 'unknown' }}{% if f.version_update %} {{ f.version_update }}{% endif %}</span>). Confirm in the vendor advisory below.</section>
@@ -26,8 +26,8 @@
     </dl>
   </section>
 
-  <section><h3>Description</h3><p class="desc" style="margin:0">{{ f.description }}</p>
-    {% if f.vector %}<p class="mono faint" style="margin:8px 0 0;font-size:11.5px">{{ f.vector }}{% if f.cwe %} · {{ f.cwe }}{% endif %}</p>{% endif %}
+  <section><h3>Description</h3><p class="desc">{{ f.description }}</p>
+    {% if f.vector %}<p class="vector">{{ f.vector }}{% if f.cwe %} · {{ f.cwe }}{% endif %}</p>{% endif %}
   </section>
 
   {% if f.confidence != 'confirmed' %}
@@ -46,20 +46,20 @@
         <label><input type="radio" name="status" value="{{ k }}" {% if f.status == k %}checked{% endif %}><span>{{ s.label }}<small>{{ s.help }}</small></span></label>
         {% endfor %}
       </div>
-      <div class="grid g2" style="margin-top:14px">
-        <div class="field" style="margin:0"><label for="owner">Owner</label><input id="owner" name="owner" value="{{ f.owner }}" placeholder="Who fixes it"></div>
-        <div class="field" style="margin:0"><label for="ticket">Ticket / change #</label><input id="ticket" name="ticket" value="{{ f.ticket }}" placeholder="CHG0012345"></div>
+      <div class="grid g2 mt-4">
+        <div class="field m-0"><label for="owner">Owner</label><input id="owner" name="owner" value="{{ f.owner }}" placeholder="Who fixes it"></div>
+        <div class="field m-0"><label for="ticket">Ticket / change #</label><input id="ticket" name="ticket" value="{{ f.ticket }}" placeholder="CHG0012345"></div>
       </div>
-      <div class="field" id="until-field" style="margin-top:14px"><label for="until">Accept until</label><input type="date" id="until" name="accepted_until" value="{{ f.accepted_until or '' }}"><div class="hint">Required. Max one year. When it lapses the finding returns to review.</div></div>
-      <div class="field" style="margin-top:14px"><label for="note">Note / justification</label><textarea id="note" name="note" rows="3" placeholder="e.g. Management interface is on isolated OOB VLAN; upgrade scheduled for Q1 window">{{ f.status_note }}</textarea></div>
-      {% if siblings %}<label class="chk" style="margin-bottom:12px"><input type="checkbox" name="apply_all" value="{{ siblings|map(attribute='id')|join(',') }}">Also apply to {{ siblings|length }} other asset group{{ '' if siblings|length == 1 else 's' }} with this CVE</label>{% endif %}
+      <div class="field mt-4" id="until-field"><label for="until">Accept until</label><input type="date" id="until" name="accepted_until" value="{{ f.accepted_until or '' }}"><div class="hint">Required. Max one year. When it lapses the finding returns to review.</div></div>
+      <div class="field mt-4"><label for="note">Note / justification</label><textarea id="note" name="note" rows="3" placeholder="e.g. Management interface is on isolated OOB VLAN; upgrade scheduled for Q1 window">{{ f.status_note }}</textarea></div>
+      {% if siblings %}<label class="chk mb-3"><input type="checkbox" name="apply_all" value="{{ siblings|map(attribute='id')|join(',') }}">Also apply to {{ siblings|length }} other asset group{{ '' if siblings|length == 1 else 's' }} with this CVE</label>{% endif %}
       <div id="status-error" class="banner err" hidden></div>
       <button class="btn primary">Save</button>
     </form>
   </section>
 
   {% if f.matched %}
-  <section><h3>Why it matched</h3><pre class="log" style="font-size:11.5px">{{ f.matched }}</pre></section>
+  <section><h3>Why it matched</h3><pre class="log sm">{{ f.matched }}</pre></section>
   {% endif %}
 
   <section><h3>History</h3>
@@ -67,7 +67,8 @@
   </section>
 
   <section class="refs"><h3>References</h3>
-    <a href="https://nvd.nist.gov/vuln/detail/{{ f.cve_id }}" target="_blank" rel="noopener">NVD — {{ f.cve_id }}</a>
+    {% if f.cve_id.startswith('CVE-') %}<a href="https://nvd.nist.gov/vuln/detail/{{ f.cve_id }}" target="_blank" rel="noopener noreferrer">NVD — {{ f.cve_id }}</a>
+    {% else %}<a href="https://osv.dev/vulnerability/{{ f.cve_id }}" target="_blank" rel="noopener noreferrer">OSV — {{ f.cve_id }}</a>{% endif %}
     {% for r in (f.refs|loads)[:12] %}<a href="{{ r.url|safe_url }}" target="_blank" rel="noopener noreferrer">{{ r.url }}{% if 'Vendor Advisory' in r.tags %} <span class="badge accent">Vendor advisory</span>{% endif %}</a>{% endfor %}
   </section>
 </div>

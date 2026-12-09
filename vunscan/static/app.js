@@ -229,7 +229,7 @@
       list.innerHTML = rows.map((p, i) => `<button type="button" role="option" data-key="${esc(p.key)}" class="${i === cursor ? 'active' : ''}">
           <div><div class="t">${esc(p.label)}${p.builtin ? '' : ' <span class="badge accent">custom</span>'}</div>
           <div class="s">${esc(p.category)} · ${esc(p.identifiers.map(x => x.split('@')[0]).join('  ') || 'keywords: ' + p.keywords.join(', '))}</div></div>
-          <span class="chev">›</span></button>`).join('') || '<div class="empty" style="padding:24px">No match. <a href="#" data-goto2>Create a product type</a></div>';
+          <span class="chev">›</span></button>`).join('') || '<div class="empty compact">No match. <a href="#" data-goto2>Create a product type</a></div>';
       $$('button', list).forEach(b => b.addEventListener('click', () => pick(b.dataset.key)));
       const g = $('[data-goto2]', list); if (g) g.onclick = e => { e.preventDefault(); $('#np-label').value = q.value; $('#np-q').value = q.value; tab('product'); };
     }
@@ -275,13 +275,13 @@
       const box = $('#np-results'), form = $('#add-product');
       const term = $('#np-q').value.trim() || $('#np-label').value.trim();
       if (!term) return;
-      box.hidden = false; box.innerHTML = '<div class="empty" style="padding:18px">Searching NVD…</div>';
+      box.hidden = false; box.innerHTML = '<div class="empty compact">Searching NVD…</div>';
       try {
         const r = await fetch(`/api/cpe-search?q=${encodeURIComponent(term)}`);
         const j = await r.json();
         if (!r.ok) throw new Error(j.error);
         box.innerHTML = j.results.map(x => `<button type="button" data-k="${esc(x.key)}"><div><div class="t">${esc(x.title)}</div><div class="s">${esc(x.key)}</div></div><span class="chev">＋</span></button>`).join('')
-          || '<div class="empty" style="padding:18px">Nothing in NVD under that name — try fewer words, or use keywords.</div>';
+          || '<div class="empty compact">Nothing in NVD under that name — try fewer words, or use keywords.</div>';
         $$('[data-k]', box).forEach(b => b.onclick = () => { chosen.add(b.dataset.k); chips(); b.classList.add('active'); });
         msg(form, '');
       } catch (ex) { box.hidden = true; msg(form, ex.message); }
@@ -336,6 +336,26 @@
     }, 4000);
   };
   if ($('[data-poll-scan]')) pollScan();
+
+  // ---------- chart sizes (the CSP forbids style="" in markup; CSSOM is allowed) ----------
+  $$('[data-flex]').forEach(el => { el.style.flex = el.dataset.flex; });
+  $$('[data-h]').forEach(el => { el.style.height = el.dataset.h + '%'; });
+
+  // ---------- appearance: Auto / Light / Dark ----------
+  const root = document.documentElement;
+  const themeBtns = $$('[data-theme-set]');
+  function applyTheme(t) {
+    if (t === 'light' || t === 'dark') root.setAttribute('data-theme', t); else root.removeAttribute('data-theme');
+    themeBtns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.themeSet === (t || 'auto'))));
+  }
+  let saved = null;
+  try { saved = localStorage.getItem('vunscan-theme'); } catch (e) { /* ignore */ }
+  applyTheme(saved);
+  themeBtns.forEach(b => b.addEventListener('click', () => {
+    const t = b.dataset.themeSet;
+    try { t === 'auto' ? localStorage.removeItem('vunscan-theme') : localStorage.setItem('vunscan-theme', t); } catch (e) { /* ignore */ }
+    applyTheme(t);
+  }));
 
   // ---------- small behaviours (no inline handlers: the CSP forbids them) ----------
   document.addEventListener('click', e => {

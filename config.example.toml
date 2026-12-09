@@ -20,6 +20,7 @@ proxy = ""            # e.g. "http://proxy.corp.local:8080" (or set HTTPS_PROXY)
 ca_bundle = ""        # path to your corporate root CA .pem if TLS is inspected
 use_kev = true        # CISA Known Exploited Vulnerabilities
 use_epss = true       # FIRST EPSS exploit-probability scores (sends CVE IDs to api.first.org)
+self_monitor = true   # VunScan checks itself: Python, Windows build, and its packages via api.osv.dev
 keyword_lookback_days = 120
 
 [scan.sla_days]       # due date = first seen + days (CISA KEV due date wins if sooner)

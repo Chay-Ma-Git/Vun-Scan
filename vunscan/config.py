@@ -27,6 +27,7 @@ class Config:
     ca_bundle: str = ""             # corporate TLS-inspection CA, if any
     use_kev: bool = True
     use_epss: bool = True
+    self_monitor: bool = True       # VunScan tracks its own Python, OS and package vulnerabilities
     keyword_lookback_days: int = 120
     offline_fixtures: str = ""      # folder of NVD-shaped JSON (demo / tests)
     # SLA in days by severity (due date = first seen + SLA)
@@ -74,6 +75,7 @@ def load(path: str | os.PathLike | None = None) -> Config:
     cfg.ca_bundle = scan.get("ca_bundle", "")
     cfg.use_kev = scan.get("use_kev", True)
     cfg.use_epss = scan.get("use_epss", True)
+    cfg.self_monitor = scan.get("self_monitor", True)
     cfg.keyword_lookback_days = int(scan.get("keyword_lookback_days", 120))
     cfg.offline_fixtures = scan.get("offline_fixtures", "")
     cfg.sla_days.update({k.upper(): int(v) for k, v in scan.get("sla_days", {}).items()})

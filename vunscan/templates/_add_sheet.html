@@ -13,11 +13,11 @@
       <div id="asset-step1">
         <label for="prod-q">What is it?</label>
         <input id="prod-q" placeholder="Search products — e.g. mds, powerstore, esxi, vcenter" autofocus>
-        <div class="list" id="prod-list" role="listbox" style="margin-top:10px"></div>
+        <div class="list mt-3" id="prod-list" role="listbox"></div>
         <p class="hint">Not listed? <a href="#" data-goto="product">Create a product type</a> — it finds the identifiers in NVD for you.</p>
       </div>
       <div id="asset-step2" hidden>
-        <div class="picked"><span class="brand-mark" style="width:32px;height:32px">{{ icon('cube', 18) }}</span><div><div class="t" id="picked-label"></div><div class="s" id="picked-ids"></div></div><button class="btn sm ghost" type="button" id="change-prod" style="margin-left:auto">Change</button></div>
+        <div class="picked"><span class="brand-mark md">{{ icon('cube', 18) }}</span><div><div class="t" id="picked-label"></div><div class="s" id="picked-ids"></div></div><button class="btn sm ghost push" type="button" id="change-prod">Change</button></div>
         <div class="grid g2">
           <div class="field"><label for="qa-name">Name</label><input id="qa-name" name="name" placeholder="e.g. MDS fabric A — DC1"></div>
           <div class="field"><label for="qa-model">Model</label><input id="qa-model" name="model" placeholder="e.g. DS-C9132T-K9"></div>
@@ -40,16 +40,16 @@
   <!-- PRODUCT TYPE -->
   <form class="tab-pane" data-pane="product" id="add-product" hidden autocomplete="off">
     <div class="sheet-body">
-      <p class="muted small" style="margin-top:0">A product type tells the scanner what to look up. Search NVD's product dictionary, tick what matches, done. Your team can then add assets of this type in two clicks.</p>
+      <p class="muted small">A product type tells the scanner what to look up. Search NVD's product dictionary, tick what matches, done. Your team can then add assets of this type in two clicks.</p>
       <div class="grid g2">
         <div class="field"><label for="np-label">Name</label><input id="np-label" placeholder="e.g. NVIDIA vGPU software" required></div>
         <div class="field"><label for="np-cat">Category</label><select id="np-cat">{% for c in CATEGORIES %}<option>{{ c }}</option>{% endfor %}</select></div>
       </div>
       <label for="np-q">Find identifiers in NVD</label>
-      <div style="display:flex;gap:8px"><input id="np-q" placeholder="e.g. nvidia virtual gpu"><button class="btn" type="button" id="np-search">{{ icon('search') }}Search</button></div>
-      <div class="list" id="np-results" style="margin-top:10px" hidden></div>
-      <div class="field" style="margin-top:14px"><label>Watching</label><div class="chips" id="np-chips"><span class="faint small">Nothing yet — pick from the search, or type <span class="mono">type:vendor:product</span> below.</span></div>
-        <div style="display:flex;gap:8px;margin-top:8px"><input id="np-manual" class="mono" placeholder="o:vendor:product"><button class="btn" type="button" id="np-add-manual">Add</button></div></div>
+      <div class="inline-form"><input id="np-q" placeholder="e.g. nvidia virtual gpu"><button class="btn" type="button" id="np-search">{{ icon('search') }}Search</button></div>
+      <div class="list mt-3" id="np-results" hidden></div>
+      <div class="field mt-4"><label>Watching</label><div class="chips" id="np-chips"><span class="faint small">Nothing yet — pick from the search, or type <span class="mono">type:vendor:product</span> below.</span></div>
+        <div class="inline-form mt-2"><input id="np-manual" class="mono" placeholder="o:vendor:product"><button class="btn" type="button" id="np-add-manual">Add</button></div></div>
       <div class="grid g2">
         <div class="field"><label for="np-kw">Keywords <span class="faint">(optional)</span></label><input id="np-kw" placeholder="Nasuni, Edge Appliance"><div class="hint">Catch CVEs NVD hasn't analysed yet.</div></div>
         <div class="field"><label for="np-match">CSV auto-match <span class="faint">(optional)</span></label><input id="np-match" class="mono" placeholder="vgpu|grid"><div class="hint">Model text that maps imported rows to this type.</div></div>
@@ -63,9 +63,9 @@
   <!-- FEED -->
   <form class="tab-pane" data-pane="feed" id="add-feed" hidden autocomplete="off">
     <div class="sheet-body">
-      <p class="muted small" style="margin-top:0">An RSS or Atom feed of vendor security advisories. Each scan reads it and flags posts that mention products in your inventory — often days before NVD has version data. The feed is tested before it's saved.</p>
+      <p class="muted small">An RSS or Atom feed of vendor security advisories. Each scan reads it and flags posts that mention products in your inventory — often days before NVD has version data. The feed is tested before it's saved.</p>
       <label>Known feeds</label>
-      <div class="list" style="margin-bottom:16px">
+      <div class="list mb-4">
         <button type="button" data-feed='{"name":"Cisco Security Advisories","url":"https://sec.cloudapps.cisco.com/security/center/psirtrss20/CiscoSecurityAdvisory.xml","vendor":"cisco"}'><span>{{ icon('rss', 18) }}</span><div><div class="t">Cisco Security Advisories</div><div class="s">official · RSS 2.0 · no login</div></div><span class="chev">{{ icon('chev', 14) }}</span></button>
         <button type="button" data-feed='{"name":"CISA Cybersecurity Advisories","url":"https://www.cisa.gov/cybersecurity-advisories/cybersecurity-advisories.xml","vendor":""}'><span>{{ icon('rss', 18) }}</span><div><div class="t">CISA Cybersecurity Advisories</div><div class="s">all vendors · verify URL on first test</div></div><span class="chev">{{ icon('chev', 14) }}</span></button>
       </div>

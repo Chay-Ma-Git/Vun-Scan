@@ -18,6 +18,10 @@ It does **not** connect to your devices. No agents, no credentials and no networ
 |---|---|
 | ![Login](docs/img/login.png) | ![Email](docs/img/email.png) |
 
+| Light appearance | Findings, light |
+|---|---|
+| ![Overview, light](docs/img/overview-light.png) | ![Findings, light](docs/img/findings-light.png) |
+
 > Screenshots use synthetic demo data (`CVE-2099-*`, marked `[DEMO]`). They are not real vulnerabilities.
 
 ---
@@ -94,13 +98,28 @@ There is no SaaS and nothing to install on devices. The only outbound calls are 
 | `services.nvd.nist.gov` | product names (`cisco:nx-os`) and watch keywords | CVE records |
 | `www.cisa.gov` | nothing (downloads one public JSON file) | Known Exploited Vulnerabilities |
 | `api.first.org` | CVE IDs | EPSS scores. Turn off with `use_epss = false` |
+| `api.osv.dev` | names and versions of VunScan's own Python packages (`jinja2 3.1.6`) | advisories for VunScan itself. Turn off with `self_monitor = false` |
 | `sec.cloudapps.cisco.com` and any feed you add | nothing (downloads the public feed) | vendor advisories |
 
 Asset names, hostnames, serials, IPs and locations never leave the server. The web UI uses no CDNs or external fonts.
 
+### VunScan watches itself
+
+A scanner is software too, so it is in the risk register. Every scan adds or updates one inventory row, **VunScan server (this app)**, marked *self · auto*, and checks:
+
+- the Python runtime against NVD (`cpe:…:python:python:3.12.x`),
+- on Windows, the server's own build (`10.0.17763.xxxx` → Windows Server 2019) against NVD,
+- every installed Python package against [OSV.dev](https://osv.dev) (GitHub advisories for PyPI).
+
+The results are normal findings, with SLA, triage, history and the e-mail digest. If OSV can't be reached, the scan fails loudly like any other source. Deactivating the row pauses it; a deleted row comes back on the next scan. `self_monitor = false` turns the whole thing off.
+
 ### Design
 
-The UI follows Apple's Human Interface Guidelines in dark appearance: system colors (`#0A84FF` blue, `#FF453A` red, and so on), grouped label opacities, a translucent sidebar, large titles, inset grouped lists, segmented controls, sheets and an inspector. Versions, CVE IDs and identifiers are set in a monospace face, so they read like command-line output. It uses SF Pro and SF Mono where available (macOS). Everywhere else it uses the bundled **Inter** and **JetBrains Mono** (SIL Open Font License, in `vunscan/static/fonts/`), so nothing is loaded from the internet.
+The UI follows Apple's Human Interface Guidelines in **light and dark** appearance. It follows the OS by default; the Auto / Light / Dark switch at the bottom of the sidebar overrides that per browser. It uses system colors (`#007AFF`/`#0A84FF` blue and so on), grouped label opacities, a translucent sidebar, large titles, inset grouped lists, segmented controls, sheets and an inspector. Versions, CVE IDs and identifiers are set in a monospace face, so they read like command-line output.
+
+Everything visual is defined once, as tokens at the top of `vunscan/static/app.css`: colors (`light-dark()` pairs), type scale, spacing, radii, control heights and motion. Templates use classes only; there are no inline styles or scripts. Tables mark their columns by priority, so lower-priority columns drop out on laptops, and on phones the tables become list rows.
+
+It uses SF Pro and SF Mono where available (macOS). Everywhere else it uses the bundled **Inter** and **JetBrains Mono** (SIL Open Font License, in `vunscan/static/fonts/`), so nothing is loaded from the internet.
 
 ---
 
@@ -175,7 +194,7 @@ Built to pass a client security review. The full component list and licenses are
 | Telemetry | None. FastAPI's OpenTelemetry hooks are switched off in code. There are no CDNs, analytics or web fonts from the internet. |
 | Sign-in | Shared password plus a name for the audit trail. The cookie is HMAC-SHA256 signed, HttpOnly, SameSite=Lax, valid 7 days, and `Secure` when `base_url` is https. Changing the password signs everyone out. |
 | CSRF | Every POST/DELETE must carry an `Origin`/`Referer` from this app. Sign-out is a POST. |
-| XSS / clickjacking | Jinja autoescaping, a strict Content-Security-Policy (`script-src 'self'`, no inline scripts), `frame-ancestors 'none'`, `nosniff`. Links from feeds and NVD are limited to http(s). |
+| XSS / clickjacking | Jinja autoescaping, a strict Content-Security-Policy (`script-src 'self'; style-src 'self'`, no inline scripts or styles), `frame-ancestors 'none'`, `nosniff`. Links from feeds and NVD are limited to http(s). |
 | SSRF | Feed URLs must be public `https://`. Every redirect hop is re-checked, and private, loopback, link-local and reserved addresses are refused. Fetches are capped at 8 MB, and errors are not echoed back. |
 | XML | Feeds with a DOCTYPE or entity declaration are rejected. ElementTree never resolves external entities. |
 | Exports | CSV cells starting with `= + - @` are prefixed with `'`, so they can't run as formulas in Excel. |

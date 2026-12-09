@@ -14,4 +14,4 @@ OPEN = [k for k, v in STATUSES.items() if v["group"] == "open"]
 HANDLED = [k for k, v in STATUSES.items() if v["group"] == "handled"]
 SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "NONE"]
 SEV_RANK = {s: i for i, s in enumerate(SEVERITIES)}
-CATEGORIES = ["Compute", "Storage", "SAN switch", "Network", "Virtualization", "Backup", "GPU / AI", "Other"]
+CATEGORIES = ["Compute", "Storage", "SAN switch", "Network", "Virtualization", "Backup", "GPU / AI", "Software", "Other"]

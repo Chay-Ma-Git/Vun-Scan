@@ -97,3 +97,24 @@ def test_csv_import_uses_presets(env):
         mds = c.execute("SELECT * FROM assets WHERE model='DS-C9132T-K9'").fetchone()
         assert set(json.loads(mds["identifiers"])) == {"o:cisco:nx-os", "h:cisco:mds_9132t"}
         assert mds["quantity"] == 8
+
+
+def test_vunscan_monitors_itself(env):
+    from vunscan import selfcheck
+    cfg, database = env
+    add(database, "mds", ["o:cisco:nx-os"], "9.4(2)")
+    assert Scanner(cfg, database).run(notify=False)["status"] == "ok"
+    with database.connect() as c:
+        me = c.execute("SELECT * FROM assets WHERE preset=?", (selfcheck.PRESET_KEY,)).fetchone()
+    assert me is not None and me["category"] == "Software"
+    assert any(i.startswith("a:python:python@") for i in json.loads(me["identifiers"]))
+    f = findings(database)
+    mine = f[(selfcheck.NAME, "CVE-2099-0901")]                  # OSV record, keyed by its CVE alias
+    assert mine["confidence"] == "confirmed" and mine["fixed_in"] == "99.0"
+    assert not any(k[1].startswith("GHSA-demo-0000-0002") for k in f)   # fixed range: not affected
+    # a second scan keeps one managed row, and an empty inventory (only the self row) still fails loudly
+    Scanner(cfg, database).run(notify=False)
+    with database.connect() as c:
+        assert c.execute("SELECT COUNT(*) FROM assets WHERE preset=?", (selfcheck.PRESET_KEY,)).fetchone()[0] == 1
+        c.execute("DELETE FROM assets WHERE preset != ?", (selfcheck.PRESET_KEY,))
+    assert Scanner(cfg, database).run(notify=False)["status"] == "failed"

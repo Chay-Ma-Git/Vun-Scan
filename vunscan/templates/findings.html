@@ -20,25 +20,25 @@
     <select name="asset" aria-label="Asset"><option value="">All assets</option>{% for a in assets %}<option value="{{ a.id }}" {% if params.get('asset')|string == a.id|string %}selected{% endif %}>{{ a.name }}</option>{% endfor %}</select>
     <label class="chk"><input type="checkbox" name="kev" value="1" {% if params.get('kev') %}checked{% endif %}>Exploited only</label>
     <label class="chk"><input type="checkbox" name="overdue" value="1" {% if params.get('overdue') %}checked{% endif %}>Overdue</label>
-    <span class="muted small" style="margin-left:auto">{{ rows|length }} result{{ '' if rows|length == 1 else 's' }}</span>
+    <span class="muted small push">{{ rows|length }} result{{ '' if rows|length == 1 else 's' }}</span>
   </form>
   {% if rows %}
-  <div class="table-wrap" style="max-height:calc(100vh - 260px);border-radius:0 0 12px 12px">
+  <div class="table-wrap scroll">
   <table class="data" id="findings-table">
     <thead><tr>
-      <th style="width:34px"><input type="checkbox" id="sel-all" aria-label="Select all"></th>
-      <th>Severity</th><th>CVE</th><th>Asset group</th><th>Running → fixed in</th><th>Status</th><th>Due</th>
+      <th class="check"><input type="checkbox" id="sel-all" aria-label="Select all"></th>
+      <th>Severity</th><th>CVE</th><th>Asset group</th><th class="p2">Running → fixed in</th><th>Status</th><th class="p2">Due</th>
     </tr></thead>
     <tbody>
     {% for f in rows %}
       <tr data-finding="{{ f.id }}">
         <td data-stop><input type="checkbox" class="sel" value="{{ f.id }}" aria-label="Select {{ f.cve_id }} on {{ f.asset }}"></td>
-        <td>{{ sevm(f.severity, f.cvss_score) }}</td>
-        <td class="cve">{{ f.cve_id }}{% if f.kev %} <span class="badge kev" title="CISA Known Exploited Vulnerability">KEV</span>{% endif %}{% if f.epss and f.epss >= 0.1 %} <span class="badge bad" title="EPSS: probability of exploitation in the next 30 days">EPSS {{ '%.0f'|format(f.epss*100) }}%</span>{% endif %}</td>
-        <td><div class="cell-title">{{ f.asset }}{% if f.quantity > 1 %} <span class="faint">×{{ f.quantity }}</span>{% endif %}{% if f.confidence != 'confirmed' %} <span class="badge warn" title="How sure the match is - open for details">{{ CONF[f.confidence] }}</span>{% endif %}</div><div class="cell-sub">{{ f.description }}</div></td>
-        <td class="mono small" style="white-space:nowrap">{{ f.version or '?' }}{% if f.version_update %} {{ f.version_update }}{% endif %}{% if f.fixed_in %} <span class="faint">→</span> <span style="color:var(--ok)">{{ f.fixed_in }}</span>{% endif %}</td>
+        <td class="nowrap">{{ sevm(f.severity, f.cvss_score) }}</td>
+        <td><div class="cve">{{ f.cve_id }}</div>{% if f.kev or (f.epss and f.epss >= 0.1) %}<div class="hstack mt-1">{% if f.kev %}<span class="badge kev" title="CISA Known Exploited Vulnerability">KEV</span>{% endif %}{% if f.epss and f.epss >= 0.1 %}<span class="badge bad" title="EPSS: probability of exploitation in the next 30 days">EPSS {{ '%.0f'|format(f.epss*100) }}%</span>{% endif %}</div>{% endif %}</td>
+        <td class="col-main"><div class="cell-title">{{ f.asset }}{% if f.quantity > 1 %} <span class="faint">×{{ f.quantity }}</span>{% endif %}{% if f.confidence != 'confirmed' %} <span class="badge warn" title="How sure the match is - open for details">{{ CONF[f.confidence] }}</span>{% endif %}</div><div class="cell-sub">{{ f.description }}</div></td>
+        <td class="mono small nowrap p2"><div>{{ f.version or '?' }}{% if f.version_update %} {{ f.version_update }}{% endif %}</div>{% if f.fixed_in %}<div class="text-ok"><span class="faint">→</span> {{ f.fixed_in }}</div>{% endif %}</td>
         <td>{{ status(f.status) }}{% if f.status == 'risk_accepted' %}<div class="faint small">until {{ f.accepted_until }}</div>{% elif f.owner %}<div class="faint small">{{ f.owner }}</div>{% endif %}</td>
-        <td class="small {{ 'overdue' if f.due_date and f.due_date < today and f.status in ['new','triage','in_progress'] else '' }}" style="white-space:nowrap">{{ f.due_date or '' }}</td>
+        <td class="small {{ 'overdue' if f.due_date and f.due_date < today and f.status in ['new','triage','in_progress'] else '' }} nowrap p2">{{ f.due_date or '' }}</td>
       </tr>
     {% endfor %}
     </tbody>
@@ -52,7 +52,7 @@
   <strong id="bulk-n">0 selected</strong>
   <select id="bulk-status" aria-label="New status">{% for k, s in STATUSES.items() %}<option value="{{ k }}">{{ s.label }}</option>{% endfor %}</select>
   <button class="btn sm primary" id="bulk-go" type="button">Update…</button>
-  <button class="btn sm ghost" id="bulk-clear" type="button" style="color:inherit">Clear</button>
+  <button class="btn sm plain" id="bulk-clear" type="button">Clear</button>
 </div>
 {% include "_drawer.html" %}
 {% endblock %}

@@ -16,6 +16,8 @@ NVD_CVES = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 NVD_CPES = "https://services.nvd.nist.gov/rest/json/cpes/2.0"
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 EPSS_URL = "https://api.first.org/data/v1/epss"
+OSV_BATCH = "https://api.osv.dev/v1/querybatch"
+OSV_VULN = "https://api.osv.dev/v1/vulns/"
 UA = "VunScan/0.1 (internal vulnerability inventory)"
 
 
@@ -177,3 +179,43 @@ class Feeds:
             for row in r.json().get("data", []):
                 out[row["cve"]] = (float(row["epss"]), float(row["percentile"]))
         return out
+
+    # ---- OSV (VunScan's own Python packages) ---------------------------
+    def osv(self, pkgs: list[tuple[str, str]]) -> list[tuple[str, str, dict]]:
+        """[(package, version, vuln)] for vulnerable installed packages. Sends package names + versions only."""
+        if self.offline:
+            p = self.offline / "osv.json"
+            data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+            return [(n, v, vuln) for n, v in pkgs for vuln in data.get(n.lower(), []) if _osv_affects(vuln, n, v)]
+        hits: list[tuple[str, str, str]] = []
+        for i in range(0, len(pkgs), 500):
+            chunk = pkgs[i:i + 500]
+            body = {"queries": [{"package": {"name": n, "ecosystem": "PyPI"}, "version": v} for n, v in chunk]}
+            r = self.client.post(OSV_BATCH, json=body)
+            r.raise_for_status()
+            for (n, v), res in zip(chunk, r.json().get("results", [])):
+                hits += [(n, v, x["id"]) for x in res.get("vulns", [])]
+        out = []
+        for n, v, vid in hits:
+            r = self.client.get(OSV_VULN + vid)
+            r.raise_for_status()
+            out.append((n, v, r.json()))
+        return out
+
+
+def _osv_affects(vuln: dict, name: str, version: str) -> bool:
+    """Offline fixtures only: evaluate OSV ECOSYSTEM ranges locally (the live API does this server-side)."""
+    from ..versions import compare
+    for aff in vuln.get("affected", []):
+        if (aff.get("package") or {}).get("name", "").lower() != name.lower():
+            continue
+        if version in aff.get("versions", []):
+            return True
+        for rng in aff.get("ranges", []):
+            lo, hi = "0", None
+            for e in rng.get("events", []):
+                lo = e.get("introduced", lo)
+                hi = e.get("fixed", hi)
+            if compare(version, lo) >= 0 and (hi is None or compare(version, hi) < 0):
+                return True
+    return False

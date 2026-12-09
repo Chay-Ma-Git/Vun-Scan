@@ -4,10 +4,11 @@
 {% set ids = (a.identifiers|loads) if a and a.identifiers else [] %}
 {% set kws = (a.keywords|loads) if a and a.keywords else [] %}
 <div class="page-head">
-  <div><a href="/assets" class="small">← Inventory</a><h1 style="margin-top:6px">{{ a.name if a and a.id else 'Add asset group' }}</h1></div>
+  <div><a href="/assets" class="back">← Inventory</a><h1>{{ a.name if a and a.id else 'Add asset group' }}</h1></div>
   {% if a and a.id %}<form method="post" action="/assets/{{ a.id }}/delete" data-confirm="Delete this asset group and all its findings and history?"><button class="btn danger">Delete</button></form>{% endif %}
 </div>
-{% if error %}<div class="banner err">{{ icon('alert') }}{{ error }}</div>{% endif %}
+{% if error %}<div class="banner err">{{ icon('alert') }}<div>{{ error }}</div></div>{% endif %}
+{% if a and a.preset == 'vunscan-self' %}<div class="banner info">{{ icon('logo') }}<div><strong>Managed automatically.</strong> This row is VunScan itself. Every scan refreshes its Python version, Windows build and package list, so edits to those fields don't stick. Owner, location and support dates are kept. Untick "Include in scans" to stop self-monitoring, or set <span class="mono">self_monitor = false</span>.</div></div>{% endif %}
 <form method="post" action="{{ '/assets/' ~ a.id if a and a.id else '/assets' }}" class="card" id="asset-form">
   <div class="form-section">
     <h2>What is it?</h2><p>Pick a preset to fill in the product identifiers, or set them up yourself below.</p>
@@ -33,23 +34,23 @@
       <div class="field"><label for="owner">Owner / team</label><input id="owner" name="owner" value="{{ a.owner if a else '' }}"></div>
       <div class="field"><label for="warranty_end">Warranty / support ends</label><input id="warranty_end" type="date" name="warranty_end" value="{{ a.warranty_end or '' if a else '' }}"></div>
       <div class="field"><label for="eol_date">Vendor end of life</label><input id="eol_date" type="date" name="eol_date" value="{{ a.eol_date or '' if a else '' }}"></div>
-      <div class="field" style="grid-column:span 2"><label for="notes">Notes</label><input id="notes" name="notes" value="{{ a.notes if a else '' }}"></div>
+      <div class="field span-2"><label for="notes">Notes</label><input id="notes" name="notes" value="{{ a.notes if a else '' }}"></div>
     </div>
   </div>
   <div class="form-section">
     <h2>What to match against</h2>
     <p>Product identifiers use NVD's CPE naming (<span class="mono">type:vendor:product</span>). Software rows inherit the version above unless you set one. Add the <strong>hardware</strong> row when you can: many Cisco CVEs only apply to some models, and the hardware row lets the scanner rule those out.</p>
     <div id="idents"></div>
-    <div class="actions" style="margin-top:4px">
+    <div class="actions mt-1">
       <button type="button" class="btn sm" id="add-ident">{{ icon('plus') }}Add identifier</button>
-      <div style="display:flex;gap:6px;flex:1;min-width:260px;max-width:460px"><input id="cpe-q" placeholder="Find a CPE in NVD, e.g. powerstore" style="height:30px"><button type="button" class="btn sm" id="cpe-go">{{ icon('search') }}Find</button></div>
+      <div class="cpe-find"><input id="cpe-q" class="sm" placeholder="Find a CPE in NVD, e.g. powerstore"><button type="button" class="btn sm" id="cpe-go">{{ icon('search') }}Find</button></div>
     </div>
     <div id="cpe-results"></div>
     <textarea name="identifiers" id="identifiers" hidden>{{ ids|join('\n') }}</textarea>
-    <div class="field" style="margin-top:18px"><label for="keywords">Keyword watch (optional)</label><input id="keywords" name="keywords" value="{{ kws|join(', ') }}" placeholder="Nasuni, PowerStore"><div class="hint">Catches brand-new CVEs NVD has not analysed yet (no version data). Comma-separated. They show as "Keyword watch" for you to judge.</div></div>
+    <div class="field mt-5"><label for="keywords">Keyword watch (optional)</label><input id="keywords" name="keywords" value="{{ kws|join(', ') }}" placeholder="Nasuni, PowerStore"><div class="hint">Catches brand-new CVEs NVD has not analysed yet (no version data). Comma-separated. They show as "Keyword watch" for you to judge.</div></div>
     <label class="chk"><input type="checkbox" name="active" value="1" {% if not a or a.active is not defined or a.active %}checked{% endif %}>Include in scans</label>
   </div>
-  <div class="form-section actions" style="justify-content:flex-end"><a class="btn ghost" href="/assets">Cancel</a><button class="btn primary">Save asset group</button></div>
+  <div class="form-section actions end"><a class="btn ghost" href="/assets">Cancel</a><button class="btn primary">Save asset group</button></div>
 </form>
 <script type="application/json" id="presets-data">{{ presets_map|tojson }}</script>
 {% endblock %}

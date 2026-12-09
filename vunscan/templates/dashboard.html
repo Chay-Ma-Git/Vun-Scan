@@ -12,26 +12,26 @@
 
 {% set total_open = sev.values()|sum %}
 <div class="kpis">
-  <a class="card kpi" style="--k:var(--crit)" href="/findings?severity=CRITICAL"><div class="label"><span class="dot"></span>Critical</div><div class="value {{ 'hot' if sev.get('CRITICAL') }}">{{ sev.get('CRITICAL', 0) }}</div><div class="sub">open</div></a>
-  <a class="card kpi" style="--k:var(--high)" href="/findings?severity=HIGH"><div class="label"><span class="dot"></span>High</div><div class="value {{ 'hot' if sev.get('HIGH') }}">{{ sev.get('HIGH', 0) }}</div><div class="sub">open</div></a>
-  <a class="card kpi" style="--k:var(--pink)" href="/findings?kev=1"><div class="label">{{ icon('flame', 14) }}Exploited in the wild</div><div class="value {{ 'hot' if kev }}">{{ kev }}</div><div class="sub">on CISA KEV list</div></a>
-  <a class="card kpi" style="--k:var(--red)" href="/findings?overdue=1"><div class="label">Past due date</div><div class="value {{ 'hot' if overdue }}">{{ overdue }}</div><div class="sub">by severity SLA</div></a>
+  <a class="card kpi k-crit" href="/findings?severity=CRITICAL"><div class="label"><span class="dot"></span>Critical</div><div class="value {{ 'hot' if sev.get('CRITICAL') }}">{{ sev.get('CRITICAL', 0) }}</div><div class="sub">open</div></a>
+  <a class="card kpi k-high" href="/findings?severity=HIGH"><div class="label"><span class="dot"></span>High</div><div class="value {{ 'hot' if sev.get('HIGH') }}">{{ sev.get('HIGH', 0) }}</div><div class="sub">open</div></a>
+  <a class="card kpi k-kev" href="/findings?kev=1"><div class="label">{{ icon('flame', 14) }}Exploited in the wild</div><div class="value {{ 'hot' if kev }}">{{ kev }}</div><div class="sub">on CISA KEV list</div></a>
+  <a class="card kpi k-due" href="/findings?overdue=1"><div class="label">Past due date</div><div class="value {{ 'hot' if overdue }}">{{ overdue }}</div><div class="sub">by severity SLA</div></a>
   <a class="card kpi" href="/findings?status=handled"><div class="label">Handled</div><div class="value">{{ (status_counts.get('risk_accepted',0) + status_counts.get('mitigated',0) + status_counts.get('eol',0) + status_counts.get('not_affected',0)) }}</div><div class="sub">accepted · mitigated · EOL</div></a>
-  <a class="card kpi" style="--k:var(--orange)" href="/assets"><div class="label">Out of warranty / EOL</div><div class="value {{ 'hot' if oow }}">{{ oow }}</div><div class="sub">asset groups</div></a>
+  <a class="card kpi k-eol" href="/assets"><div class="label">Out of warranty / EOL</div><div class="value {{ 'hot' if oow }}">{{ oow }}</div><div class="sub">asset groups</div></a>
 </div>
 
 <div class="row r-2-1">
   <section class="card">
     <div class="card-head"><h2>Needs attention</h2><a class="link" href="/findings">All {{ total_open }} open →</a></div>
     {% if attention %}
-    <div class="table-wrap" style="margin-top:10px">
+    <div class="table-wrap mt-3">
     <table class="data">
       <thead><tr><th>Severity</th><th>CVE</th><th>Affected</th><th>Status</th></tr></thead>
       <tbody>
       {% for f in attention %}
         <tr data-finding="{{ f.id }}">
-          <td>{{ sevm(f.severity) }}</td>
-          <td class="cve">{{ f.cve_id }}{% if f.kev %} <span class="badge kev">KEV</span>{% endif %}</td>
+          <td class="nowrap">{{ sevm(f.severity) }}</td>
+          <td><div class="cve">{{ f.cve_id }}</div>{% if f.kev %}<div class="mt-1"><span class="badge kev">KEV</span></div>{% endif %}</td>
           <td><div class="cell-title">{{ f.asset }}{% if f.quantity > 1 %} <span class="faint">×{{ f.quantity }}</span>{% endif %}</div><div class="cell-sub">{{ f.description }}</div></td>
           <td>{{ status(f.status) }}</td>
         </tr>
@@ -43,12 +43,12 @@
     {% endif %}
   </section>
 
-  <div class="grid" style="align-content:start">
+  <div class="vstack">
     <section class="card">
       <div class="card-head"><h2>Open by severity</h2><span class="muted small">{{ total_open }} total</span></div>
       <div class="card-body">
         <div class="stack" role="img" aria-label="Open findings by severity">
-          {% for s in ['CRITICAL','HIGH','MEDIUM','LOW','NONE'] %}{% if sev.get(s) %}<span class="sev-{{ s }}" style="flex:{{ sev[s] }}"></span>{% endif %}{% endfor %}
+          {% for s in ['CRITICAL','HIGH','MEDIUM','LOW','NONE'] %}{% if sev.get(s) %}<span class="sev-{{ s }}" data-flex="{{ sev[s] }}"></span>{% endif %}{% endfor %}
         </div>
         <div class="legend">{% for s in ['CRITICAL','HIGH','MEDIUM','LOW'] %}<span class="sev-{{ s }}"><i></i>{{ s|capitalize }} <b>{{ sev.get(s, 0) }}</b></span>{% endfor %}</div>
       </div>
@@ -59,10 +59,10 @@
         {% if scans %}
         {% set peak = [scans|map(attribute='open_findings')|max, 1]|max %}
         <div class="spark" aria-label="Open findings after each scan">
-          {% for s in scans %}<a href="/scans#scan-{{ s.id }}" class="{{ 'fail' if s.status == 'failed' else '' }}" style="height:{{ [8, (s.open_findings / peak * 100)|int]|max if s.status != 'failed' else 100 }}%" title="#{{ s.id }} · {{ s.started_at|d }} · {{ s.status }} · {{ s.open_findings }} open, {{ s.new_findings }} new"></a>{% endfor %}
+          {% for s in scans %}<a href="/scans#scan-{{ s.id }}" class="{{ 'fail' if s.status == 'failed' else '' }}" data-h="{{ [8, (s.open_findings / peak * 100)|int]|max if s.status != 'failed' else 100 }}" title="#{{ s.id }} · {{ s.started_at|d }} · {{ s.status }} · {{ s.open_findings }} open, {{ s.new_findings }} new"></a>{% endfor %}
         </div>
-        <div class="legend"><span>Open findings after each scan</span><span style="--c:var(--red)"><i></i>failed</span></div>
-        {% else %}<p class="muted" style="margin:0">No scans yet.</p>{% endif %}
+        <div class="legend"><span>Open findings after each scan</span><span class="fail"><i></i>failed</span></div>
+        {% else %}<p class="muted m-0">No scans yet.</p>{% endif %}
       </div>
     </section>
   </div>
@@ -75,28 +75,28 @@
       {% for cat, counts in cats.items() %}
         {% set n = counts.values()|sum %}
         <div class="catrow"><a href="/findings?category={{ cat|urlencode }}" class="cell-title">{{ cat }}</a>
-          <div class="stack">{% for s in ['CRITICAL','HIGH','MEDIUM','LOW','NONE'] %}{% if counts[s] %}<span class="sev-{{ s }}" style="flex:{{ counts[s] }}" title="{{ s|capitalize }}: {{ counts[s] }}"></span>{% endif %}{% endfor %}</div>
+          <div class="stack">{% for s in ['CRITICAL','HIGH','MEDIUM','LOW','NONE'] %}{% if counts[s] %}<span class="sev-{{ s }}" data-flex="{{ counts[s] }}" title="{{ s|capitalize }}: {{ counts[s] }}"></span>{% endif %}{% endfor %}</div>
           <span class="n">{{ n }}</span></div>
-      {% else %}<p class="muted" style="margin:0">No open findings.</p>{% endfor %}
+      {% else %}<p class="muted m-0">No open findings.</p>{% endfor %}
     </div>
   </section>
   <section class="card">
     <div class="card-head"><h2>Risk acceptances expiring soon</h2><span class="muted small">next 30 days</span></div>
     <div class="card-body">
       {% for f in expiring %}
-        <div class="catrow" style="grid-template-columns:1fr auto" data-finding="{{ f.id }}"><div><span class="mono">{{ f.cve_id }}</span> · {{ f.asset }}<div class="cell-sub">{{ f.status_note }} — {{ f.status_by }}</div></div><span class="badge warn">{{ icon('calendar', 12) }}{{ f.accepted_until }}</span></div>
-      {% else %}<p class="muted" style="margin:0">None. Accepted risks come back to review automatically when they expire.</p>{% endfor %}
+        <div class="catrow pair" data-finding="{{ f.id }}"><div><span class="mono">{{ f.cve_id }}</span> · {{ f.asset }}<div class="cell-sub">{{ f.status_note }} — {{ f.status_by }}</div></div><span class="badge warn">{{ icon('calendar', 12) }}{{ f.accepted_until }}</span></div>
+      {% else %}<p class="muted m-0">None. Accepted risks come back to review automatically when they expire.</p>{% endfor %}
     </div>
   </section>
 </div>
 <div class="row">
   <section class="card">
     <div class="card-head"><h2>Vendor advisories mentioning your products</h2><a class="link" href="/sources">Sources →</a></div>
-    <div class="card-body" style="padding-top:4px">
+    <div class="card-body tight">
       {% for a in advisories %}
-        <a class="adv" href="{{ a.link|safe_url }}" target="_blank" rel="noopener noreferrer"><div class="t">{{ a.title }}</div>
-          <div class="s">{{ a.feed }} · {{ a.first_seen|ago }} · {{ a.assets|join(', ') }}{% if a.cve_list %} · {{ a.cve_list[:3]|join(' ') }}{% endif %}</div></a>
-      {% else %}<p class="muted" style="margin:10px 0 0">No advisories matched yet. Feeds are read on every scan — <a href="#" data-open-add="feed">add a feed</a>.</p>{% endfor %}
+        <div class="adv"><a href="{{ a.link|safe_url }}" target="_blank" rel="noopener noreferrer"><div class="t">{{ a.title }}</div>
+          <div class="s">{{ a.feed }} · {{ a.first_seen|ago }} · {{ a.assets|join(', ') }}{% if a.cve_list %} · {{ a.cve_list[:3]|join(' ') }}{% endif %}</div></a></div>
+      {% else %}<p class="muted mt-3 mb-0">No advisories matched yet. Feeds are read on every scan — <a href="#" data-open-add="feed">add a feed</a>.</p>{% endfor %}
     </div>
   </section>
 </div>

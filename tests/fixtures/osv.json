@@ -1,0 +1,25 @@
+{
+  "jinja2": [
+    {
+      "id": "GHSA-demo-0000-0001",
+      "summary": "[DEMO] Template sandbox escape in Jinja2 (synthetic record for the offline demo and tests)",
+      "aliases": ["CVE-2099-0901"],
+      "published": "2099-01-10T00:00:00Z",
+      "modified": "2099-01-12T00:00:00Z",
+      "database_specific": {"severity": "MODERATE"},
+      "affected": [{"package": {"name": "jinja2", "ecosystem": "PyPI"},
+                    "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "99.0"}]}]}],
+      "references": [{"type": "ADVISORY", "url": "https://example.invalid/demo-advisory"}]
+    }
+  ],
+  "httpx": [
+    {
+      "id": "GHSA-demo-0000-0002",
+      "summary": "[DEMO] Not affecting the installed version (fixed long ago)",
+      "aliases": [],
+      "database_specific": {"severity": "HIGH"},
+      "affected": [{"package": {"name": "httpx", "ecosystem": "PyPI"},
+                    "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "0.0.1"}]}]}]
+    }
+  ]
+}

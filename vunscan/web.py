@@ -530,7 +530,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.get("/settings", response_class=HTMLResponse)
     def settings(request: Request, sent: str = "", error: str = ""):
-        return render(request, "settings.html", sent=sent, error=error, presets=catalog.all_products(database))
+        with database.connect() as c:
+            feeds = [{"name": f["name"], "host": urlsplit(f["url"]).hostname or f["url"]}
+                     for f in c.execute("SELECT name, url FROM feeds WHERE enabled=1 ORDER BY name")
+                     if f["url"].startswith("https://")]   # only real outbound calls
+        return render(request, "settings.html", sent=sent, error=error, presets=catalog.all_products(database), feeds=feeds)
 
     @app.post("/settings/test-email")
     def test_email(request: Request):
@@ -545,12 +549,16 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.get("/email/preview", response_class=HTMLResponse)
     def email_preview(kind: str = "digest"):
+        # Email HTML must use inline styles (mail clients ignore stylesheets), so this page alone gets a
+        # CSP that allows inline styles - and no scripts at all.
+        csp = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'"}
         if kind == "failure":
-            return notifier.render_failure(cfg, {"scan_id": 42, "error": "Could not fetch cpe:o:cisco:nx-os from NVD: ConnectTimeout"},
+            html = notifier.render_failure(cfg, {"scan_id": 42, "error": "Could not fetch cpe:o:cisco:nx-os from NVD: ConnectTimeout"},
                                            "06:30:01  Scan #42 started (scheduled)\n06:30:31  SCAN FAILED")[1]
+            return HTMLResponse(html, headers=csp)
         with database.connect() as c:
             ids = [r[0] for r in c.execute(f"SELECT id FROM findings WHERE status IN ({','.join('?'*len(OPEN))}) LIMIT 6", OPEN)]
-        return notifier.render_digest(cfg, database, ids, {"scan_id": 0})[1]
+        return HTMLResponse(notifier.render_digest(cfg, database, ids, {"scan_id": 0})[1], headers=csp)
 
     @app.get("/api/cpe-search")
     def cpe_search(q: str):

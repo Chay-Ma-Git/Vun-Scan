@@ -11,6 +11,7 @@ import traceback
 from datetime import date, datetime, timedelta, timezone
 
 from . import cpe, db as dbm
+from . import selfcheck
 from .config import Config
 from .security import redact_url
 from .sources.feeds import Feeds
@@ -109,13 +110,17 @@ class Scanner:
         try:
             self.log(f"Scan #{scan_id} started ({trigger})")
             with self.db.connect() as c:
-                assets = c.execute("SELECT * FROM assets WHERE active=1").fetchall()
-            if not assets:
-                raise ScanError("Inventory is empty - add assets before scanning")
+                if not c.execute("SELECT 1 FROM assets WHERE active=1 AND preset != ?", (selfcheck.PRESET_KEY,)).fetchone():
+                    raise ScanError("Inventory is empty - add assets before scanning")
+                if self.cfg.self_monitor:
+                    selfcheck.ensure_asset(c)
+                assets = [a for a in c.execute("SELECT * FROM assets WHERE active=1").fetchall()
+                          if self.cfg.self_monitor or a["preset"] != selfcheck.PRESET_KEY]
             result["fetched"] = self._sync(assets)
+            extra = self._self_packages(assets)
             result["kev_new"] = self._enrich()
             result["advisories_new"] = self._advisories(assets)
-            new, closed = self._match(assets)
+            new, closed = self._match(assets, extra)
             result["new"], result["closed"] = new, closed
             result["status"] = "ok"
             self.log(f"Done: {len(new)} new, {closed} closed, {result['fetched']} CVE records refreshed")
@@ -234,7 +239,27 @@ class Scanner:
                     c.execute("UPDATE cves SET epss=?, epss_percentile=? WHERE id=?", (e, p, cid))
         return kev_new
 
-    def _match(self, assets) -> tuple[list[int], int]:
+    def _self_packages(self, assets) -> dict[int, dict]:
+        """VunScan's own Python packages vs OSV.dev -> extra matches for the managed self row."""
+        me = next((a for a in assets if a["preset"] == selfcheck.PRESET_KEY), None)
+        if me is None:
+            return {}
+        pkgs = selfcheck.packages()
+        self.log(f"Checking VunScan's own {len(pkgs)} Python packages against OSV.dev")
+        try:
+            vulns = self.feeds.osv(pkgs)
+        except Exception as e:
+            raise ScanError(f"Could not check VunScan's own packages against OSV.dev: {e}") from e
+        wanted = {}
+        with self.db.connect() as c:
+            for name, version, vuln in vulns:
+                cid, match = selfcheck.store_vuln(c, vuln, name, version)
+                wanted[cid] = match
+        self.log(f"  {len(wanted)} known vulnerabilities in VunScan's own packages")
+        return {me["id"]: wanted}
+
+    def _match(self, assets, extra: dict[int, dict] | None = None) -> tuple[list[int], int]:
+        extra = extra or {}
         now = dbm.now()
         new_ids: list[int] = []
         closed = 0
@@ -242,8 +267,9 @@ class Scanner:
             for a in assets:
                 idents = asset_identities(a)
                 keys = [i.key for i in idents] + [f"kw:{k.strip().lower()}" for k in dbm.loads(a["keywords"]) if k.strip()]
-                if not keys:
+                if not keys and a["id"] not in extra:
                     continue
+                keys = keys or ["-"]
                 q = ",".join("?" * len(keys))
                 rows = c.execute(f"""SELECT cves.*, GROUP_CONCAT(cp.product_key) AS pkeys FROM cves
                                      JOIN cve_products cp ON cp.cve_id = cves.id
@@ -258,6 +284,7 @@ class Scanner:
                             wanted[r["id"]] = (res.confidence, res.criteria, fixed_in(configs, res.criteria))
                     elif any(k.startswith("kw:") for k in (r["pkeys"] or "").split(",")):
                         wanted[r["id"]] = (cpe.KEYWORD, [], "")
+                wanted.update(extra.get(a["id"], {}))
                 existing = {f["cve_id"]: f for f in c.execute("SELECT * FROM findings WHERE asset_id=?", (a["id"],))}
                 for cid, (conf, crit, fix) in wanted.items():
                     f = existing.get(cid)
@@ -289,7 +316,7 @@ class Scanner:
                               (now, f["id"]))
                     c.execute("INSERT INTO history (finding_id, at, actor, action, note) VALUES (?,?,?,?,?)",
                               (f["id"], now, "scanner", "Resolved automatically",
-                               "Current version no longer matches the affected ranges in NVD."))
+                               "The current version no longer matches the affected ranges."))
                     closed += 1
             # risk acceptances that expired go back to review
             for f in c.execute("SELECT id FROM findings WHERE status='risk_accepted' AND accepted_until < ?",
