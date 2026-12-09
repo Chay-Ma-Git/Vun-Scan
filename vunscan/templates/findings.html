@@ -57,5 +57,14 @@
   <select id="bulk-status" aria-label="New status">{% for k, s in STATUSES.items() %}<option value="{{ k }}">{{ s.label }}</option>{% endfor %}</select>
   <button class="btn sm primary" id="bulk-go" type="button">Update…</button>
   <button class="btn sm plain" id="bulk-clear" type="button">Clear</button>
-</div>{% endif %}
+</div>
+<dialog id="bulk-why" class="narrow" aria-labelledby="bulk-why-title">
+  <form method="dialog" id="bulk-why-form">
+    <div class="form-section"><h2 id="bulk-why-title" class="mb-3">Set <span id="bulk-why-n"></span> to “<span id="bulk-why-status"></span>”</h2>
+      <div class="field" id="bulk-until-field"><label for="bulk-until">Accept until</label><input type="date" id="bulk-until"><div class="hint">At most one year. When it lapses the findings return to review.</div></div>
+      <div class="field mb-0"><label for="bulk-note">Justification</label><textarea id="bulk-note" rows="3" required placeholder="e.g. Management interface is on isolated OOB VLAN; upgrade scheduled for Q1 window"></textarea><div class="hint">Recorded with your name on every selected finding.</div></div>
+    </div>
+    <div class="form-section actions end"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button class="btn primary" id="bulk-why-go">Update</button></div>
+  </form>
+</dialog>{% endif %}
 {% endblock %}

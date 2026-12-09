@@ -101,23 +101,29 @@
     window.addEventListener('pageshow', upd);
     if (selAll) selAll.addEventListener('change', e => { boxes.forEach(b => (b.checked = e.target.checked)); upd(); });
     $('#bulk-clear').addEventListener('click', () => { boxes.forEach(b => (b.checked = false)); if (selAll) selAll.checked = false; upd(); });
-    $('#bulk-go').addEventListener('click', async () => {
+    const why = $('#bulk-why'), until = $('#bulk-until'), note = $('#bulk-note');
+    const send = payload => busy($('#bulk-go'), async () => {
+      try { await postStatus(payload); location.reload(); } catch (ex) { alert(ex.message); return false; }
+    });
+    $('#bulk-go').addEventListener('click', () => {
       const ids = boxes.filter(b => b.checked).map(b => b.value);
-      const status = $('#bulk-status').value;
-      const payload = { ids, status, note: '' };
-      if (['risk_accepted', 'not_affected', 'mitigated', 'eol'].includes(status)) {
-        payload.note = prompt('Justification (recorded with your name):') || '';
-        if (!payload.note) return;
-      }
-      if (status === 'risk_accepted') {
-        const d = new Date(); d.setDate(d.getDate() + 90);
-        payload.accepted_until = prompt('Accept until (YYYY-MM-DD, max 1 year):', ymd(d));
-        if (!payload.accepted_until) return;
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(payload.accepted_until)) { alert('Type the date as YYYY-MM-DD, e.g. ' + ymd(d)); return; }
-      }
-      await busy($('#bulk-go'), async () => {
-        try { await postStatus(payload); location.reload(); } catch (ex) { alert(ex.message); return false; }
-      });
+      const sel = $('#bulk-status'), status = sel.value;
+      if (!['risk_accepted', 'not_affected', 'mitigated', 'eol'].includes(status)) return send({ ids, status, note: '' });
+      // These need a reason (and a risk acceptance an end date): ask in a real form, with a date picker.
+      $('#bulk-why-n').textContent = ids.length === 1 ? '1 finding' : `${ids.length} findings`;
+      $('#bulk-why-status').textContent = sel.selectedOptions[0].textContent;
+      const accept = status === 'risk_accepted';
+      $('#bulk-until-field').hidden = !accept;
+      until.required = accept;
+      until.min = daysFromNow(1); until.max = daysFromNow(365);
+      if (accept && !until.value) until.value = daysFromNow(90);
+      why.showModal();
+      note.focus();
+      $('#bulk-why-form').onsubmit = e => {
+        e.preventDefault();
+        why.close();
+        send({ ids, status, note: note.value.trim(), ...(accept ? { accepted_until: until.value } : {}) });
+      };
     });
   }
 
