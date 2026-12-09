@@ -45,7 +45,7 @@
     <div id="idents"></div>
     <div class="actions mt-1">
       <button type="button" class="btn sm" id="add-ident">{{ icon('plus') }}Add Identifier</button>
-      <div class="cpe-find"><input id="cpe-q" class="sm" placeholder="Find a CPE in NVD, e.g. powerstore"><button type="button" class="btn sm" id="cpe-go">{{ icon('search') }}Find</button></div>
+      <div class="cpe-find"><input id="cpe-q" class="sm" placeholder="Find a CPE in NVD, e.g. powerstore" aria-label="Find a CPE in NVD"><button type="button" class="btn sm" id="cpe-go">{{ icon('search') }}Find</button></div>
     </div>
     <div id="cpe-results"></div>
     <textarea name="identifiers" id="identifiers" hidden>{{ ids|join('\n') }}</textarea>

@@ -64,3 +64,30 @@ def test_every_styled_class_is_used():
     dynamic = ("sev-", "st-")  # built as sev-{{ severity }} / st-{{ status }}
     unused = sorted(c for c in classes if c not in source and not c.startswith(dynamic))
     assert not unused, f"styled but never used: {unused}"
+
+
+def test_every_class_in_the_templates_is_styled_or_a_known_script_hook():
+    """A class written in a template but defined nowhere (like 'mb-2' was) silently does nothing."""
+    defined = set(re.findall(r"\.([a-zA-Z][\w-]*)", CSS))
+    hooks = {"row-check", "tab-pane", "dur", "import-actions", "detail-main", "detail-side"}   # used by app.js / layout only
+    missing = set()
+    for f in (ROOT / "templates").glob("*.html"):
+        if f.name.startswith("email"):
+            continue
+        for m in re.finditer(r'class="([^"]*)"', f.read_text()):
+            for c in re.sub(r"\{\{.*?\}\}|\{%.*?%\}", " ", m.group(1)).split():
+                if re.fullmatch(r"[a-zA-Z][\w]*(?:-[\w]+)*", c) and c not in defined and c not in hooks:
+                    missing.add(f"{f.name}: {c}")
+    assert not missing, sorted(missing)
+
+
+def test_no_inline_styles_or_raw_colours_in_page_templates():
+    """The CSP blocks style="" anyway; colours belong to tokens so dark mode follows them."""
+    bad = []
+    for f in (ROOT / "templates").glob("*.html"):
+        if f.name.startswith("email"):
+            continue                      # emails are sent, not served: inline styles are how email works
+        t = f.read_text()
+        bad += [f"{f.name}: style=" for _ in re.finditer(r"\sstyle=\"", t)]
+        bad += [f"{f.name}: {m.group(0)}" for m in re.finditer(r"(?:fill|stroke|color)=\"#[0-9a-fA-F]{3,8}\"", t)]
+    assert not bad, bad

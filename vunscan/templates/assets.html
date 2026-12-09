@@ -43,7 +43,7 @@
     </tbody>
   </table></div>
   {% else %}
-  <div class="empty">{{ icon('server') }}<h3>No assets yet</h3>Add a group by hand, or import a CSV (vendor, model, version, quantity is enough).</div>
+  <div class="empty">{{ icon('server') }}<h3>No asset groups yet</h3>{% if can_edit %}Add a group by hand, or import a CSV (vendor, model, version, quantity is enough).{% else %}An editor adds them.{% endif %}</div>
   {% endif %}
 </section>
 

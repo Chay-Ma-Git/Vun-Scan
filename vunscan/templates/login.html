@@ -5,7 +5,7 @@
 <body>
 <main class="login">
   <form class="card" method="post" action="/login">
-    <div class="brand-mark xl"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l8 3.5v5.5c0 4.4-3.3 8.1-8 9-4.7-.9-8-4.6-8-9V6.5L12 3z" fill="#fff"/><path d="M8.5 12l2.4 2.4L15.5 9.8" stroke="#0A60FF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="brand-mark xl"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l8 3.5v5.5c0 4.4-3.3 8.1-8 9-4.7-.9-8-4.6-8-9V6.5L12 3z" class="shield"/><path d="M8.5 12l2.4 2.4L15.5 9.8" class="tick" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
     <h1>{{ cfg.app_name }}</h1>
     <p class="lede">{% if need_password %}Sign in with your own account. Your username is recorded on every change, so each risk decision has an owner.{% else %}Demo mode: type any username. It is recorded on every change.{% endif %}</p>
     {% if error %}<div class="banner err" role="alert"><div>{{ error }}</div></div>{% endif %}

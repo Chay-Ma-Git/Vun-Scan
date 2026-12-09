@@ -73,8 +73,8 @@
   {% if n_add or n_upd %}
   <form method="post" action="/assets/import/confirm" class="hstack wrap">
     <input type="hidden" name="token" value="{{ token }}">
-    <button class="btn primary">{{ icon('check') }}{% if n_add %}Add {{ n_add }}{% endif %}{% if n_add and n_upd %} and {% endif %}{% if n_upd %}Update {{ n_upd }}{% endif %} Asset Group{{ 's' if (n_add + n_upd) != 1 }}</button>
     <a class="btn ghost" href="/assets">Cancel</a>
+    <button class="btn primary">{{ icon('check') }}{% if n_add %}Add {{ n_add }}{% endif %}{% if n_add and n_upd %} and {% endif %}{% if n_upd %}Update {{ n_upd }}{% endif %} Asset Group{{ 's' if (n_add + n_upd) != 1 }}</button>
   </form>
   {% if n_err %}<p class="small mb-0">The {{ n_err }} row{{ 's' if n_err != 1 }} marked <strong>Fix needed</strong> {{ 'are' if n_err != 1 else 'is' }} left out. You can import the rest now and those later, or fix the file and upload it again:</p>{% endif %}
   {% else %}

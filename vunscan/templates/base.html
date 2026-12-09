@@ -13,22 +13,22 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <div class="shell">
-  <aside class="side" id="sidebar" aria-label="Main">
+  <aside class="side" id="sidebar" aria-label="Sidebar">
     <div class="brand-row">
       <a class="brand" href="/"><span class="brand-mark">{{ icon('logo') }}</span><span>{{ cfg.app_name }}<small>v{{ version }}</small></span></a>
       <button class="btn ghost icon side-toggle" type="button" data-toggle-sidebar aria-controls="sidebar" aria-expanded="true" title="Hide sidebar (Ctrl+Alt+S)" data-shortcut aria-label="Hide sidebar">{{ icon('sidebar') }}</button>
     </div>
     <div class="side-label">Monitor</div>
-    <nav class="nav">
+    <nav class="nav" aria-label="Monitor">
       <a href="/" {% if path == '/' %}aria-current="page"{% endif %}>{{ icon('dash') }}Overview</a>
       <a href="/findings" {% if path.startswith('/findings') %}aria-current="page"{% endif %}>{{ icon('bug') }}Findings{% if nav_new %}<span class="count" title="New, not yet triaged">{{ nav_new }}</span>{% endif %}</a>
       <a href="/scans" {% if path.startswith('/scans') %}aria-current="page"{% endif %}>{{ icon('clock') }}Scans</a>
     </nav>
     <div class="side-label">Configure</div>
-    <nav class="nav">
+    <nav class="nav" aria-label="Configure">
       <a href="/assets" {% if path.startswith('/assets') %}aria-current="page"{% endif %}>{{ icon('server') }}Inventory</a>
       <a href="/sources" {% if path.startswith('/sources') %}aria-current="page"{% endif %}>{{ icon('rss') }}Sources</a>
-      {% if can_edit %}<a href="/people" {% if path.startswith('/people') %}aria-current="page"{% endif %}>{{ icon('people') }}People</a>{% endif %}
+      {% if can_edit and not cfg.open_access %}<a href="/people" {% if path.startswith('/people') %}aria-current="page"{% endif %}>{{ icon('people') }}People</a>{% endif %}
       <a href="/settings" {% if path.startswith('/settings') %}aria-current="page"{% endif %}>{{ icon('gear') }}Settings</a>
     </nav>
     {% if can_edit %}<button class="btn side-add" type="button" data-open-add title="Add an asset, product type or advisory feed">{{ icon('plus') }}Add… <kbd data-shortcut>Ctrl K</kbd></button>{% endif %}
@@ -43,11 +43,11 @@
   <main id="main" tabindex="-1">
     <button class="btn icon side-show" type="button" data-toggle-sidebar aria-controls="sidebar" aria-expanded="false" title="Show sidebar (Ctrl+Alt+S)" data-shortcut aria-label="Show sidebar">{{ icon('sidebar') }}</button>
     {% if last_scan and last_scan.status == 'failed' %}
-      <div class="banner err" role="alert">{{ icon('alert') }}<div><strong>The last scan failed</strong> {{ last_scan.started_at|ago }}. Results below may be out of date. <a href="/scans">See what went wrong</a></div></div>
+      <div class="banner err" role="status">{{ icon('alert') }}<div><strong>The last scan failed</strong> {{ last_scan.started_at|ago }}. Results below may be out of date. <a href="/scans">See what went wrong</a></div></div>
     {% elif 'email_failing' in health.problems %}
-      <div class="banner err" role="alert">{{ icon('mail') }}<div><strong>Email is not being sent.</strong> The last scan worked, but its email could not be delivered. <a href="/scans">See the error</a>, then check the mail relay in <a href="/settings">Settings</a>.</div></div>
+      <div class="banner err" role="status">{{ icon('mail') }}<div><strong>Email is not being sent.</strong> The last scan worked, but its email could not be delivered. <a href="/scans">See the error</a>, then check the mail relay in <a href="/settings">Settings</a>.</div></div>
     {% elif 'scan_stuck' in health.problems %}
-      <div class="banner err" role="alert">{{ icon('clock') }}<div><strong>A scan has been running for over 5 hours.</strong> Check the "VunScan Scan" scheduled task.</div></div>
+      <div class="banner err" role="status">{{ icon('clock') }}<div><strong>A scan has been running for over 5 hours.</strong> Check the "VunScan Scan" scheduled task.</div></div>
     {% elif stale and last_scan %}
       <div class="banner warn" role="status">{{ icon('clock') }}<div><strong>No successful scan in the last 26 hours.</strong> Check the "VunScan Scan" scheduled task.</div></div>
     {% elif 'cert_expiring' in health.problems %}

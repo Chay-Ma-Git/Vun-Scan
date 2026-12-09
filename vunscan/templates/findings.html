@@ -42,13 +42,13 @@
         <td class="col-main"><div class="cell-title">{{ f.asset }}{% if f.quantity > 1 %} <span class="faint">×{{ f.quantity }}</span>{% endif %}{% if f.confidence != 'confirmed' %} <span class="badge warn" title="How sure the match is - open for details">{{ CONF[f.confidence] }}</span>{% endif %}</div><div class="cell-sub">{{ f.description }}</div></td>
         <td class="mono small p2 ver"><div class="trunc">{{ f.version or '?' }}{% if f.version_update %} {{ f.version_update }}{% endif %}</div>{% if f.fixed_in %}<div class="text-ok trunc"><span class="faint">→</span> {{ f.fixed_in }}</div>{% endif %}</td>
         <td>{{ status(f.status) }}{% if f.status == 'risk_accepted' %}<div class="faint small">until {{ f.accepted_until }}</div>{% elif f.owner %}<div class="faint small">{{ f.owner }}</div>{% endif %}</td>
-        <td class="small {{ 'overdue' if f.due_date and f.due_date < today and f.status in ['new','triage','in_progress'] else '' }} nowrap p2">{{ f.due_date or '' }}</td>
+        {% set late = f.due_date and f.due_date < today and f.status in ['new','triage','in_progress'] %}<td class="small {{ 'overdue' if late else '' }} p2"><span class="nowrap">{{ f.due_date or '' }}</span>{% if late %}<span class="badge bad block-badge">Overdue</span>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>
   </table></div>
   {% else %}
-    <div class="empty">{{ icon('check') }}<h3>No findings match</h3>Try another filter, or run a scan.</div>
+    <div class="empty">{{ icon('check') }}<h3>No findings match</h3>Try another filter{% if can_edit %}, or run a scan{% endif %}.</div>
   {% endif %}
 </section>
 

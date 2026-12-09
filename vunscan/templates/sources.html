@@ -6,7 +6,7 @@
   {% if can_edit %}<div class="actions"><button class="btn primary" type="button" data-open-add="feed">{{ icon('plus') }}Add Feed…</button></div>{% endif %}
 </div>
 
-<div class="section-title"><h3>Built-in</h3></div>
+<div class="section-title"><h2>Built-in</h2></div>
 <section class="card"><div class="table-wrap"><table class="data"><tbody>
   <tr><td><div class="cell-title">NVD — National Vulnerability Database</div><div class="cell-sub wide">CVE records with affected version ranges · services.nvd.nist.gov</div></td><td class="right"><span class="badge accent">matching</span></td></tr>
   <tr><td><div class="cell-title">CISA Known Exploited Vulnerabilities</div><div class="cell-sub wide">Flags CVEs exploited in the wild · www.cisa.gov</div></td><td class="right">{% if cfg.use_kev %}<span class="badge good">on</span>{% else %}<span class="badge">off</span>{% endif %}</td></tr>
@@ -15,7 +15,7 @@
   <tr><td><div class="cell-title">OSV.dev — VunScan's own packages</div><div class="cell-sub wide">Checks the Python packages this app runs on, so VunScan appears in its own findings · api.osv.dev</div></td><td class="right">{% if cfg.self_monitor %}<span class="badge good">on</span>{% else %}<span class="badge">off</span>{% endif %}</td></tr>
 </tbody></table></div></section>
 
-<div class="section-title"><h3>Advisory feeds</h3><span class="faint small">RSS / Atom</span></div>
+<div class="section-title"><h2>Advisory feeds</h2><span class="faint small">RSS / Atom</span></div>
 <section class="card">{% if feeds %}<div class="table-wrap"><table class="data">
   <thead><tr><th>Feed</th><th class="p2">Vendor Filter</th><th class="p1">Items</th><th class="p1">Matched</th><th>Last Read</th><th></th></tr></thead><tbody>
   {% for f in feeds %}<tr{% if not f.enabled %} class="is-dim"{% endif %}>
@@ -24,9 +24,9 @@
     <td class="small">{% if f.last_error %}<span class="badge bad" title="{{ f.last_error }}">error</span>{% elif f.last_ok %}<span class="status-dot"></span>{{ f.last_ok|ago }}{% else %}<span class="faint">next scan</span>{% endif %}</td>
     <td class="right nowrap">{% if can_edit %}<button class="btn sm" data-action="toggle" data-url="/api/feeds/{{ f.id }}/toggle">{{ 'Pause' if f.enabled else 'Resume' }}</button> <button class="btn sm danger" data-action="delete" data-url="/api/feeds/{{ f.id }}">Delete</button>{% endif %}</td>
   </tr>{% if f.last_error %}<tr><td colspan="6" class="small text-bad">{{ f.last_error }}</td></tr>{% endif %}{% endfor %}
-</tbody></table></div>{% else %}<div class="empty">{{ icon('rss') }}<h3>No feeds</h3>Add the Cisco feed to start.</div>{% endif %}</section>
+</tbody></table></div>{% else %}<div class="empty">{{ icon('rss') }}<h3>No feeds</h3>{% if can_edit %}Add the Cisco feed to start.{% else %}An editor adds them.{% endif %}</div>{% endif %}</section>
 
-<div class="section-title"><h3>Custom product types</h3><span class="faint small">added by your team</span></div>
+<div class="section-title"><h2>Custom product types</h2><span class="faint small">added by your team</span></div>
 <section class="card">{% if products %}<div class="table-wrap"><table class="data"><thead><tr><th>Product Type</th><th class="p1">Watching</th><th class="p1">By</th><th></th></tr></thead><tbody>
   {% for p in products %}<tr><td><div class="cell-title">{{ p.label }}</div><div class="cell-sub">{{ p.category }}{% if p.version_hint %} · {{ p.version_hint }}{% endif %}</div></td>
     <td class="mono small p1">{{ p.identifiers|join('  ') }}{% if p.keywords %}<div class="faint">kw: {{ p.keywords|join(', ') }}</div>{% endif %}</td>
@@ -34,7 +34,7 @@
     <td class="right">{% if can_edit %}<button class="btn sm danger" data-action="delete" data-url="/api/products/{{ p.id }}">Delete</button>{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>{% else %}<div class="empty compact">{{ icon('cube') }}<h3>None yet</h3>{% if can_edit %}<a href="#" data-open-add="product">Create one</a> for anything the built-in presets don't cover.{% else %}Product types an editor adds show up here.{% endif %}</div>{% endif %}</section>
 
-<div class="section-title"><h3>Recent matched advisories</h3></div>
+<div class="section-title"><h2>Recent matched advisories</h2></div>
 <section class="card"><div class="card-body tight">
   {% for a in advisories %}<div class="adv{% if a.dismissed %} is-dim{% endif %}"><a href="{{ a.link|safe_url }}" target="_blank" rel="noopener noreferrer"><div class="t">{{ a.title }}</div>
     <div class="s">{{ [a.feed, a.published or a.first_seen|d, a.assets|join(', '), a.cve_list[:4]|join(' ')]|select|join(' · ') }}</div></a>

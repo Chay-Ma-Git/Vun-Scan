@@ -5,7 +5,7 @@
 <div class="page-head">
   <div>
     <a href="{{ back }}" class="back">← {{ back_label }}</a>
-    <div class="hstack wrap mb-2">{{ sevm(f.severity, f.cvss_score) }}{% if f.kev %}<span class="badge kev">KNOWN EXPLOITED</span>{% endif %}{{ status(f.status) }}</div>
+    <div class="hstack wrap mb-3">{{ sevm(f.severity, f.cvss_score) }}{% if f.kev %}<span class="badge kev">KNOWN EXPLOITED</span>{% endif %}{{ status(f.status) }}</div>
     <h1 class="mono">{{ f.cve_id }}</h1>
     <p>{{ [f.asset, ('%d units' % f.quantity) if f.quantity > 1 else '', (f.vendor ~ ' ' ~ f.model)|trim]|select|join(' · ') }}</p>
   </div>
@@ -37,9 +37,9 @@
           <div><dt>Match</dt><dd>{{ CONF[f.confidence] }}</dd></div>
           <div><dt>Published</dt><dd>{{ f.published|d }}</dd></div>
           <div><dt>First seen</dt><dd>{{ f.first_seen|d }}</dd></div>
-          <div><dt>Due</dt><dd class="{{ 'overdue' if f.due_date and f.due_date < today and f.status in ['new','triage','in_progress'] else '' }}">{{ f.due_date or '—' }}</dd></div>
+          <div><dt>Due</dt>{% set late = f.due_date and f.due_date < today and f.status in ['new','triage','in_progress'] %}<dd class="{{ 'overdue' if late else '' }}">{{ f.due_date or '—' }}{% if late %} <span class="badge bad">Overdue</span>{% endif %}</dd></div>
         </dl>
-        <h3 class="mt-5 mb-2">Description</h3>
+        <h3 class="mt-5 mb-3">Description</h3>
         <p class="desc">{{ f.description }}</p>
         {% if f.vector %}<p class="vector">{{ f.vector }}{% if f.cwe %} · {{ f.cwe }}{% endif %}</p>{% endif %}
       </div>

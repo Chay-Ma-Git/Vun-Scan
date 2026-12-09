@@ -6,6 +6,8 @@ import json
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 import httpx
 
@@ -142,7 +144,7 @@ class Feeds:
         """Fetch a user-supplied feed URL. Every hop (including redirects) must be public https."""
         if self.offline:
             if url.startswith("file://"):        # demo / tests only
-                return Path(url[7:]).read_bytes()
+                return Path(url2pathname(urlsplit(url).path)).read_bytes()   # file:///D:/x -> D:\x on Windows
             raise RuntimeError("offline mode: only file:// feeds can be read")
         for _ in range(5):
             check_public_https(url, proxy_configured=bool(self.cfg.proxy))

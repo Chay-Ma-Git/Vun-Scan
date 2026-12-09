@@ -5,7 +5,7 @@
 <div class="page-head">
   <div><div class="eyebrow"><b>$</b> vunscan status --fleet</div><h1>Overview</h1><p><span class="mono">{{ assets_total[0] }}</span> asset groups · <span class="mono">{{ assets_total[1] }}</span> devices · <span class="mono">{{ affected }}</span> with open findings</p></div>
   <div class="actions">
-    <a class="btn" href="/findings.csv">{{ icon('download') }}Export</a>
+    <a class="btn" href="/findings.csv">{{ icon('download') }}Export CSV</a>
     {% if can_edit %}<button class="btn" type="button" data-open-add>{{ icon('plus') }}Add…</button>
     <form method="post" action="/scans/run"><button class="btn primary" {% if running %}disabled{% endif %}>{{ icon('play') }}{{ 'Scanning…' if running else 'Scan Now' }}</button></form>{% endif %}
   </div>

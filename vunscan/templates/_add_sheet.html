@@ -32,7 +32,7 @@
           <div class="field"><label for="qa-loc">Location</label><input id="qa-loc" name="location"></div>
         </div>
       </div>
-      <div class="err-msg" data-msg></div>
+      <div class="err-msg" data-msg role="status"></div>
     </div>
     <div class="sheet-foot"><button class="btn" type="button" data-close-sheet>Cancel</button><button class="btn primary" id="qa-save" disabled>Add Asset</button></div>
   </form>
@@ -49,13 +49,13 @@
       <div class="inline-form"><input id="np-q" placeholder="e.g. nvidia virtual gpu"><button class="btn" type="button" id="np-search">{{ icon('search') }}Search</button></div>
       <div class="list mt-3" id="np-results" hidden></div>
       <div class="field mt-4"><label>Watching</label><div class="chips" id="np-chips"><span class="faint small">Nothing yet — pick from the search, or type <span class="mono">type:vendor:product</span> below.</span></div>
-        <div class="inline-form mt-2"><input id="np-manual" class="mono" placeholder="o:vendor:product"><button class="btn" type="button" id="np-add-manual">Add</button></div></div>
+        <div class="inline-form mt-2"><input id="np-manual" class="mono" placeholder="o:vendor:product" aria-label="Identifier to add by hand"><button class="btn" type="button" id="np-add-manual">Add</button></div></div>
       <div class="grid g2">
         <div class="field"><label for="np-kw">Keywords <span class="faint">(optional)</span></label><input id="np-kw" placeholder="Nasuni, Edge Appliance"><div class="hint">Catch CVEs NVD hasn't analysed yet.</div></div>
         <div class="field"><label for="np-match">CSV auto-match <span class="faint">(optional)</span></label><input id="np-match" class="mono" placeholder="vgpu|grid"><div class="hint">Model text that maps imported rows to this type.</div></div>
       </div>
       <div class="field"><label for="np-hint">Version format hint</label><input id="np-hint" placeholder="e.g. 17.4 (nvidia-smi)"></div>
-      <div class="err-msg" data-msg></div>
+      <div class="err-msg" data-msg role="status"></div>
     </div>
     <div class="sheet-foot"><button class="btn" type="button" data-close-sheet>Cancel</button><button class="btn primary">Create Product Type</button></div>
   </form>
@@ -75,7 +75,7 @@
       </div>
       <div class="field"><label for="nf-url">Feed URL</label><input id="nf-url" class="mono" placeholder="https://…" required></div>
       <p class="hint">Dell, Broadcom (VMware) and NVIDIA don't publish RSS feeds; their advisories arrive through NVD. NVIDIA publishes machine-readable bulletins on GitHub, which may become a source later.</p>
-      <div class="err-msg" data-msg></div>
+      <div class="err-msg" data-msg role="status"></div>
     </div>
     <div class="sheet-foot"><button class="btn" type="button" data-close-sheet>Cancel</button><button class="btn primary">Test &amp; Add Feed</button></div>
   </form>

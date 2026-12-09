@@ -310,7 +310,8 @@ async function focusRings(page, sampler, label, failures) {
     if (await page.$('input[name=password]')) await page.fill('input[name=password]', process.env.VUNSCAN_PASSWORD || '');
     await page.click('button.primary'); await page.waitForURL(BASE + '/');
     const role = (await (await page.request.get(BASE + '/api/whoami')).json()).role;   // viewers can't open /people
-    for (const p of PAGES.filter(p => role === 'editor' || !['/people', '/assets/new'].includes(p))) { await page.goto(BASE + p); checked += await audit(page, sampler, `${tag} ${p}`, failures, layout); }
+    const demo = (await page.request.get(BASE + '/people')).status() === 403;          // nor anyone in demo mode
+    for (const p of PAGES.filter(p => !(p === '/people' && (demo || role !== 'editor')) && !(p === '/assets/new' && role !== 'editor'))) { await page.goto(BASE + p); checked += await audit(page, sampler, `${tag} ${p}`, failures, layout); }
     // the same pages with the sidebar hidden (wider content, floating show-sidebar button)
     await page.evaluate(() => localStorage.setItem('vunscan-sidebar', 'hidden'));
     for (const p of ['/', '/findings', '/assets']) { await page.goto(BASE + p); checked += await audit(page, sampler, `${tag} ${p} (sidebar hidden)`, failures, layout); }
