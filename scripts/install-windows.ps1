@@ -159,10 +159,23 @@ if ($upgrade -and (Test-Path (Join-Path $dataDir "vunscan.db"))) {
   if ((Invoke-VunScan @("backup")) -ne 0) { throw "The pre-upgrade backup failed (see above); nothing was changed." }
 }
 # Disabled first: the web task's 5-minute trigger would otherwise start the old version again mid-upgrade.
-# Registering the tasks again in step 8 turns them back on. (If this script stops before then, re-run it.)
+# Registering the tasks again in step 8 turns them back on. If this script stops before then (port in use,
+# a copy failing), the trap below turns them back on and starts the web UI, so a failed upgrade never
+# leaves VunScan switched off.
+$script:tasksOff = @()
+trap {
+  foreach ($t in $script:tasksOff) {
+    Enable-ScheduledTask -TaskPath "\VunScan\" -TaskName $t -ErrorAction SilentlyContinue | Out-Null
+  }
+  if ($script:tasksOff -contains "VunScan Web") {
+    Start-ScheduledTask -TaskPath "\VunScan\" -TaskName "VunScan Web" -ErrorAction SilentlyContinue
+    Write-Host "The upgrade stopped; the scheduled tasks were switched back on." -ForegroundColor Yellow
+  }
+  break
+}
 foreach ($t in "VunScan Web", "VunScan Scan") {
   $task = Get-ScheduledTask -TaskPath "\VunScan\" -TaskName $t -ErrorAction SilentlyContinue
-  if ($task) { Disable-ScheduledTask -TaskPath "\VunScan\" -TaskName $t | Out-Null }
+  if ($task -and $task.State -ne "Disabled") { Disable-ScheduledTask -TaskPath "\VunScan\" -TaskName $t | Out-Null; $script:tasksOff += $t }
   if ($task -and $task.State -eq "Running") {
     if ($t -eq "VunScan Scan") { Write-Host "A scheduled scan is running; stopping it. It will show as failed; the next scan picks up from there." -ForegroundColor Yellow }
     Stop-ScheduledTask -TaskPath "\VunScan\" -TaskName $t
@@ -252,6 +265,7 @@ $scanSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -
 Register-ScheduledTask -TaskName "VunScan Scan" -TaskPath "\VunScan\" -Action $scanAction -Trigger $scanTriggers `
   -Principal $principal -Settings $scanSettings `
   -Description "Vulnerability scan. Last Run Result 0x1 = scan failed (see web UI > Scans); 0x2 = another scan was running; 0x3 = email failed. Output: $logs\scan.log" -Force | Out-Null
+$script:tasksOff = @()   # registered again (and enabled): nothing left for the trap to undo
 
 # 9. Firewall: only the given network profile(s), and only the -AllowFrom addresses when given.
 if (-not $NoFirewall) {
@@ -277,13 +291,26 @@ if (-not $NoFirewall) {
   }
 }
 
-# 10. Start, and check that it really answers before saying it worked.
+# 10. Start, and check that VunScan itself answers (not just that something accepts connections) before
+# saying it worked: /healthz answers 200, or 503 until the first scan; anything else is not VunScan.
 Start-ScheduledTask -TaskPath "\VunScan\" -TaskName "VunScan Web"
 $up = $false
 for ($i = 0; $i -lt 90 -and -not $up; $i++) {
   Start-Sleep 1
   $tcp = New-Object Net.Sockets.TcpClient
   try { $up = $tcp.ConnectAsync("127.0.0.1", $Port).Wait(1000) -and $tcp.Connected } catch { $up = $false } finally { $tcp.Dispose() }
+}
+if ($up -and -not $https) {   # with HTTPS the server's own certificate may not be trusted here yet: the port check stands
+  $code = 0
+  for ($i = 0; $i -lt 10 -and $code -notin 200, 503; $i++) {
+    try { $code = [int](Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 "http://127.0.0.1:$Port/healthz").StatusCode }
+    catch { $code = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 } }
+    if ($code -notin 200, 503) { Start-Sleep 2 }
+  }
+  if ($code -notin 200, 503) {
+    Write-Host "Port $Port answers, but not like VunScan (/healthz gave $code)." -ForegroundColor Red
+    $up = $false
+  }
 }
 if (-not $up) {
   Write-Host "The web UI did not start. Last lines of $logs\web.log:" -ForegroundColor Red
@@ -302,4 +329,5 @@ Write-Host "       Stop-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web
 Write-Host "  2. Check connectivity:   $cmd check"
 Write-Host "  3. Load inventory:       $cmd import C:\path\to\inventory.xlsx   (or use the web UI)"
 Write-Host "  4. Open $scheme`://${hostName}:$Port and click Scan Now for the first run"
+if (-not $https) { Write-Host "  Before people sign in from other computers, turn on HTTPS (README > HTTPS): without it, passwords cross the network unencrypted." -ForegroundColor Yellow }
 if ($upgrade -and -not $sameFolder) { Write-Host "  Rollback: README > Upgrade and roll back (the previous version is in $InstallDir\previous)." }

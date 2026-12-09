@@ -97,12 +97,19 @@ def match_assets(item: dict, assets, feed_vendor: str) -> list[int]:
 
 
 def store(conn, feed_id: int, items: list[dict], assets, feed_vendor: str) -> list[int]:
-    """Insert unseen items. Returns ids of new advisories that matched at least one asset."""
+    """Insert unseen items. Returns ids of new advisories that matched at least one asset.
+    Items already stored are matched again against today's inventory, so an asset added later still sees
+    the advisories in the feed. One that only now matches is old news: shown, but not emailed."""
     new = []
     for it in items:
-        if conn.execute("SELECT 1 FROM advisories WHERE feed_id=? AND guid=?", (feed_id, it["guid"])).fetchone():
-            continue
         ids = match_assets(it, assets, feed_vendor)
+        old = conn.execute("SELECT id, asset_ids FROM advisories WHERE feed_id=? AND guid=?",
+                           (feed_id, it["guid"])).fetchone()
+        if old:
+            if json.loads(old["asset_ids"]) != ids:
+                conn.execute("UPDATE advisories SET asset_ids=?, notified=CASE WHEN asset_ids='[]' THEN 1 ELSE notified END "
+                             "WHERE id=?", (json.dumps(ids), old["id"]))
+            continue
         aid = conn.execute("""INSERT INTO advisories (feed_id, guid, title, link, published, summary, cves, asset_ids, first_seen)
                               VALUES (?,?,?,?,?,?,?,?,?)""",
                            (feed_id, it["guid"], it["title"], it["link"], it["published"], it["summary"],

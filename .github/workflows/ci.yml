@@ -125,6 +125,21 @@ jobs:
           if (-not $failed) { throw "the installer adopted a file owned by Users" }
           Remove-Item C:\VunScan\vunscan\planted.py
           if ((Get-ScheduledTask -TaskPath "\VunScan\" -TaskName "VunScan Web").State -ne "Running") { throw "the web task was stopped" }
+          # an upgrade that stops after switching the tasks off (here: the new port is taken) switches them back on
+          $l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Any, 9090); $l.Start()
+          $failed = $false
+          try { & .\scripts\install-windows.ps1 -InstallDir C:\VunScan -Port 9090 } catch { $failed = "$_" -match "9090" }
+          $l.Stop()
+          if (-not $failed) { throw "an upgrade onto a port in use did not stop" }
+          foreach ($t in "VunScan Web", "VunScan Scan") {
+            if ((Get-ScheduledTask -TaskPath "\VunScan\" -TaskName $t).State -eq "Disabled") { throw "$t was left switched off" }
+          }
+          $code = 0
+          for ($i = 0; $i -lt 60 -and $code -notin 200, 503; $i++) {
+            Start-Sleep 1
+            try { $code = (Invoke-WebRequest -UseBasicParsing http://localhost:8081/healthz).StatusCode } catch { if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode } }
+          }
+          if ($code -notin 200, 503) { throw "the web UI did not come back on 8081 after the failed upgrade" }
       - name: Uninstall
         shell: powershell
         run: |

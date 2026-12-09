@@ -88,7 +88,7 @@ To be told when VunScan itself is down, point Site24x7 (or any monitor) at **`/h
 | Risk accepted | Accepted by a named person | justification + expiry (max 1 year) required; returns to review on expiry |
 | Out of warranty / EOL | No vendor fix coming | track replacement |
 | Not affected | False positive / feature not used | note required; **stays suppressed** on future scans |
-| Resolved | Fixed | set **automatically** when the recorded version no longer matches; **reopens** if it matches again |
+| Resolved | Fixed | set **automatically** when the recorded version no longer matches; **reopens as New** if it matches again (a decision about one firmware is not a decision about the next). A group switched off and on again keeps its decisions. |
 
 Every change is written to a per-finding history together with the user's name.
 

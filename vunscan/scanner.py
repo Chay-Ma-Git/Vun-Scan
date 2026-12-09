@@ -17,9 +17,11 @@ from .config import Config
 from .security import redact_url
 from .sources import cisco
 from .sources.feeds import Feeds
-from .statuses import OPEN, SEV_RANK
+from .statuses import HANDLED, OPEN, SEV_RANK
 
 _lock = threading.Lock()
+# Surest first: when NVD and a vendor both report a CVE, the surer of their two answers stands.
+CONFIDENCE_RANK = {cpe.CONFIRMED: 0, cpe.PLATFORM_UNVERIFIED: 1, cpe.VERSION_UNKNOWN: 2, cpe.KEYWORD: 3}
 STUCK_AFTER = timedelta(hours=health.STUCK_HOURS)   # a scan "running" longer than this crashed
 
 
@@ -363,11 +365,12 @@ class Scanner:
         return due
 
     @staticmethod
-    def _auto_resolve(c, f, now: str, why: str) -> None:
-        """Close a finding the scanner no longer sees, remembering its status: if it comes back, the
-        team's decision (risk accepted, mitigated, ...) is restored instead of starting over as new."""
+    def _auto_resolve(c, f, now: str, why: str, remember: bool = True) -> None:
+        """Close a finding the scanner no longer sees. remember: if it comes back, the team's decision (risk
+        accepted, mitigated, ...) is restored instead of starting over as new. Not after a version change: a
+        decision about one firmware is not a decision about the next, so that comes back as new."""
         c.execute("UPDATE findings SET status='resolved', status_at=?, status_by='scanner', resolved_from=? WHERE id=?",
-                  (now, f["status"], f["id"]))
+                  (now, f["status"] if remember else None, f["id"]))
         c.execute("INSERT INTO history (finding_id, at, actor, action, note) VALUES (?,?,?,?,?)",
                   (f["id"], now, "scanner", "Resolved automatically", why))
 
@@ -404,9 +407,10 @@ class Scanner:
                         wanted[r["id"]] = (cpe.KEYWORD, [], "")
                 for cid, (conf, crit, fix) in extra.get(a["id"], {}).items():
                     if cid in wanted:   # NVD and the vendor agree: keep both reasons, prefer the vendor's fix
-                        _, ncrit, nfix = wanted[cid]
+                        nconf, ncrit, nfix = wanted[cid]
                         crit = ncrit + [x for x in crit if x not in ncrit]
                         fix = fix or nfix
+                        conf = min(conf, nconf, key=CONFIDENCE_RANK.__getitem__)   # the surer of the two stands
                     wanted[cid] = (conf, crit, fix)
                 existing = {f["cve_id"]: f for f in c.execute("SELECT * FROM findings WHERE asset_id=?", (a["id"],))}
                 for cid, (conf, crit, fix) in wanted.items():
@@ -423,7 +427,7 @@ class Scanner:
                     c.execute("UPDATE findings SET last_seen=?, confidence=?, matched=?, fixed_in=? WHERE id=?",
                               (now, conf, "\n".join(crit), fix, f["id"]))
                     if f["status"] == "resolved" and f["status_by"] == "scanner" and f["resolved_from"]:
-                        # The scanner closed it (group switched off, version edited, identifier removed) and
+                        # The scanner closed it (group switched off, identifier removed, self-monitoring off) and
                         # it is back: the team's decision stands (risk acceptance, mitigation, owner).
                         c.execute("UPDATE findings SET status=?, status_at=?, resolved_from=NULL WHERE id=?",
                                   (f["resolved_from"], now, f["id"]))
@@ -445,8 +449,13 @@ class Scanner:
                 for cid, f in existing.items():
                     if cid in wanted or f["status"] in ("resolved", "not_affected"):
                         continue
-                    self._auto_resolve(c, f, now, "The asset group no longer has product identifiers or keywords to watch."
-                                       if unwatched else "The current version no longer matches the affected ranges.")
+                    if unwatched:
+                        self._auto_resolve(c, f, now, "The asset group no longer has product identifiers or keywords to watch.")
+                    else:
+                        self._auto_resolve(c, f, now, "The current version no longer matches the affected ranges."
+                                           + (f" If it matches again, it comes back as new: the earlier decision "
+                                              f"({f['status'].replace('_', ' ')}) was for the earlier version."
+                                              if f["status"] in HANDLED else ""), remember=False)
                     closed += 1
             # asset groups switched off (decommissioned): their findings stop counting. If the group is switched
             # back on, the next scan reopens whatever still applies.

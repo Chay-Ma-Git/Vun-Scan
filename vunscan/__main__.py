@@ -158,12 +158,39 @@ def main(argv=None) -> int:
     return 0
 
 
+class _LogFile:
+    """An append-only log that stays small while the process runs (the web task runs for months): past
+    keep_bytes it becomes <name>.1, replacing the older copy, and a new file starts."""
+
+    def __init__(self, path: Path, keep_bytes: int):
+        import threading
+        self.path, self.keep, self.lock = path, keep_bytes, threading.Lock()
+        if path.exists() and path.stat().st_size > keep_bytes:
+            self._rotate()
+        self.f = open(path, "a", encoding="utf-8", errors="replace")   # noqa: SIM115 - lives as long as the process
+
+    def _rotate(self) -> None:
+        try:
+            self.path.replace(self.path.with_suffix(self.path.suffix + ".1"))
+        except OSError:
+            pass          # e.g. someone has web.log.1 open on Windows: keep writing, try again later
+
+    def write(self, text: str) -> None:
+        with self.lock:
+            self.f.write(text)
+            self.f.flush()
+            if self.f.tell() > self.keep:
+                self.f.close()
+                self._rotate()
+                self.f = open(self.path, "a", encoding="utf-8", errors="replace")  # noqa: SIM115
+
+
 class _Tee:
     """Writes to the console and to a log file. Task Scheduler throws a task's output away, so
     without this a service that cannot start leaves no message anywhere."""
 
-    def __init__(self, stream, file):
-        self.stream, self.file = stream, file
+    def __init__(self, stream, log: _LogFile):
+        self.stream, self.log = stream, log
 
     def write(self, text):
         if self.stream:
@@ -171,8 +198,7 @@ class _Tee:
                 self.stream.write(text)
             except (OSError, ValueError):
                 pass
-        self.file.write(text)
-        self.file.flush()
+        self.log.write(text)
         return len(text)
 
     def flush(self):
@@ -190,11 +216,9 @@ def _log_to(path: str, keep_bytes: int = 5 * 1024 * 1024) -> None:
     from datetime import datetime
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    if p.exists() and p.stat().st_size > keep_bytes:    # keep the log small: one older copy
-        p.replace(p.with_suffix(p.suffix + ".1"))
-    f = open(p, "a", encoding="utf-8", errors="replace")   # noqa: SIM115 - lives as long as the process
-    f.write(f"\n===== {datetime.now():%Y-%m-%d %H:%M:%S}  vunscan {' '.join(sys.argv[1:])} =====\n")
-    sys.stdout, sys.stderr = _Tee(sys.stdout, f), _Tee(sys.stderr, f)
+    log = _LogFile(p, keep_bytes)                      # keeps one older copy: at most about 2 x keep_bytes
+    log.write(f"\n===== {datetime.now():%Y-%m-%d %H:%M:%S}  vunscan {' '.join(sys.argv[1:])} =====\n")
+    sys.stdout, sys.stderr = _Tee(sys.stdout, log), _Tee(sys.stderr, log)
 
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
