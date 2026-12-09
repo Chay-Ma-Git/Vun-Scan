@@ -178,6 +178,7 @@ def today() -> str:
 MIGRATIONS = [
     ("scans", "warnings", "TEXT NOT NULL DEFAULT ''"),   # optional sources that could not be read (scan still ok)
     ("assets", "verified_at", "TEXT"),                    # when someone last confirmed the version is current
+    ("findings", "resolved_from", "TEXT"),                # status before the scanner closed it, restored if it returns
 ]
 
 
@@ -187,18 +188,21 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as c:
             c.executescript(SCHEMA)
+            # The web and scan tasks can open an older database at the same moment: one migrates, the
+            # other waits for it and then finds nothing left to do.
+            c.execute("BEGIN IMMEDIATE")
             for table, column, ddl in MIGRATIONS:   # columns added after the first release
                 if column not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
                     c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
                     if (table, column) == ("assets", "verified_at"):   # until now, the last edit is the best guess
                         c.execute("UPDATE assets SET verified_at = updated_at")
             # An edit, quick add or import is someone confirming the asset's details: that's "last checked".
-            c.executescript("""
-                CREATE TRIGGER IF NOT EXISTS assets_checked_insert AFTER INSERT ON assets WHEN NEW.verified_at IS NULL
-                BEGIN UPDATE assets SET verified_at = NEW.updated_at WHERE id = NEW.id; END;
-                CREATE TRIGGER IF NOT EXISTS assets_checked_update AFTER UPDATE OF updated_at ON assets
-                BEGIN UPDATE assets SET verified_at = NEW.updated_at WHERE id = NEW.id; END;
-            """)
+            # (execute, not executescript: executescript would commit and end the transaction above)
+            c.execute("""CREATE TRIGGER IF NOT EXISTS assets_checked_insert AFTER INSERT ON assets
+                         WHEN NEW.verified_at IS NULL
+                         BEGIN UPDATE assets SET verified_at = NEW.updated_at WHERE id = NEW.id; END""")
+            c.execute("""CREATE TRIGGER IF NOT EXISTS assets_checked_update AFTER UPDATE OF updated_at ON assets
+                         BEGIN UPDATE assets SET verified_at = NEW.updated_at WHERE id = NEW.id; END""")
             # One-time data upgrades, numbered with SQLite's user_version.
             version = c.execute("PRAGMA user_version").fetchone()[0]
             if version < 1:   # presets gained watch keywords (NVD stopped analysing every CVE in 2026)

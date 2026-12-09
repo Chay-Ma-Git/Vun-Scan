@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import smtplib
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -66,7 +66,8 @@ def render_digest(cfg: Config, database: dbm.Database, finding_ids: list[int], s
         open_total = c.execute(f"SELECT COUNT(*) FROM findings WHERE status IN ({','.join('?'*len(OPEN))})", OPEN).fetchone()[0]
         overdue = c.execute(f"SELECT COUNT(*) FROM findings WHERE status IN ({','.join('?'*len(OPEN))}) AND due_date < ?",
                             (*OPEN, dbm.today())).fetchone()[0]
-        expiring = c.execute("SELECT COUNT(*) FROM findings WHERE status='risk_accepted' AND accepted_until <= date('now','+14 day')").fetchone()[0]
+        expiring = c.execute("SELECT COUNT(*) FROM findings WHERE status='risk_accepted' AND accepted_until <= ?",
+                             ((date.today() + timedelta(days=14)).isoformat(),)).fetchone()[0]   # local date, like expiry
     n = len(items)
     if n:
         subject = f"{'[KEV] ' if kev else ''}{n} new vulnerabilit{'y' if n == 1 else 'ies'} in your inventory"
@@ -139,7 +140,8 @@ def after_scan(cfg: Config, database: dbm.Database, result: dict) -> bool:
     with database.connect() as c:
         if adv_ids:
             c.execute(f"UPDATE advisories SET notified=1 WHERE id IN ({','.join('?'*len(adv_ids))})", adv_ids)
-        all_ids = [r["id"] for r in rows] + ids
-        if all_ids:
-            c.execute(f"UPDATE findings SET notified=1 WHERE id IN ({','.join('?'*len(all_ids))})", all_ids)
+        # Only what this email listed. A finding below min_severity (or not scored yet) stays pending, so
+        # it is emailed once NVD scores it high enough.
+        if ids:
+            c.execute(f"UPDATE findings SET notified=1 WHERE id IN ({','.join('?'*len(ids))})", ids)
     return True

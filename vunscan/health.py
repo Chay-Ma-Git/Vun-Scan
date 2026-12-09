@@ -23,6 +23,7 @@ MESSAGES = {
     "scan_stuck": f"A scan has been running for more than {STUCK_HOURS} hours.",
     "email_failing": "The last scan worked but its email could not be sent: check the mail relay in Settings.",
     "backup_missing": f"No database backup in the last {STALE_HOURS} hours: run \"vunscan.cmd backup\" to see why.",
+    "source_failing": "An optional source (advisory feed, Cisco, EPSS) failed on the last 3 scans: see the warnings on the Scans page.",
     "cert_expiring": f"The HTTPS certificate expires within {CERT_DAYS} days: renew it and restart VunScan Web.",
 }
 
@@ -39,6 +40,7 @@ def check(database: dbm.Database, now: datetime | None = None, backup_dir: Path 
             last = c.execute("SELECT * FROM scans ORDER BY id DESC LIMIT 1").fetchone()
             last_ok = c.execute("SELECT finished_at FROM scans WHERE status LIKE 'ok%' AND finished_at IS NOT NULL "
                                 "ORDER BY id DESC LIMIT 1").fetchone()
+            recent = c.execute("SELECT warnings FROM scans WHERE status LIKE 'ok%' ORDER BY id DESC LIMIT 3").fetchall()
     except Exception:  # noqa: BLE001 - any failure to read means "not working"
         problems.append("database_unavailable")
     if not problems:
@@ -54,6 +56,8 @@ def check(database: dbm.Database, now: datetime | None = None, backup_dir: Path 
                 problems.append("email_failing")
             if not last_ok or datetime.fromisoformat(last_ok[0]) < now - timedelta(hours=STALE_HOURS):
                 problems.append("scan_overdue")
+            if len(recent) == 3 and all(r[0] for r in recent):   # one bad scan is noise; three in a row is not
+                problems.append("source_failing")
             if backup_dir is not None and last_ok and not _recent_backup(backup_dir, now):
                 problems.append("backup_missing")
     if cert_days is not None and cert_days < CERT_DAYS:

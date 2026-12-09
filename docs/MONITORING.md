@@ -20,6 +20,7 @@ VunScan can't report its own death: if the server is off, nothing on it can send
 | `scan_stuck` | A scan has been "running" for over 5 hours (the task is stopped after 4, so the process died mid-scan). | Task Scheduler, and `C:\VunScan\logs\scan.log`. |
 | `email_failing` | The scan worked but its email could not be sent, so digests are silently not arriving. | **Scans** page log, then **Settings > Send Test Email**. |
 | `backup_missing` | Scans work, but no database backup has been written in 26 hours (the first scan each day writes one). Usually the backup folder is full or not writable. | Run `C:\VunScan\vunscan backup` on the server: it prints the reason. |
+| `source_failing` | An optional source (an advisory feed, Cisco openVuln or EPSS) failed on each of the last 3 scans. Scans still complete, but nothing new comes from that source. | **Scans** page: the warning names the source and the error. |
 | `cert_expiring` | HTTPS is on and the certificate expires within 30 days. | Renew it ([HTTPS](../README.md#https)) and restart **VunScan Web**. |
 | `database_unavailable` | The database file cannot be read (disk full, permissions, or a deleted file). | The server's disk and `data\` folder. |
 

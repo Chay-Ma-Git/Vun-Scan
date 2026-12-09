@@ -359,6 +359,15 @@ class Scanner:
             due = min(due, kev_due)
         return due
 
+    @staticmethod
+    def _auto_resolve(c, f, now: str, why: str) -> None:
+        """Close a finding the scanner no longer sees, remembering its status: if it comes back, the
+        team's decision (risk accepted, mitigated, ...) is restored instead of starting over as new."""
+        c.execute("UPDATE findings SET status='resolved', status_at=?, status_by='scanner', resolved_from=? WHERE id=?",
+                  (now, f["status"], f["id"]))
+        c.execute("INSERT INTO history (finding_id, at, actor, action, note) VALUES (?,?,?,?,?)",
+                  (f["id"], now, "scanner", "Resolved automatically", why))
+
     def _match(self, assets, extra: dict[int, dict] | None = None) -> tuple[list[int], int]:
         extra = extra or {}
         now = dbm.now()
@@ -368,8 +377,7 @@ class Scanner:
             for a in assets:
                 idents = asset_identities(a)
                 keys = [i.key for i in idents] + [f"kw:{k.strip().lower()}" for k in dbm.loads(a["keywords"]) if k.strip()]
-                if not keys and a["id"] not in extra:
-                    continue
+                unwatched = not keys and a["id"] not in extra   # nothing left to match: its findings close
                 keys = keys or ["-"]
                 q = ",".join("?" * len(keys))
                 rows = c.execute(f"""SELECT cves.*, GROUP_CONCAT(cp.product_key) AS pkeys FROM cves
@@ -411,10 +419,18 @@ class Scanner:
                         continue
                     c.execute("UPDATE findings SET last_seen=?, confidence=?, matched=?, fixed_in=? WHERE id=?",
                               (now, conf, "\n".join(crit), fix, f["id"]))
-                    if f["status"] == "resolved":
+                    if f["status"] == "resolved" and f["status_by"] == "scanner" and f["resolved_from"]:
+                        # The scanner closed it (group switched off, version edited, identifier removed) and
+                        # it is back: the team's decision stands (risk acceptance, mitigation, owner).
+                        c.execute("UPDATE findings SET status=?, status_at=?, resolved_from=NULL WHERE id=?",
+                                  (f["resolved_from"], now, f["id"]))
+                        c.execute("INSERT INTO history (finding_id, at, actor, action) VALUES (?,?,?,?)",
+                                  (f["id"], now, "scanner", "Matches again - previous status restored"))
+                    elif f["status"] == "resolved":
                         # a new clock from today: it was fixed, so it is not overdue the moment it comes back
                         c.execute("UPDATE findings SET status='new', status_at=?, status_by='scanner', notified=0, "
-                                  "due_date=? WHERE id=?", (now, self._due(c, cid, date.today()), f["id"]))
+                                  "due_date=?, accepted_until=NULL, resolved_from=NULL WHERE id=?",
+                                  (now, self._due(c, cid, date.today()), f["id"]))
                         c.execute("INSERT INTO history (finding_id, at, actor, action) VALUES (?,?,?,?)",
                                   (f["id"], now, "scanner", "Reopened - matches again"))
                         new_ids.append(f["id"])
@@ -426,20 +442,22 @@ class Scanner:
                 for cid, f in existing.items():
                     if cid in wanted or f["status"] in ("resolved", "not_affected"):
                         continue
-                    c.execute("UPDATE findings SET status='resolved', status_at=?, status_by='scanner' WHERE id=?",
-                              (now, f["id"]))
-                    c.execute("INSERT INTO history (finding_id, at, actor, action, note) VALUES (?,?,?,?,?)",
-                              (f["id"], now, "scanner", "Resolved automatically",
-                               "The current version no longer matches the affected ranges."))
+                    self._auto_resolve(c, f, now, "The asset group no longer has product identifiers or keywords to watch."
+                                       if unwatched else "The current version no longer matches the affected ranges.")
                     closed += 1
             # asset groups switched off (decommissioned): their findings stop counting. If the group is switched
             # back on, the next scan reopens whatever still applies.
-            for f in c.execute("""SELECT f.id FROM findings f JOIN assets a ON a.id = f.asset_id
+            for f in c.execute("""SELECT f.* FROM findings f JOIN assets a ON a.id = f.asset_id
                                   WHERE a.active = 0 AND f.status NOT IN ('resolved','not_affected')""").fetchall():
-                c.execute("UPDATE findings SET status='resolved', status_at=?, status_by='scanner' WHERE id=?", (now, f["id"]))
-                c.execute("INSERT INTO history (finding_id, at, actor, action, note) VALUES (?,?,?,?,?)",
-                          (f["id"], now, "scanner", "Resolved automatically", "The asset group was switched off."))
+                self._auto_resolve(c, f, now, "The asset group was switched off.")
                 closed += 1
+            # self-monitoring turned off in config.toml: VunScan's own findings stop counting the same way
+            if not self.cfg.self_monitor:
+                for f in c.execute("""SELECT f.* FROM findings f JOIN assets a ON a.id = f.asset_id
+                                      WHERE a.preset = ? AND f.status NOT IN ('resolved','not_affected')""",
+                                   (selfcheck.PRESET_KEY,)).fetchall():
+                    self._auto_resolve(c, f, now, "Self-monitoring is turned off (self_monitor in config.toml).")
+                    closed += 1
             # risk acceptances that expired go back to review
             for f in c.execute("SELECT id FROM findings WHERE status='risk_accepted' AND accepted_until < ?",
                                (dbm.today(),)).fetchall():

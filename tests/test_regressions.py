@@ -432,7 +432,29 @@ def test_switched_off_asset_group_stops_counting(env):
         assert c.execute("SELECT status FROM findings").fetchone()[0] == "resolved"
         c.execute("UPDATE assets SET active=1 WHERE id=?", (aid,))
     new, _ = s._match(_active(database))
-    assert new                                         # back on: it applies again
+    with database.connect() as c:                      # back on: open again, with the status it had
+        assert c.execute("SELECT status FROM findings").fetchone()[0] == "new"
+    assert not new                                     # ...and not emailed a second time
+
+
+def test_switching_a_group_back_on_keeps_triage_decisions(env):
+    cfg, database = env
+    aid = _add(database, "nas", [], "")
+    with database.connect() as c:
+        c.execute("UPDATE assets SET keywords=? WHERE id=?", (json.dumps(["Nasuni"]), aid))
+        _cve(c, "CVE-2099-9005")
+        c.execute("INSERT INTO cve_products VALUES ('kw:nasuni', 'CVE-2099-9005')")
+    s = Scanner(cfg, database)
+    s._match(_active(database))
+    with database.connect() as c:
+        c.execute("UPDATE findings SET status='risk_accepted', accepted_until='2099-01-01', status_by='dana'")
+        c.execute("UPDATE assets SET active=0 WHERE id=?", (aid,))
+    s._match(_active(database))
+    with database.connect() as c:
+        c.execute("UPDATE assets SET active=1 WHERE id=?", (aid,))
+    s._match(_active(database))
+    with database.connect() as c:
+        assert tuple(c.execute("SELECT status, accepted_until FROM findings").fetchone()) == ("risk_accepted", "2099-01-01")
 
 
 def test_deleted_default_feed_stays_deleted(env):
