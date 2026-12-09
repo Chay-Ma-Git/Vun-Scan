@@ -76,13 +76,32 @@ class Feeds:
                 self.log(f"NVD request failed ({e}); retrying")
                 time.sleep(10 * (attempt + 1))
                 continue
-            if r.status_code in (403, 429, 503) and not last:
-                self.log(f"NVD rate limited ({r.status_code}); backing off")
+            if r.status_code in (403, 429, 500, 502, 503, 504) and not last:
+                # rate limit, or NVD's routine 5xx hiccups: wait and try again rather than fail the scan
+                self.log(f"NVD answered {r.status_code}; backing off")
                 time.sleep(30 * (attempt + 1))
                 continue
             r.raise_for_status()
             return r.json()
         raise RuntimeError(f"NVD did not respond after {attempts} attempts")
+
+    def _get(self, url: str, attempts: int = 3, **kw) -> httpx.Response:
+        """GET with a few retries on a dropped connection or a 5xx, so one hiccup doesn't fail a scan."""
+        for attempt in range(attempts):
+            last = attempt == attempts - 1
+            try:
+                r = self.client.get(url, **kw)
+            except httpx.HTTPError as e:
+                if last:
+                    raise
+                self.log(f"{httpx.URL(url).host} request failed ({e}); retrying")
+            else:
+                if r.status_code < 500 or last:
+                    r.raise_for_status()
+                    return r
+                self.log(f"{httpx.URL(url).host} answered {r.status_code}; retrying")
+            time.sleep(5 * (attempt + 1))
+        raise RuntimeError("unreachable")
 
     # ---- NVD CVEs -------------------------------------------------------
     def cves_for_product(self, match_string: str, since: datetime | None) -> list[dict]:
@@ -179,7 +198,7 @@ class Feeds:
             p = self.offline / "kev.json"
             data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"vulnerabilities": []}
         else:
-            r = self.client.get(KEV_URL)
+            r = self._get(KEV_URL)
             r.raise_for_status()
             data = r.json()
         return {v["cveID"]: v for v in data.get("vulnerabilities", [])}
@@ -194,8 +213,7 @@ class Feeds:
             chunk = [c for c in cve_ids[i:i + 100] if c.startswith("CVE-")]
             if not chunk:
                 continue
-            r = self.client.get(EPSS_URL, params={"cve": ",".join(chunk), "limit": 100})
-            r.raise_for_status()
+            r = self._get(EPSS_URL, params={"cve": ",".join(chunk), "limit": 100})
             for row in r.json().get("data", []):
                 out[row["cve"]] = (float(row["epss"]), float(row["percentile"]))
         return out

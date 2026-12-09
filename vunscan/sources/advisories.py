@@ -24,8 +24,9 @@ def _text(el, *names) -> str:
     for n in names:
         found = el.find(n)
         if found is not None:
-            if found.text and found.text.strip():
-                return found.text.strip()
+            text = "".join(found.itertext()).strip()   # Atom type="xhtml" keeps its text in child elements
+            if text:
+                return text
             if found.get("href"):
                 return found.get("href")
     return ""
@@ -40,16 +41,20 @@ def parse(xml_bytes: bytes) -> list[dict]:
     except (DefusedXmlException, ET.ParseError) as e:
         raise ValueError(f"not a readable RSS or Atom feed ({type(e).__name__})") from None
     atom = "{http://www.w3.org/2005/Atom}"
-    items = root.findall(".//item") or root.findall(f".//{atom}entry")
+    rss1 = "{http://purl.org/rss/1.0/}"                                   # RSS 1.0 (RDF) feeds
+    body = "{http://purl.org/rss/1.0/modules/content/}encoded"            # full text some RSS feeds add
+    items = root.findall(".//item") or root.findall(f".//{rss1}item") or root.findall(f".//{atom}entry")
     if not items and root.tag not in ("rss", f"{atom}feed") and not root.tag.endswith("RDF"):
         raise ValueError("not an RSS or Atom feed")
     out = []
     for it in items:
-        title = _text(it, "title", f"{atom}title")
-        link = _text(it, "link", f"{atom}link")
+        title = _text(it, "title", f"{atom}title", f"{rss1}title")
+        link = _text(it, "link", f"{atom}link", f"{rss1}link")
         guid = _text(it, "guid", f"{atom}id") or link or title
         pub = _text(it, "pubDate", f"{atom}updated", f"{atom}published", "{http://purl.org/dc/elements/1.1/}date")
-        raw = _text(it, "description", f"{atom}summary", f"{atom}content")
+        raw = _text(it, "description", f"{atom}summary", f"{atom}content", f"{rss1}description")
+        full = _text(it, body)
+        raw = f"{raw} {full}" if full and full not in raw else raw
         summary = re.sub(r"\s+", " ", html.unescape(TAG_RE.sub(" ", raw))).strip()
         cves = sorted({c.upper() for c in CVE_RE.findall(f"{title} {raw}")})
         out.append({"guid": guid[:500], "title": html.unescape(title)[:400], "link": safe_url(link)[:1000],

@@ -112,7 +112,7 @@ def read(filename: str, data: bytes) -> tuple[list[str], list[tuple[int, list]],
                            "An inventory is normally far smaller: check it is the right file.")
     if not data.strip():
         raise ImportError_("The file is empty.")
-    if data[:2] == b"PK" or name.endswith((".xlsx", ".xlsm")):
+    if name.endswith((".xlsx", ".xlsm")) or (data[:4] == b"PK\x03\x04" and not name.endswith((".csv", ".txt"))):
         return _read_xlsx(data)
     if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" or name.endswith(".xls"):
         raise ImportError_("This is an old Excel 97-2003 workbook (.xls). In Excel choose File > Save As > "
@@ -164,12 +164,19 @@ def _read_xlsx(data: bytes):
                     notes.append(f"Headers found on row {head[0]}; rows above it were ignored.")
                 out = []
                 for line, cells in enumerate(rows, start=head[0] + 1):
-                    if len(out) > MAX_ROWS:
+                    if all(c is None or (isinstance(c, str) and not c.strip()) for c in cells):
+                        continue          # formatted but empty (e.g. a column set to Text down to row 20000)
+                    if len(out) >= MAX_ROWS:
                         raise ImportError_(f"More than {MAX_ROWS} rows. Split the file.")
                     out.append((line, list(cells)))
                 return [("" if h is None else str(h)) for h in head[1]], out, "Excel workbook", notes
         raise ImportError_("No sheet has a Vendor or Model column in its first 10 rows. Add a header row "
                            "(download the template to see one).")
+    except ImportError_:
+        raise
+    except Exception as e:                                    # a damaged sheet only shows up while reading it
+        raise ImportError_(f"Excel file could not be read ({type(e).__name__}). Open it in Excel, save it again "
+                           "as Excel Workbook (.xlsx), and retry.") from None
     finally:
         wb.close()
 
@@ -179,7 +186,11 @@ def _read_csv(data: bytes):
     if data[:3] == b"\xef\xbb\xbf":
         text, kind = data[3:].decode("utf-8", errors="replace"), "CSV (UTF-8)"
     elif data[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        text, kind = data.decode("utf-16"), "Unicode text (UTF-16)"
+        try:
+            text, kind = data.decode("utf-16"), "Unicode text (UTF-16)"
+        except UnicodeDecodeError:
+            raise ImportError_("The file is marked as Unicode text (UTF-16) but is damaged. Open it in Excel and "
+                               "save it again as CSV UTF-8.") from None
     else:
         try:
             text, kind = data.decode("utf-8"), "CSV (UTF-8)"
@@ -190,14 +201,19 @@ def _read_csv(data: bytes):
                          "Western European code page. If any names look wrong, save as \"CSV UTF-8\" instead.")
     lines = [ln for ln in text.splitlines() if ln.strip()]
     # guess the separator from the header row (a title line above it may have no separators at all)
-    first = next((ln for ln in lines[:10] if re.search(r"vendor|model", ln, re.I)), lines[0] if lines else "")
+    first = next((ln for ln in lines[:10] if re.search(r"vendor|model", ln, re.I) and re.search(r"[,;\t]", ln)),
+                 lines[0] if lines else "")
     delim = max([",", ";", "\t"], key=first.count)
     if delim != ",":
         notes.append({";": "Fields are separated by semicolons (Excel does this where the decimal mark is a comma).",
                       "\t": "Fields are separated by tabs."}[delim])
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=delim)
     try:
-        all_rows = list(reader)
+        starts, all_rows, prev = [], [], 0
+        for cells in reader:                  # a quoted cell can span lines: remember where each row starts
+            starts.append(prev + 1)
+            all_rows.append(cells)
+            prev = reader.line_num
     except csv.Error as e:
         raise ImportError_(f"The CSV could not be read: {e}. Open it in Excel and save it again.") from None
     head_at = next((i for i, cells in enumerate(all_rows[:10]) if {_key(c) for c in cells} & {"vendor", "model"}), None)
@@ -205,8 +221,8 @@ def _read_csv(data: bytes):
         raise ImportError_("No Vendor or Model column found in the first 10 lines. The first line should be the "
                            "column names (download the template to see them).")
     if head_at:
-        notes.append(f"Headers found on line {head_at + 1}; lines above it were ignored.")
-    body = [(i + 1, cells) for i, cells in enumerate(all_rows) if i > head_at]
+        notes.append(f"Headers found on line {starts[head_at]}; lines above it were ignored.")
+    body = [(starts[i], cells) for i, cells in enumerate(all_rows) if i > head_at]
     if len(body) > MAX_ROWS:
         raise ImportError_(f"More than {MAX_ROWS} rows. Split the file.")
     return all_rows[head_at], body, kind, notes
@@ -382,6 +398,7 @@ def plan(database: dbm.Database, filename: str, data: bytes) -> Plan:
                 aid = None
             if aid in existing:
                 r.action, r.target = "update", aid
+                first_of.setdefault(_group_key(v), r)
             else:
                 r.action = "error"
                 r.errors.append(f"id {v['id']} is not in the inventory (deleted?). Clear the id to add it as new")
@@ -414,14 +431,17 @@ def apply(database: dbm.Database, p: Plan) -> tuple[int, int]:
     now = dbm.now()
     added = updated = 0
     with database.connect() as c:
+        c.execute("BEGIN IMMEDIATE")   # one writer: two confirms of the same preview can't both add
+        groups = {_group_key(dict(a)): a["id"] for a in c.execute("SELECT * FROM assets")}
         for r in p.applicable:
             v = r.values
             fields = dict(name=v["name"], category=v["category"], vendor=v["vendor"], model=v["model"], quantity=v["quantity"],
                           version=v["version"], version_update=v["version_update"], build=v["build"], location=v["location"],
                           owner=v["owner"], warranty_end=v["warranty_end"], eol_date=v["eol_date"], notes=v["notes"],
                           identifiers=json.dumps(v["_identifiers"]), keywords=json.dumps(v["_keywords"]), preset=v["_preset"])
-            if r.action == "update":
-                old = c.execute("SELECT * FROM assets WHERE id=?", (r.target,)).fetchone()
+            target = r.target if r.action == "update" else groups.get(_group_key(v))
+            if target:   # planned as an update, or added since the preview was made (the same file twice)
+                old = c.execute("SELECT * FROM assets WHERE id=?", (target,)).fetchone()
                 if old is None:
                     continue
                 # an update only changes what the file says: a missing column or a blank cell keeps the current value
@@ -429,11 +449,12 @@ def apply(database: dbm.Database, p: Plan) -> tuple[int, int]:
                     if ("model" if k == "preset" else k) not in v["_given"]:
                         fields[k] = old[k]
                 c.execute(f"UPDATE assets SET {', '.join(k + '=?' for k in fields)}, updated_at=? WHERE id=?",
-                          (*fields.values(), now, r.target))
+                          (*fields.values(), now, target))
                 updated += 1
             else:
-                c.execute(f"INSERT INTO assets ({', '.join(fields)}, created_at, updated_at) VALUES "
-                          f"({', '.join('?' for _ in fields)}, ?, ?)", (*fields.values(), now, now))
+                aid = c.execute(f"INSERT INTO assets ({', '.join(fields)}, created_at, updated_at) VALUES "
+                                f"({', '.join('?' for _ in fields)}, ?, ?)", (*fields.values(), now, now)).lastrowid
+                groups[_group_key(v)] = aid
                 added += 1
     return added, updated
 

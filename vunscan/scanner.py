@@ -335,7 +335,10 @@ class Scanner:
                                 store_cisco_cve(c, cid, adv)
                                 _, crit, fix = found.get(cid, ("", [], ""))
                                 fix = ", ".join(x for x in (fix, adv["first_fixed"]) if x)
-                                found[cid] = (cpe.CONFIRMED, crit + [why], fix)
+                                # NX-OS, ASA, FTD and FXOS answers depend on the platform: asked without
+                                # one (hardware not recorded), Cisco's answer may be for another platform.
+                                unsure = os_type in cisco.PLATFORM_OS and not platform
+                                found[cid] = (cpe.PLATFORM_UNVERIFIED if unsure else cpe.CONFIRMED, crit + [why], fix)
             except Exception as e:  # noqa: BLE001 - Cisco is an extra source; NVD and KEV decide the scan
                 if not stop:
                     self.warn(f"Cisco openVuln could not check '{a['name']}': {e}")

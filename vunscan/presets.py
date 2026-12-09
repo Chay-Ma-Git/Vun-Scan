@@ -13,7 +13,12 @@ PRESETS: list[dict] = [
         "key": "cisco-mds", "label": "Cisco MDS 9100/9200/9700 (NX-OS)", "category": "SAN switch",
         "vendor": "Cisco", "match": r"mds|ds-c9\d{3}",
         "identifiers": ["o:cisco:nx-os@{v}", "h:cisco:{hw}"],
-        "hw": {r"9132t|ds-c9132t": "mds_9132t", r"9148t": "mds_9148t", r"9396t": "mds_9396t", r"9148s": "mds_9148s"},
+        # NVD's hardware names, from the model number. A model not listed here leaves the hardware row out:
+        # its findings then show as "Platform unverified" rather than being ruled in or out.
+        "hw": {r"9132t": "mds_9132t", r"9148t": "mds_9148t", r"9396t": "mds_9396t", r"9148s": "mds_9148s",
+               r"9396s": "mds_9396s", r"9124v": "mds_9124v", r"9148v": "mds_9148v", r"9396v": "mds_9396v",
+               r"9220i": "mds_9220i", r"9250i": "mds_9250i", r"9706": "mds_9706", r"9710": "mds_9710",
+               r"9718": "mds_9718"},
         "version_hint": "NX-OS version, e.g. 9.4(2a)  (show version)",
         # NVD no longer analyses every CVE (April 2026): these catch MDS CVEs it has not given product data
         "keywords": ["Cisco MDS 9000", "Cisco NX-OS"],
@@ -97,14 +102,14 @@ PRESETS: list[dict] = [
     },
     {
         "key": "win2019", "label": "Windows / Hyper-V Server 2019", "category": "Virtualization",
-        "vendor": "Microsoft", "match": r"2019|17763",
+        "vendor": "Microsoft", "match": r"^(?!.*\b(sql|exchange|sharepoint|office|visual studio|biztalk|dynamics)\b).*(windows|hyper-v).*(2019|17763)|17763",
         "identifiers": ["o:microsoft:windows_server_2019@{v}"],
         "version_hint": "Full build incl. revision, e.g. 10.0.17763.6893  (run: winver)",
         "keywords": [],
     },
     {
         "key": "win2016", "label": "Windows / Hyper-V Server 2016", "category": "Virtualization",
-        "vendor": "Microsoft", "match": r"2016|14393",
+        "vendor": "Microsoft", "match": r"^(?!.*\b(sql|exchange|sharepoint|office|visual studio|biztalk|dynamics)\b).*(windows|hyper-v).*(2016|14393)|14393",
         "identifiers": ["o:microsoft:windows_server_2016@{v}"],
         "version_hint": "Full build incl. revision, e.g. 10.0.14393.7785",
         "keywords": [],
