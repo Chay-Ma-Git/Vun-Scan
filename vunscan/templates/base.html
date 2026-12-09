@@ -38,7 +38,8 @@
         <button type="button" data-theme-set="dark" aria-pressed="false">Dark</button>
       </div>
       <div class="who"><span class="avatar">{{ (user or '?')[:1]|upper }}</span><span>{{ user }}</span><form method="post" action="/logout"><button class="linkbtn small">Sign out</button></form></div>
-      <div>{% if last_scan and last_scan.status == 'failed' %}<span class="status-dot bad"></span>Last scan failed{% elif stale %}<span class="status-dot warn"></span>Scan overdue{% else %}<span class="status-dot"></span>Healthy{% endif %}{% if last_scan %} · <a href="/scans">{{ last_scan.started_at|ago }}</a>{% endif %}</div>
+      {% set SHORT = {'database_unavailable': ('bad', 'Database error'), 'last_scan_failed': ('bad', 'Last scan failed'), 'scan_stuck': ('bad', 'Scan stuck'), 'email_failing': ('bad', 'Email failing'), 'scan_overdue': ('warn', 'Scan overdue'), 'never_scanned': ('warn', 'No scan yet')} %}
+      <div title="{{ health.messages|join(' ') if health.problems else 'Scans and email are working. Monitors can check /healthz.' }}">{% if health.problems %}{% set s = SHORT[health.problems[0]] %}<span class="status-dot {{ s[0] }}"></span>{{ s[1] }}{% else %}<span class="status-dot"></span>Healthy{% endif %}{% if last_scan %} · <a href="/scans">{{ last_scan.started_at|ago }}</a>{% endif %}</div>
       <div class="mono tiny">cron {{ cfg.schedule_times|join(' · ') }}</div>
     </div>
   </aside>
@@ -46,6 +47,10 @@
     <button class="btn icon side-show" type="button" data-toggle-sidebar aria-controls="sidebar" aria-expanded="false" title="Show sidebar (⌃⌘S)" aria-label="Show sidebar">{{ icon('sidebar') }}</button>
     {% if last_scan and last_scan.status == 'failed' %}
       <div class="banner err" role="alert">{{ icon('alert') }}<div><strong>The last scan failed</strong> {{ last_scan.started_at|ago }}. Results below may be out of date. <a href="/scans">See what went wrong</a></div></div>
+    {% elif 'email_failing' in health.problems %}
+      <div class="banner err" role="alert">{{ icon('mail') }}<div><strong>Email is not being sent.</strong> The last scan worked, but its email could not be delivered. <a href="/scans">See the error</a>, then check the mail relay in <a href="/settings">Settings</a>.</div></div>
+    {% elif 'scan_stuck' in health.problems %}
+      <div class="banner err" role="alert">{{ icon('clock') }}<div><strong>A scan has been running for over 3 hours.</strong> Check the "VunScan Scan" scheduled task.</div></div>
     {% elif stale and last_scan %}
       <div class="banner warn" role="status">{{ icon('clock') }}<div><strong>No successful scan in the last 26 hours.</strong> Check the "VunScan Scan" scheduled task.</div></div>
     {% endif %}

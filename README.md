@@ -74,6 +74,8 @@ The first fetch of a new feed is treated as a **baseline**: old items are stored
 
 A scan either completes or is marked **FAILED**, for example when NVD/CISA/EPSS can't be reached, the API is rate-limited, or the inventory is empty. A failed scan opens and closes nothing, so partial data can never hide a finding. You get a failure email. The scheduled task's *Last Run Result* shows `0x1`, and the dashboard shows a red banner. The dashboard also shows a warning when no scan has succeeded for 26 hours, which catches a stopped scheduled task.
 
+To be told when VunScan itself is down, point Site24x7 (or any monitor) at **`/healthz`**. It answers 200 only when scans and email are working, and 503 with the reason otherwise. See [docs/MONITORING.md](docs/MONITORING.md).
+
 ### Workflow (modelled on DefectDojo / Dependency-Track / CISA VEX)
 
 | Status | Meaning | Rules |

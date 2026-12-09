@@ -1,0 +1,56 @@
+"""One answer to "is VunScan working?", used by /healthz (for Site24x7 or any monitor) and by the sidebar.
+
+/healthz returns HTTP 200 only when everything below is fine, otherwise 503 with problem codes. Monitors
+alert on the status code; the word VUNSCAN_OK in the body is there for keyword checks too.
+If the web service itself is down, the monitor gets no answer at all, which it treats as down.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from . import db as dbm
+
+STALE_HOURS = 26          # scans run at least daily; a day plus slack without success means something stopped
+STUCK_HOURS = 3           # the scan task is killed after 2 hours
+
+MESSAGES = {
+    "database_unavailable": "The database cannot be read.",
+    "never_scanned": "No scan has run yet.",
+    "last_scan_failed": "The last scan failed.",
+    "scan_overdue": f"No successful scan in the last {STALE_HOURS} hours: check the \"VunScan Scan\" scheduled task.",
+    "scan_stuck": f"A scan has been running for more than {STUCK_HOURS} hours.",
+    "email_failing": "The last scan worked but its email could not be sent: check the mail relay in Settings.",
+}
+
+
+def check(database: dbm.Database, now: datetime | None = None) -> dict:
+    now = now or datetime.now().astimezone()
+    problems: list[str] = []
+    last = last_ok = None
+    try:
+        with database.connect() as c:
+            last = c.execute("SELECT * FROM scans ORDER BY id DESC LIMIT 1").fetchone()
+            last_ok = c.execute("SELECT finished_at FROM scans WHERE status LIKE 'ok%' AND finished_at IS NOT NULL "
+                                "ORDER BY id DESC LIMIT 1").fetchone()
+    except Exception:  # noqa: BLE001 - any failure to read means "not working"
+        problems.append("database_unavailable")
+    if not problems:
+        if last is None:
+            problems.append("never_scanned")
+        else:
+            finished = [r for r in (last,) if r["status"] != "running"]
+            if last["status"] == "running" and datetime.fromisoformat(last["started_at"]) < now - timedelta(hours=STUCK_HOURS):
+                problems.append("scan_stuck")
+            if finished and last["status"] == "failed":
+                problems.append("last_scan_failed")
+            if finished and last["status"] == "ok_email_failed":
+                problems.append("email_failing")
+            if not last_ok or datetime.fromisoformat(last_ok[0]) < now - timedelta(hours=STALE_HOURS):
+                problems.append("scan_overdue")
+    return {
+        "ok": not problems,
+        "problems": problems,
+        "messages": [MESSAGES[p] for p in problems],
+        "last_scan": dict(last) if last else None,
+        "last_success": last_ok[0] if last_ok else None,
+    }

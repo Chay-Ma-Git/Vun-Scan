@@ -21,7 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import __version__, catalog, cpe, db as dbm, importer, notifier, presets
+from . import __version__, catalog, cpe, db as dbm, health as healthmod, importer, notifier, presets
 from .config import Config, load
 from .scanner import Scanner, ScanError, asset_identities
 from .security import SECURITY_HEADERS, WEAK_SECRETS, UnsafeURL, csv_cell, redact_url, safe_next, safe_url
@@ -104,19 +104,24 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return resp
 
     def render(request: Request, name: str, **ctx):
+        h = healthmod.check(database)
+        last = h["last_scan"]
+        stale = "scan_overdue" in h["problems"]
         with database.connect() as c:
-            last = c.execute("SELECT * FROM scans ORDER BY id DESC LIMIT 1").fetchone()
-            last_ok = c.execute("SELECT finished_at FROM scans WHERE status LIKE 'ok%' ORDER BY id DESC LIMIT 1").fetchone()
             new_count = c.execute("SELECT COUNT(*) FROM findings WHERE status='new'").fetchone()[0]
-        stale = not last_ok or datetime.fromisoformat(last_ok[0]) < datetime.now().astimezone() - timedelta(hours=26)
         running = state["scan_thread"] is not None and state["scan_thread"].is_alive()
         return tpl.TemplateResponse(request, name, {"user": getattr(request.state, "user", None), "last_scan": last,
-                                                    "stale": stale, "running": running, "nav_new": new_count,
+                                                    "stale": stale, "health": h, "running": running, "nav_new": new_count,
                                                     "path": request.url.path, "today": dbm.today(), **ctx})
 
     @app.get("/healthz")
     def healthz():
-        return {"ok": True, "version": __version__}
+        """For Site24x7 (or any monitor): 200 + VUNSCAN_OK when scans and email work, 503 + problem codes otherwise.
+        No login needed; it reveals only problem codes and the last successful scan time."""
+        h = healthmod.check(database)
+        body = {"status": "VUNSCAN_OK" if h["ok"] else "VUNSCAN_PROBLEM", "problems": h["problems"],
+                "last_success": h["last_success"], "version": __version__}
+        return JSONResponse(body, status_code=200 if h["ok"] else 503, headers={"Cache-Control": "no-store"})
 
     @app.get("/login", response_class=HTMLResponse)
     def login_page(request: Request, next: str = "/", error: str = ""):
