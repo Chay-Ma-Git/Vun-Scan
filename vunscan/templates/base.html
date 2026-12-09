@@ -28,7 +28,7 @@
     <nav class="nav" aria-label="Configure">
       <a href="/assets" {% if path.startswith('/assets') %}aria-current="page"{% endif %}>{{ icon('server') }}Inventory</a>
       <a href="/sources" {% if path.startswith('/sources') %}aria-current="page"{% endif %}>{{ icon('rss') }}Sources</a>
-      {% if can_edit and not cfg.open_access %}<a href="/people" {% if path.startswith('/people') %}aria-current="page"{% endif %}>{{ icon('people') }}People</a>{% endif %}
+      {% if is_admin and not cfg.open_access %}<a href="/people" {% if path.startswith('/people') %}aria-current="page"{% endif %}>{{ icon('people') }}People</a>{% endif %}
       <a href="/settings" {% if path.startswith('/settings') %}aria-current="page"{% endif %}>{{ icon('gear') }}Settings</a>
     </nav>
     {% if can_edit %}<button class="btn side-add" type="button" data-open-add title="Add an asset, product type or advisory feed">{{ icon('plus') }}Add… <kbd data-shortcut>Ctrl K</kbd></button>{% endif %}

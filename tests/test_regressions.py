@@ -460,3 +460,15 @@ def test_config_mistakes_get_a_plain_message(tmp_path):
         load(f)
     f.write_text("[app]\ntls_cert = 'C:\\VunScan\\x.pfx'\n", encoding="utf-8-sig")   # BOM + single quotes: fine
     assert load(f).tls_cert == "C:\\VunScan\\x.pfx"
+
+
+def test_every_python_file_compiles_without_warnings():
+    # "\V" in "C:\VunScan" inside a normal string is an invalid escape: a warning today, an error in later Pythons.
+    import pathlib
+    import warnings
+    root = pathlib.Path(__file__).resolve().parents[1]
+    for d in ("vunscan", "scripts", "tests"):
+        for p in (root / d).rglob("*.py"):
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                compile(p.read_text(encoding="utf-8"), str(p), "exec")

@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% from "_macros.html" import icon %}
 {% block title %}People{% endblock %}
 {% block content %}
-<div class="page-head"><div><div class="eyebrow"><b>$</b> vunscan user list</div><h1>People</h1><p>Everyone signs in with their own username and password, and that username goes on every change they make. Editors can change everything; viewers can only look.</p></div></div>
+<div class="page-head"><div><div class="eyebrow"><b>$</b> vunscan user list</div><h1>People</h1><p>Everyone signs in with their own username and password, and that username goes on every change they make. <strong>Admins</strong> can change everything, including people and accepted risks. <strong>Operators</strong> run scans, keep the inventory and triage findings. <strong>Viewers</strong> can only look.</p></div></div>
 {% if error %}<div class="banner err" role="alert">{{ icon('alert') }}<div>{{ error }}</div></div>{% endif %}
 {% if issued %}<div class="banner ok" role="status">{{ icon('check') }}<div><strong>{{ 'Account created' if issued.new else 'Password reset' }} for {{ issued.name }}.</strong> Their password is <span class="mono secret">{{ issued.password }}</span>. Give it to them now: it is shown only this once. They can change it under their name at the bottom of the sidebar.</div></div>{% endif %}
 <section class="card">
@@ -27,9 +27,9 @@
 <form method="post" action="/people" class="card"><div class="card-body">
   <div class="grid g3">
     <div class="field"><label for="p-name">Username</label><input id="p-name" name="name" required maxlength="32" value="{{ form.name if form else '' }}" placeholder="jdoe" autocomplete="off"></div>
-    <div class="field"><label for="p-role">Role</label><select id="p-role" name="role">{% for k, v in ROLES.items() %}<option value="{{ k }}" {% if (form.role if form else 'viewer') == k %}selected{% endif %}>{{ v }}{{ ' (can change everything)' if k == 'editor' else ' (look only)' }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="p-role">Role</label><select id="p-role" name="role">{% for k, v in ROLES.items() %}<option value="{{ k }}" {% if (form.role if form else 'viewer') == k %}selected{% endif %}>{{ v }}{{ {'admin': ' (everything)', 'operator': ' (daily work)', 'viewer': ' (look only)'}[k] }}</option>{% endfor %}</select></div>
     <div class="field"><label class="spacer" aria-hidden="true">&nbsp;</label><button class="btn primary">{{ icon('plus') }}Add Person</button></div>
   </div>
-  <p class="small muted mb-0">VunScan makes up a password and shows it once. Locked out of every editor account? An administrator of this server runs <span class="mono">vunscan user reset-password &lt;name&gt;</span> (<span class="mono">vunscan.cmd</span> in the VunScan folder, e.g. <span class="mono">C:\VunScan\vunscan</span>).</p>
+  <p class="small muted mb-0">VunScan makes up a password and shows it once. Locked out of every admin account? An administrator of this server runs <span class="mono">vunscan user reset-password &lt;name&gt;</span> (<span class="mono">vunscan.cmd</span> in the VunScan folder, e.g. <span class="mono">C:\VunScan\vunscan</span>).</p>
 </div></form>
 {% endblock %}

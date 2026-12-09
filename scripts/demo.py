@@ -148,7 +148,8 @@ with database.connect() as c:
     setst("CVE-2099-1601", "ProLiant DL360 Gen9", "eol", "Gen9 past HPE support; replacement in FY27 budget")
 from vunscan import accounts  # noqa: E402
 with database.connect() as c:  # demo accounts (used when open_access is switched off), one stale inventory row
-    accounts.add(c, "dana", "demo-password-1", "editor")
+    accounts.add(c, "dana", "demo-password-1", "admin")
+    accounts.add(c, "omar", "demo-password-1", "operator")
     accounts.add(c, "clientview", "demo-password-1", "viewer")
     accounts.add(c, "contractor", "demo-password-1", "viewer")
     accounts.set_active(c, "contractor", False)

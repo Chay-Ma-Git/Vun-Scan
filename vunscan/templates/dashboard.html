@@ -108,7 +108,7 @@
       {% for a in advisories %}
         <div class="adv"><a href="{{ a.link|safe_url }}" target="_blank" rel="noopener noreferrer"><div class="t">{{ a.title }}</div>
           <div class="s">{{ [a.feed, a.first_seen|ago, a.assets|join(', '), a.cve_list[:3]|join(' ')]|select|join(' · ') }}</div></a></div>
-      {% else %}<p class="muted mt-3 mb-0">No advisories matched yet. Feeds are read on every scan{% if can_edit %} — <a href="#" data-open-add="feed">add a feed</a>{% endif %}.</p>{% endfor %}
+      {% else %}<p class="muted mt-3 mb-0">No advisories matched yet. Feeds are read on every scan{% if is_admin %} — <a href="#" data-open-add="feed">add a feed</a>{% endif %}.</p>{% endfor %}
     </div>
   </section>
 </div>

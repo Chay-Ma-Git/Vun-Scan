@@ -318,7 +318,8 @@
       const d = JSON.parse(b.dataset.feed);
       $('#nf-name').value = d.name; $('#nf-url').value = d.url; $('#nf-vendor').value = d.vendor;
     }));
-    $('#add-feed').addEventListener('submit', async e => {
+    const feedForm = $('#add-feed');              // admins only
+    if (feedForm) feedForm.addEventListener('submit', async e => {
       e.preventDefault();
       const f = e.target;
       await busy($('button.primary', f), async () => {

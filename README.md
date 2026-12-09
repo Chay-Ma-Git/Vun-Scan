@@ -216,7 +216,16 @@ Every line should say OK. If NVD, KEV or EPSS fails, the proxy or firewall is bl
 
 Open `http://<server>:8080` in a browser and sign in as `admin` with the password from the installer. Then:
 
-- **People** (sidebar): add everyone who needs access, each with their own name. VunScan makes up a password and shows it once; pass it on. **Editors** can change everything. **Viewers** (for example, the client's staff) can see everything and change nothing.
+- **People** (sidebar): add everyone who needs access, each with their own name. VunScan makes up a password and shows it once; pass it on. Pick a role for each:
+
+  | | Viewer | Operator | Admin |
+  |---|---|---|---|
+  | See everything, export | ✓ | ✓ | ✓ |
+  | Run scans, add/edit/import inventory, triage findings (owner, ticket, every status except *Risk accepted*), dismiss advisories | | ✓ | ✓ |
+  | Accept a risk (hides a finding until a date) | | | ✓ |
+  | People, advisory feeds, deleting asset groups and product types | | | ✓ |
+
+  Keep **Admin** for yourself (and a deputy, so you are not the only way back in). Give the team **Operator**. Clients' staff get **Viewer**. Upgrading from a version with "editors": every editor becomes an admin, so nobody loses access; change the others to Operator on the People page.
 - **Your name** (bottom of the sidebar): change your own password. Rename yourself by adding an account with your real name, signing in with it, and turning `admin` off.
 
 The Overview shows a four-step checklist:
@@ -264,8 +273,8 @@ Deleting the `-wal` and `-shm` files matters: they belong to the database being 
 | Findings say "version unknown" | Add the version for that asset group (Inventory, or import again). |
 | Scans don't run on schedule | Task Scheduler › **VunScan Scan** › *Last Run Result*, and `C:\VunScan\logs\scan.log`. The server must be on at the scan times; missed runs start when it comes back. |
 | The browser warns about the certificate | The PC doesn't trust the CA that issued it (common on a client's laptop outside your domain), or the name in the address bar isn't the one on the certificate. |
-| Someone forgot their password | An editor opens **People › Reset Password** and passes on the new one. |
-| Nobody can sign in (every editor locked out) | On the server, in PowerShell as Administrator: `C:\VunScan\vunscan user reset-password admin` (or any account name; `C:\VunScan\vunscan user list` shows them). It prints which database it changed, turns the account back on if it was off, and signs that account out everywhere. Add `--generate` to have it make up the password. |
+| Someone forgot their password | An admin opens **People › Reset Password** and passes on the new one. |
+| Nobody can sign in (every admin locked out) | On the server, in PowerShell as Administrator: `C:\VunScan\vunscan user reset-password admin` (or any account name; `C:\VunScan\vunscan user list` shows them). It prints which database it changed, turns the account back on if it was off, and signs that account out everywhere. Add `--generate` to have it make up the password. |
 
 ## Inventory
 
@@ -317,7 +326,7 @@ Built to pass a client security review. The full component list and licenses are
 |---|---|
 | Supply chain | Exact versions with SHA-256 hashes (`pip --require-hashes`). `pip-audit` found no known vulnerabilities at release. All licenses are permissive (MIT / BSD / Apache-2.0 / PSF / MPL-2.0 / OFL). |
 | Telemetry | None. FastAPI's OpenTelemetry hooks are switched off in code. There are no CDNs, analytics or web fonts from the internet. |
-| Sign-in | Named accounts with salted scrypt password hashes (Python standard library; N=2¹⁷, r=8, p=1, about 128 MB per check, at most two at once; older hashes are upgraded at the next sign-in). Editor and viewer roles, enforced on the server for every request, not only by hiding buttons. A wrong name and a wrong password give the same answer and take the same time. 5 wrong passwords from one address lock it out for 15 minutes, and 30 from all addresses together hold back every address that has failed. The cookie is HMAC-SHA256 signed over the account, the sign-in time and the account's password hash: it expires after 7 days on the server, and a password change, reset or turned-off account signs that person out everywhere. HttpOnly, SameSite=Lax, `Secure` with HTTPS. Generated passwords are shown once and never put in a URL, log or email. Recovery needs administrator access to the server. |
+| Sign-in | Named accounts with salted scrypt password hashes (Python standard library; N=2¹⁷, r=8, p=1, about 128 MB per check, at most two at once; older hashes are upgraded at the next sign-in). Admin, operator and viewer roles, enforced on the server for every request from one permission table (`required_role` in `web.py`), not only by hiding buttons. A wrong name and a wrong password give the same answer and take the same time. 5 wrong passwords from one address lock it out for 15 minutes, and 30 from all addresses together hold back every address that has failed. The cookie is HMAC-SHA256 signed over the account, the sign-in time and the account's password hash: it expires after 7 days on the server, and a password change, reset or turned-off account signs that person out everywhere. HttpOnly, SameSite=Lax, `Secure` with HTTPS. Generated passwords are shown once and never put in a URL, log or email. Recovery needs administrator access to the server. |
 | CSRF | Every POST/DELETE must carry an `Origin`/`Referer` from this app. Sign-out is a POST. |
 | XSS / clickjacking | Jinja autoescaping, a strict Content-Security-Policy (`script-src 'self'; style-src 'self'`, no inline scripts or styles), `frame-ancestors 'none'`, `nosniff`. Links from feeds and NVD are limited to http(s). |
 | SSRF | Feed URLs must be public `https://`. Every redirect hop is re-checked, and private, loopback, link-local and reserved addresses are refused. Fetches are capped at 8 MB, and errors are not echoed back. |
@@ -325,7 +334,7 @@ Built to pass a client security review. The full component list and licenses are
 | Exports / imports | CSV cells starting with `= + - @` are prefixed with `'`, so they can't run as formulas in Excel; XLSX text cells are written as text. Imported formulas are read as their saved values, never run. |
 | Host | Runs as NETWORK SERVICE with write access only to `data\` and `logs\`; the program folder is locked down before files are copied in. The firewall rule covers the Domain profile only, and only `-AllowFrom` addresses when given (kept on upgrade). |
 | HTTPS | Built in (`tls_cert`), off until you add a certificate. See [HTTPS](#https). With it on: `Secure` cookies and HSTS; the `.pfx` key is unpacked encrypted, never as a plain file; `/healthz` warns 30 days before the certificate expires. Outgoing HTTPS and SMTP verify certificates against the Windows store (plus `ca_bundle`); SMTP refuses to send a password without TLS. |
-| Not yet | Finer roles (for example, only named approvers may accept a risk). No multi-factor sign-in and no AD/SSO. |
+| Not yet | No multi-factor sign-in and no AD/SSO. |
 
 This product uses the NVD API but is not endorsed or certified by the NVD.
 

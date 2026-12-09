@@ -162,7 +162,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             return None
         if uid.startswith("~"):   # open_access (demo): a typed name, no account
             ok = cfg.open_access and hmac.compare_digest(sign(uid, "", issued).encode(), raw.encode())
-            return (uid[1:], "editor") if ok else None
+            return (uid[1:], "admin") if ok else None
         if not uid.isdigit():
             return None
         with database.connect() as c:
@@ -189,7 +189,20 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     # "https://host:8443" or a bare "host:8443"; never the empty string (that would trust requests with no Origin).
     trusted = {(urlsplit(o).netloc or o.split("/")[0]).lower() for o in [cfg.base_url, *cfg.trusted_origins] if o}
     trusted.discard("")
-    VIEWER_MAY_POST = {"/logout", "/account/password"}
+    ANYONE_MAY_POST = {"/logout", "/account/password"}
+    NEEDS = {"operator": "Your account can view VunScan but not change it. Ask an admin.",
+             "admin": "Only an admin can do this (people, advisory feeds, deleting, accepting a risk)."}
+
+    def required_role(method: str, path: str) -> str:
+        """Who may do what: the one place for it. Handlers only add checks that depend on the request body
+        (accepting a risk needs an admin: see set_status)."""
+        if path in ANYONE_MAY_POST:
+            return "viewer"
+        if path.startswith(("/people", "/api/feeds")) or method == "DELETE" or path.endswith("/delete"):
+            return "admin"
+        if method in ("GET", "HEAD", "OPTIONS"):
+            return "operator" if path in ("/api/cpe-search", "/assets/new") else "viewer"   # viewers may open /edit: read-only
+        return "operator"
 
 
     @app.middleware("http")
@@ -209,10 +222,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             return RedirectResponse("/login?" + urlencode({"next": str(request.url.path)}), status_code=303)
         request.state.user, request.state.role = who
         if cfg.open_access and path.startswith("/people"):
-            # Demo mode: anyone is an editor, so nobody may create real accounts that outlive the demo.
+            # Demo mode: anyone is an admin, so nobody may create real accounts that outlive the demo.
             return PlainTextResponse("Demo mode has no accounts: turn open_access off to manage people", status_code=403)
-        if who[1] != "editor" and request.method not in ("GET", "HEAD", "OPTIONS") and path not in VIEWER_MAY_POST:
-            msg = "Your account can view VunScan but not change it. Ask an editor."
+        need = required_role(request.method, path)
+        if accounts.RANK.get(who[1], 0) < accounts.RANK[need]:
+            msg = NEEDS[need]
+            if request.method == "GET" and not path.startswith("/api/"):   # a page this role doesn't get: go somewhere useful
+                return RedirectResponse("/assets" if path == "/assets/new" else "/", status_code=303)
             if path.startswith("/api/"):
                 return JSONResponse({"error": msg}, status_code=403)
             return PlainTextResponse(msg, status_code=403)
@@ -238,7 +254,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         running = state["scan_thread"] is not None and state["scan_thread"].is_alive()
         role = getattr(request.state, "role", "")
         return tpl.TemplateResponse(request, name, {"user": getattr(request.state, "user", None), "role": role,
-                                                    "can_edit": role == "editor", "last_scan": last,
+                                                    "can_edit": role in ("operator", "admin"),
+                                                    "is_admin": role == "admin", "last_scan": last,
                                                     "stale": stale, "health": h, "running": running, "nav_new": new_count,
                                                     "path": request.url.path, "today": dbm.today(), **ctx})
 
@@ -322,7 +339,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         # keep this browser signed in (the old cookie stopped working with the old password)
         return set_session(RedirectResponse("/account?done=1", status_code=303), str(u["id"]), u["pw_hash"])
 
-    # ---------- people (editors only: the middleware refuses viewers' POSTs) ----------
+    # ---------- people (admins only: see required_role) ----------
     def people_page(request: Request, **ctx):
         with database.connect() as c:
             people = accounts.all_users(c)
@@ -330,8 +347,6 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.get("/people", response_class=HTMLResponse)
     def people(request: Request):
-        if request.state.role != "editor":
-            raise HTTPException(403, "Only editors manage people")
         return people_page(request)
 
     @app.post("/people", response_class=HTMLResponse)
@@ -519,6 +534,19 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 return JSONResponse({"error": "Expiry must be in the future"}, status_code=400)
         if status not in STATUSES or not ids:
             return JSONResponse({"error": "pick a status"}, status_code=400)
+        if status == "risk_accepted" and request.state.role != "admin":
+            # Only an admin accepts a risk or changes an acceptance. Anyone else may still set the owner and
+            # ticket of an acceptance they leave exactly as it is; who accepted it stays on record.
+            with database.connect() as c:
+                same = all(r and r["status"] == "risk_accepted" and r["accepted_until"] == until and r["status_note"] == note
+                           for r in (c.execute("SELECT status, accepted_until, status_note FROM findings WHERE id=?", (i,)).fetchone()
+                                     for i in ids))
+                if not same:
+                    return JSONResponse({"error": NEEDS["admin"]}, status_code=403)
+                for fid in ids:
+                    c.execute("UPDATE findings SET owner=COALESCE(?, owner), ticket=COALESCE(?, ticket) WHERE id=?",
+                              (owner, ticket, fid))
+            return {"ok": True, "updated": len(ids)}
         if status == "risk_accepted":
             if not until:
                 return JSONResponse({"error": "Risk acceptance needs an expiry date"}, status_code=400)
@@ -575,8 +603,6 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.get("/assets/new", response_class=HTMLResponse)
     def asset_new(request: Request):
-        if request.state.role != "editor":
-            return RedirectResponse("/assets", status_code=303)
         return asset_form(request)
 
     @app.get("/assets/{aid:int}/edit", response_class=HTMLResponse)
@@ -884,9 +910,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.get("/api/cpe-search")
     def cpe_search(request: Request, q: str):
-        # Editors only: each call spends the organisation's NVD quota.
-        if request.state.role != "editor":
-            return JSONResponse({"error": "Only editors can search NVD"}, status_code=403)
+        # Operators and admins only (see required_role): each call spends the organisation's NVD quota.
         q = q.strip()[:100]
         if len(q) < 2:
             return {"results": []}

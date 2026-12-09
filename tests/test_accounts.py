@@ -1,6 +1,7 @@
 """Named accounts, viewer role, server-side reset, HTTPS certificate loading."""
 import pathlib
 import re
+from datetime import date, timedelta
 import warnings
 
 import pytest
@@ -72,7 +73,7 @@ def test_viewer_sees_but_cannot_change(site):
     for path, kw in [("/scans/run", {}), ("/api/findings/status", {"json": {"ids": [1], "status": "triage"}}),
                      ("/api/feeds", {"json": {}}), ("/people", {"data": {"name": "x"}}), ("/settings/test-email", {})]:
         assert v.post(path, headers=O, follow_redirects=False, **kw).status_code == 403, path
-    assert v.get("/people").status_code == 403
+    assert v.get("/people", follow_redirects=False).status_code == 303      # not their page: back to the overview
     assert v.get("/api/whoami").json() == {"user": "zoe", "role": "viewer"}
     r = v.post("/account/password", data={"current": "viewer-password", "new": "a-better-password",
                                           "confirm": "a-better-password"}, headers=O, follow_redirects=False)
@@ -80,7 +81,7 @@ def test_viewer_sees_but_cannot_change(site):
     assert v.get("/api/whoami").status_code == 200           # still signed in here after the change
 
 
-def test_editor_manages_people(site):
+def test_admin_manages_people(site):
     app, database = site
     ed = sign_in(app, "admin", "first-admin-pw")
     page = ed.post("/people", data={"name": "clientperson", "role": "viewer"}, headers=O).text
@@ -98,7 +99,7 @@ def test_editor_manages_people(site):
     with database.connect() as c:
         assert not accounts.find(c, "clientperson")["active"]
     assert "can&#39;t turn off your own" in ed.post(f"/people/{me}", data={"action": "disable"}, headers=O).text
-    assert "at least one active editor" in ed.post(f"/people/{me}", data={"action": "role", "role": "viewer"}, headers=O).text
+    assert "at least one active admin" in ed.post(f"/people/{me}", data={"action": "role", "role": "viewer"}, headers=O).text
 
 
 def test_change_password_checks(site):
@@ -120,9 +121,10 @@ def test_server_side_reset_command(tmp_path, capsys):
     out = capsys.readouterr().out
     assert str(tmp_path / "vunscan.db") in out                 # always says which database it changed
     first = out.split("Password: ")[1].split()[0]
-    assert run("disable", "opslead") == 1                     # the only editor can't be turned off
+    assert "Added opslead (admin)." in out                     # first account: admin, or nobody manages people
+    assert run("disable", "opslead") == 1                     # the only admin (the first account added) can't be turned off
     assert run("add", "helper", "--role", "viewer", "--generate") == 0
-    assert run("role", "helper", "--role", "editor") == 0 and run("disable", "opslead") == 0
+    assert run("role", "helper", "--role", "admin") == 0 and run("disable", "opslead") == 0
     capsys.readouterr()
     assert run("reset-password", "opslead", "--generate") == 0
     out = capsys.readouterr().out
@@ -200,3 +202,49 @@ def test_installer_creates_first_admin_without_a_password_in_config(tmp_path, ca
     with dbm.Database(tmp_path / "vunscan.db").connect() as c:
         assert accounts.authenticate(c, "admin", pw)
     create_app(Config(data_dir=tmp_path, secret_key=SECRET))                # starts with no password in config
+
+
+def test_operator_does_the_daily_work_but_not_admin_things(site):
+    app, database = site
+    with database.connect() as c:
+        accounts.add(c, "omar", "operator-password", "operator")
+        c.execute("INSERT INTO assets (name, vendor, created_at, updated_at) VALUES ('A','x',?,?)", (dbm.now(), dbm.now()))
+        aid = c.execute("SELECT id FROM assets").fetchone()[0]
+        c.execute("INSERT INTO cves (id, severity, published, last_modified) VALUES ('CVE-1','HIGH','2026-01-01','2026-01-01')")
+        c.execute("""INSERT INTO findings (asset_id, cve_id, confidence, status, first_seen, last_seen)
+                     VALUES (?, 'CVE-1', 'confirmed', 'new', '2026-01-01', '2026-01-01')""", (aid,))
+        fid = c.execute("SELECT id FROM findings").fetchone()[0]
+    op = sign_in(app, "omar", "operator-password")
+    page = op.get("/").text
+    assert 'href="/people"' not in page and "data-open-add" in page          # Add…, but no People
+    assert 'data-tab="feed"' not in page                                     # ...and no advisory feeds
+    assert op.post("/api/findings/status", json={"ids": [fid], "status": "in_progress", "owner": "Compute"}, headers=O).status_code == 200
+    until = (date.today() + timedelta(days=30)).isoformat()
+    accept = {"ids": [fid], "status": "risk_accepted", "accepted_until": until, "note": "isolated VLAN"}
+    r = op.post("/api/findings/status", json=accept, headers=O)
+    assert r.status_code == 403 and "admin" in r.json()["error"]
+    for method, path, kw in [("post", "/api/feeds", {"json": {}}), ("post", "/people", {"data": {"name": "x"}}),
+                             ("post", f"/assets/{aid}/delete", {}), ("delete", "/api/products/1", {})]:
+        assert getattr(op, method)(path, headers=O, follow_redirects=False, **kw).status_code == 403, path
+    assert op.get("/people", follow_redirects=False).status_code == 303
+    assert op.get("/assets/new").status_code == 200
+    # An admin accepts; the operator can still set the owner without becoming the one who accepted it.
+    ad = sign_in(app, "admin", "first-admin-pw")
+    assert ad.post("/api/findings/status", json=accept, headers=O).status_code == 200
+    assert op.post("/api/findings/status", json={**accept, "owner": "Storage"}, headers=O).status_code == 200
+    assert op.post("/api/findings/status", json={**accept, "note": "changed"}, headers=O).status_code == 403
+    with database.connect() as c:
+        f = c.execute("SELECT * FROM findings WHERE id=?", (fid,)).fetchone()
+    assert (f["status"], f["status_by"], f["owner"], f["accepted_until"]) == ("risk_accepted", "admin", "Storage", until)
+    detail = op.get(f"/findings/{fid}").text
+    assert 'value="risk_accepted" checked disabled' in detail and "Admins only." in detail
+
+
+def test_editors_become_admins_on_upgrade(tmp_path):
+    database = dbm.Database(tmp_path / "v.db")
+    with database.connect() as c:
+        accounts.add(c, "old", "old-password-1", "admin")
+        c.execute("UPDATE users SET role='editor'")
+        c.execute("PRAGMA user_version = 2")
+    with dbm.Database(tmp_path / "v.db").connect() as c:
+        assert c.execute("SELECT role FROM users").fetchone()[0] == "admin"

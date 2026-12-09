@@ -64,6 +64,7 @@ function collect() {
     const el = n.parentElement;
     if (!text || !el || el.closest('script,style,template,[hidden],option,select')) continue;
     if (el.closest('button[disabled],input[disabled],fieldset[disabled],[aria-disabled=true]')) continue;
+    if (el.closest('label') && el.closest('label').querySelector('input:disabled') && !el.closest('small')) continue;   // a disabled choice's name; its help text is still checked
     const cs = getComputedStyle(el);
     if (cs.visibility !== 'visible') continue;
     const range = document.createRange(); range.selectNodeContents(n);
@@ -314,7 +315,7 @@ async function focusRings(page, sampler, label, failures) {
     await page.click('button.primary'); await page.waitForURL(BASE + '/');
     const role = (await (await page.request.get(BASE + '/api/whoami')).json()).role;   // viewers can't open /people
     const demo = (await page.request.get(BASE + '/people')).status() === 403;          // nor anyone in demo mode
-    for (const p of PAGES.filter(p => !(p === '/people' && (demo || role !== 'editor')) && !(p === '/assets/new' && role !== 'editor'))) { await page.goto(BASE + p); checked += await audit(page, sampler, `${tag} ${p}`, failures, layout); }
+    for (const p of PAGES.filter(p => !(p === '/people' && (demo || role !== 'admin')) && !(p === '/assets/new' && role === 'viewer'))) { await page.goto(BASE + p); checked += await audit(page, sampler, `${tag} ${p}`, failures, layout); }
     // the same pages with the sidebar hidden (wider content, floating show-sidebar button)
     await page.evaluate(() => localStorage.setItem('vunscan-sidebar', 'hidden'));
     for (const p of ['/', '/findings', '/assets']) { await page.goto(BASE + p); checked += await audit(page, sampler, `${tag} ${p} (sidebar hidden)`, failures, layout); }

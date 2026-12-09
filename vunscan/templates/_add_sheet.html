@@ -4,7 +4,7 @@
   <div class="tabs"><div class="seg" role="tablist">
     <button type="button" role="tab" aria-selected="true" data-tab="asset">Asset</button>
     <button type="button" role="tab" aria-selected="false" data-tab="product">Product type</button>
-    <button type="button" role="tab" aria-selected="false" data-tab="feed">Advisory feed</button>
+    {% if is_admin %}<button type="button" role="tab" aria-selected="false" data-tab="feed">Advisory feed</button>{% endif %}
   </div></div>
 
   <!-- ASSET -->
@@ -60,7 +60,8 @@
     <div class="sheet-foot"><button class="btn" type="button" data-close-sheet>Cancel</button><button class="btn primary">Create Product Type</button></div>
   </form>
 
-  <!-- FEED -->
+  <!-- FEED (admins: what the server fetches from the internet) -->
+  {% if is_admin %}
   <form class="tab-pane" data-pane="feed" id="add-feed" hidden autocomplete="off">
     <div class="sheet-body">
       <p class="muted small">An RSS or Atom feed of vendor security advisories. Each scan reads it and flags posts that mention products in your inventory — often days before NVD has version data. The feed is tested before it's saved.</p>
@@ -79,4 +80,5 @@
     </div>
     <div class="sheet-foot"><button class="btn" type="button" data-close-sheet>Cancel</button><button class="btn primary">Test &amp; Add Feed</button></div>
   </form>
+  {% endif %}
 </dialog>

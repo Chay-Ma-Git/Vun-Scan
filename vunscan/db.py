@@ -149,7 +149,7 @@ CREATE INDEX IF NOT EXISTS idx_cve_products_cve ON cve_products(cve_id);
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    role TEXT NOT NULL DEFAULT 'editor',
+    role TEXT NOT NULL DEFAULT 'viewer',
     pw_hash TEXT NOT NULL,
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
@@ -215,6 +215,9 @@ class Database:
                         c.execute("INSERT INTO feeds (name, url, vendor, created_by, created_at) VALUES (?,?,?,?,?)",
                                   (name, url, vendor, "default", now()))
                 c.execute("PRAGMA user_version = 2")
+            if version < 3:   # roles: editor became admin (operator is new), so nobody loses access on upgrade
+                c.execute("UPDATE users SET role='admin' WHERE role='editor'")
+                c.execute("PRAGMA user_version = 3")
 
     def backup(self, dest_dir: Path, keep: int = 14) -> Path:
         """A consistent copy of the database, taken with SQLite's online backup API, so it is safe while

@@ -1,4 +1,4 @@
-"""Command line. Examples:
+r"""Command line. Examples:
 
     vunscan.cmd serve            # web UI (run as a service)
     vunscan.cmd scan             # one scan; exit code 0 = ok, 1 = failed (for Task Scheduler)
@@ -18,7 +18,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import __version__, db as dbm
+from . import __version__, accounts, db as dbm
 from .config import load
 
 
@@ -43,7 +43,7 @@ def main(argv=None) -> int:
     us.add_argument("action", choices=["list", "add", "reset-password", "role", "disable", "enable", "init"],
                     help="init: create the first account 'admin' if there are no accounts (used by the installer)")
     us.add_argument("name", nargs="?", help="account name")
-    us.add_argument("--role", choices=["editor", "viewer"], help="for add (default editor) and role")
+    us.add_argument("--role", choices=list(accounts.ROLES), help="for add (default: admin if there is none yet, else operator) and role")
     us.add_argument("--generate", action="store_true", help="make up a password and print it instead of asking for one")
     args = ap.parse_args(argv)
     if args.log:
@@ -239,7 +239,7 @@ def _ask_password(generate: bool) -> str | None:
 
 
 def _init_admin(cfg, database) -> int:
-    """No accounts yet -> 'admin' (editor). Password: [app] password from an older config.toml, else
+    """No accounts yet -> 'admin' (role admin). Password: [app] password from an older config.toml, else
     VUNSCAN_NEW_PASSWORD (the installer's -UiPassword, kept off the command line), else generated.
     It is printed once and never written to a file."""
     import os
@@ -271,7 +271,7 @@ def user_command(cfg, database, args) -> int:
         if not rows:
             print("No accounts yet. Add one:  vunscan.cmd user add <name>")
         for u in rows:
-            print(f"  {u['name']:<30} {u['role']:<7} {'on ' if u['active'] else 'off'}  last sign-in {u['last_login'] or 'never'}")
+            print(f"  {u['name']:<30} {u['role']:<8} {'on ' if u['active'] else 'off'}  last sign-in {u['last_login'] or 'never'}")
         return 0
     if args.action == "init":
         return _init_admin(cfg, database)
@@ -284,7 +284,7 @@ def user_command(cfg, database, args) -> int:
                 pw = _ask_password(args.generate)
                 if pw is None:
                     return 1
-                u = accounts.add(c, args.name, pw, args.role or "editor")
+                u = accounts.add(c, args.name, pw, args.role)
                 print(f"Added {u['name']} ({u['role']}).")
             elif args.action == "reset-password":
                 u = accounts.find(c, args.name)
@@ -301,7 +301,7 @@ def user_command(cfg, database, args) -> int:
                 print(f"New password set for {u['name']}. They are signed out everywhere.")
             elif args.action == "role":
                 if not args.role:
-                    raise accounts.AccountError("Give the new role: --role editor  or  --role viewer")
+                    raise accounts.AccountError("Give the new role: --role admin, --role operator or --role viewer")
                 accounts.set_role(c, args.name, args.role)
                 print(f"{args.name} is now {args.role}.")
             else:

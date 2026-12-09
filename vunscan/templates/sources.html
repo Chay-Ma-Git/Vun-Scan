@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-head">
   <div><div class="eyebrow"><b>$</b> vunscan sources ls</div><h1>Sources</h1><p>Where vulnerability data comes from. Every source is read on each scan. If NVD, CISA KEV or OSV.dev can't be read, the scan fails loudly and changes nothing; the others show a warning on the scan.</p></div>
-  {% if can_edit %}<div class="actions"><button class="btn primary" type="button" data-open-add="feed">{{ icon('plus') }}Add Feed…</button></div>{% endif %}
+  {% if is_admin %}<div class="actions"><button class="btn primary" type="button" data-open-add="feed">{{ icon('plus') }}Add Feed…</button></div>{% endif %}
 </div>
 
 <div class="section-title"><h2>Built-in</h2></div>
@@ -22,16 +22,16 @@
     <td><div class="cell-title">{{ f.name }}</div><div class="cell-sub mono mid">{{ f.url|redact_url }}</div></td>
     <td class="mono small p2">{{ f.vendor or 'any' }}</td><td class="mono p1">{{ f.n }}</td><td class="mono p1">{{ f.hits }}</td>
     <td class="small">{% if f.last_error %}<span class="badge bad" title="{{ f.last_error }}">error</span>{% elif f.last_ok %}<span class="status-dot"></span>{{ f.last_ok|ago }}{% else %}<span class="faint">next scan</span>{% endif %}</td>
-    <td class="right nowrap">{% if can_edit %}<button class="btn sm" data-action="toggle" data-url="/api/feeds/{{ f.id }}/toggle">{{ 'Pause' if f.enabled else 'Resume' }}</button> <button class="btn sm danger" data-action="delete" data-url="/api/feeds/{{ f.id }}">Delete</button>{% endif %}</td>
+    <td class="right nowrap">{% if is_admin %}<button class="btn sm" data-action="toggle" data-url="/api/feeds/{{ f.id }}/toggle">{{ 'Pause' if f.enabled else 'Resume' }}</button> <button class="btn sm danger" data-action="delete" data-url="/api/feeds/{{ f.id }}">Delete</button>{% endif %}</td>
   </tr>{% if f.last_error %}<tr><td colspan="6" class="small text-bad">{{ f.last_error }}</td></tr>{% endif %}{% endfor %}
-</tbody></table></div>{% else %}<div class="empty">{{ icon('rss') }}<h3>No feeds</h3>{% if can_edit %}Add the Cisco feed to start.{% else %}An editor adds them.{% endif %}</div>{% endif %}</section>
+</tbody></table></div>{% else %}<div class="empty">{{ icon('rss') }}<h3>No feeds</h3>{% if is_admin %}Add the Cisco feed to start.{% else %}An admin adds them.{% endif %}</div>{% endif %}</section>
 
 <div class="section-title"><h2>Custom product types</h2><span class="faint small">added by your team</span></div>
 <section class="card">{% if products %}<div class="table-wrap"><table class="data"><thead><tr><th>Product Type</th><th class="p1">Watching</th><th class="p1">By</th><th></th></tr></thead><tbody>
   {% for p in products %}<tr><td><div class="cell-title">{{ p.label }}</div><div class="cell-sub">{{ p.category }}{% if p.version_hint %} · {{ p.version_hint }}{% endif %}</div></td>
     <td class="mono small p1">{{ p.identifiers|join('  ') }}{% if p.keywords %}<div class="faint">kw: {{ p.keywords|join(', ') }}</div>{% endif %}</td>
     <td class="small p1">{{ p.created_by }}</td>
-    <td class="right">{% if can_edit %}<button class="btn sm danger" data-action="delete" data-url="/api/products/{{ p.id }}">Delete</button>{% endif %}</td></tr>{% endfor %}
+    <td class="right">{% if is_admin %}<button class="btn sm danger" data-action="delete" data-url="/api/products/{{ p.id }}">Delete</button>{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>{% else %}<div class="empty compact">{{ icon('cube') }}<h3>None yet</h3>{% if can_edit %}<a href="#" data-open-add="product">Create one</a> for anything the built-in presets don't cover.{% else %}Product types an editor adds show up here.{% endif %}</div>{% endif %}</section>
 
 <div class="section-title"><h2>Recent matched advisories</h2></div>

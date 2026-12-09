@@ -1,8 +1,10 @@
-"""Named sign-in accounts.
+r"""Named sign-in accounts.
 
-Passwords are stored as scrypt hashes (Python standard library, no extra package). Two roles:
-- editor: everything (inventory, triage, scans, sources, people)
+Passwords are stored as scrypt hashes (Python standard library, no extra package). Three roles:
+- admin: everything, including people, advisory feeds, deleting, and accepting a risk
+- operator: the daily work: scans, inventory, triage (every status except "risk accepted")
 - viewer: reads everything, changes nothing except their own password
+What each role may do is decided in one place: web.required_role().
 
 Lost every password? On the server, as an administrator:
     C:\VunScan\vunscan.cmd user reset-password <name>     (elsewhere: python -m vunscan ...)
@@ -18,7 +20,8 @@ import threading
 
 from . import db as dbm
 
-ROLES = {"editor": "Editor", "viewer": "Viewer"}
+ROLES = {"admin": "Admin", "operator": "Operator", "viewer": "Viewer"}
+RANK = {"viewer": 0, "operator": 1, "admin": 2}
 MIN_PASSWORD = 10
 # A username/login id: letters or digits, then letters, digits, dot, underscore or hyphen; no spaces.
 # \w matches any language's letters and digits, so jürgen or zoë work; 1-32 characters.
@@ -106,8 +109,11 @@ def authenticate(conn, name: str, password: str):
     return find(conn, u["name"])
 
 
-def add(conn, name: str, password: str, role: str = "editor"):
+def add(conn, name: str, password: str, role: str | None = None):
+    """role None: admin while there is no active admin (so the first account can manage the rest), else operator."""
     name = check_name(name)
+    if role is None:
+        role = "operator" if conn.execute("SELECT 1 FROM users WHERE role='admin' AND active=1").fetchone() else "admin"
     if role not in ROLES:
         raise AccountError(f"Role must be one of: {', '.join(ROLES)}")
     if find(conn, name):
@@ -131,8 +137,8 @@ def set_password(conn, name: str, password: str) -> None:
                  (hash_password(check_password(password)), dbm.now(), u["id"]))
 
 
-def _editors_left(conn, without_id: int) -> int:
-    return conn.execute("SELECT COUNT(*) FROM users WHERE role='editor' AND active=1 AND id != ?",
+def _admins_left(conn, without_id: int) -> int:
+    return conn.execute("SELECT COUNT(*) FROM users WHERE role='admin' AND active=1 AND id != ?",
                         (without_id,)).fetchone()[0]
 
 
@@ -140,15 +146,15 @@ def set_role(conn, name: str, role: str) -> None:
     u = _get(conn, name)
     if role not in ROLES:
         raise AccountError(f"Role must be one of: {', '.join(ROLES)}")
-    if u["role"] == "editor" and role != "editor" and u["active"] and not _editors_left(conn, u["id"]):
-        raise AccountError("Keep at least one active editor, or nobody can manage VunScan from the web page")
+    if u["role"] == "admin" and role != "admin" and u["active"] and not _admins_left(conn, u["id"]):
+        raise AccountError("Keep at least one active admin, or nobody can manage VunScan from the web page")
     conn.execute("UPDATE users SET role=? WHERE id=?", (role, u["id"]))
 
 
 def set_active(conn, name: str, active: bool) -> None:
     u = _get(conn, name)
-    if not active and u["role"] == "editor" and u["active"] and not _editors_left(conn, u["id"]):
-        raise AccountError("Keep at least one active editor, or nobody can manage VunScan from the web page")
+    if not active and u["role"] == "admin" and u["active"] and not _admins_left(conn, u["id"]):
+        raise AccountError("Keep at least one active admin, or nobody can manage VunScan from the web page")
     conn.execute("UPDATE users SET active=? WHERE id=?", (int(active), u["id"]))
 
 
@@ -157,11 +163,11 @@ def all_users(conn):
 
 
 def seed(conn, password: str) -> bool:
-    """First start (or upgrade from the shared password): no accounts yet -> an 'admin' editor with the
+    """First start (or upgrade from the shared password): no accounts yet -> an 'admin' account (role admin) with the
     password from config.toml. Returns True when it created one."""
     if not password or conn.execute("SELECT 1 FROM users").fetchone():
         return False
     now = dbm.now()
-    conn.execute("INSERT INTO users (name, role, pw_hash, created_at, pw_changed_at) VALUES ('admin','editor',?,?,?)",
+    conn.execute("INSERT INTO users (name, role, pw_hash, created_at, pw_changed_at) VALUES ('admin','admin',?,?,?)",
                  (hash_password(password), now, now))
     return True

@@ -18,7 +18,7 @@ class Config:
     data_dir: Path = ROOT / "data"
     password: str = ""              # first start only: the password of the 'admin' account it creates
     secret_key: str = "change-me"   # signs the login cookie (must be replaced; the app refuses to start otherwise)
-    open_access: bool = False       # demo / lab only: anyone who types a name is an editor
+    open_access: bool = False       # demo / lab only: anyone who types a name is an admin
     trusted_origins: list[str] = field(default_factory=list)  # extra Origin hosts for a reverse proxy
     # HTTPS: a certificate for the server's name, as a .pfx (with tls_password) or PEM files (cert + key).
     tls_cert: str = ""
