@@ -186,3 +186,17 @@ def test_build_credit_is_fixed_and_not_in_source(site):
     for f in list((root / "vunscan" / "templates").glob("*.html")) + [root / "config.example.toml"]:
         assert mark not in f.read_text(encoding="utf-8"), str(f)
 
+
+
+def test_installer_creates_first_admin_without_a_password_in_config(tmp_path, capsys, monkeypatch):
+    cfgfile = tmp_path / "config.toml"
+    cfgfile.write_text(f'[app]\nsecret_key = "{SECRET}"\ndata_dir = "{tmp_path.as_posix()}"\n')
+    monkeypatch.delenv("VUNSCAN_NEW_PASSWORD", raising=False)
+    assert main(["--config", str(cfgfile), "user", "init"]) == 0
+    pw = re.search(r"FIRST SIGN-IN: name admin, this password: (\S+)", capsys.readouterr().out).group(1)
+    assert pw not in cfgfile.read_text()
+    assert main(["--config", str(cfgfile), "user", "init"]) == 0            # second run: nothing changes
+    assert "already exist" in capsys.readouterr().out
+    with dbm.Database(tmp_path / "vunscan.db").connect() as c:
+        assert accounts.authenticate(c, "admin", pw)
+    create_app(Config(data_dir=tmp_path, secret_key=SECRET))                # starts with no password in config

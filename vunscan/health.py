@@ -12,7 +12,7 @@ from pathlib import Path
 from . import db as dbm
 
 STALE_HOURS = 26          # scans run at least daily; a day plus slack without success means something stopped
-STUCK_HOURS = 3           # the scan task is killed after 2 hours
+STUCK_HOURS = 5           # the scan task is killed after 4 hours
 CERT_DAYS = 30            # warn this long before the HTTPS certificate expires
 
 MESSAGES = {

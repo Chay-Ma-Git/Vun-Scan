@@ -47,7 +47,7 @@
     {% elif 'email_failing' in health.problems %}
       <div class="banner err" role="alert">{{ icon('mail') }}<div><strong>Email is not being sent.</strong> The last scan worked, but its email could not be delivered. <a href="/scans">See the error</a>, then check the mail relay in <a href="/settings">Settings</a>.</div></div>
     {% elif 'scan_stuck' in health.problems %}
-      <div class="banner err" role="alert">{{ icon('clock') }}<div><strong>A scan has been running for over 3 hours.</strong> Check the "VunScan Scan" scheduled task.</div></div>
+      <div class="banner err" role="alert">{{ icon('clock') }}<div><strong>A scan has been running for over 5 hours.</strong> Check the "VunScan Scan" scheduled task.</div></div>
     {% elif stale and last_scan %}
       <div class="banner warn" role="status">{{ icon('clock') }}<div><strong>No successful scan in the last 26 hours.</strong> Check the "VunScan Scan" scheduled task.</div></div>
     {% elif 'cert_expiring' in health.problems %}

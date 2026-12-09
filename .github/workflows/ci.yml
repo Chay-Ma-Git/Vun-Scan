@@ -1,0 +1,94 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests and dependency audit (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install --require-hashes --only-binary=:all: -r requirements.txt
+      - run: pip install pytest pip-audit
+      - run: python -m pytest -q
+      - name: Known vulnerabilities in the pinned packages
+        run: pip-audit --strict -r requirements.txt
+      - name: SBOM (CycloneDX) of the pinned packages
+        run: pip-audit -r requirements.txt -f cyclonedx-json -o sbom.cdx.json
+      - uses: actions/upload-artifact@v4
+        with: { name: sbom, path: sbom.cdx.json }
+
+  windows:
+    name: Install, upgrade and test on Windows Server (PowerShell 5.1)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Test suite on Windows
+        shell: pwsh
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r requirements.txt
+          python -m pip install pytest
+          python -m pytest -q
+      - name: Fresh install as Administrator
+        shell: powershell
+        run: |
+          $out = & .\scripts\install-windows.ps1 -InstallDir C:\VunScan *>&1 | Tee-Object -Variable log
+          $log | Out-String | Write-Host
+          $pw = ([regex]::Match(($log | Out-String), 'FIRST SIGN-IN: name admin, this password: (\S+)')).Groups[1].Value
+          if (-not $pw) { throw "the installer did not print the first sign-in" }
+          if ((Get-Content C:\VunScan\config.toml -Raw) -match [regex]::Escape($pw)) { throw "the password was written to config.toml" }
+          "PW=$pw" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: Check the installed service
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          foreach ($t in "VunScan Web", "VunScan Scan") {
+            $task = Get-ScheduledTask -TaskPath "\VunScan\" -TaskName $t
+            Write-Host "$t : $($task.State) as $($task.Principal.UserId)"
+          }
+          if ((Get-ScheduledTask -TaskPath "\VunScan\" -TaskName "VunScan Web").State -ne "Running") { throw "web task is not running" }
+          # /healthz answers 503 until the first scan: that still proves the service runs as NETWORK SERVICE
+          try { $r = Invoke-WebRequest -UseBasicParsing http://localhost:8080/healthz; $code = $r.StatusCode }
+          catch { $code = [int]$_.Exception.Response.StatusCode }
+          if ($code -ne 503) { throw "healthz answered $code" }
+          # sign in with the printed password
+          $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          $r = Invoke-WebRequest -UseBasicParsing -WebSession $s -Method Post -Uri http://localhost:8080/login `
+                 -Headers @{ Origin = "http://localhost:8080" } -Body @{ name = "admin"; password = $env:PW; next = "/" }
+          if ($r.Content -notmatch "Overview") { throw "could not sign in with the printed password" }
+          Get-Content C:\VunScan\logs\web.log -Tail 20
+          # the command-line wrapper works from any folder and uses the installed database
+          Push-Location C:\Windows
+          C:\VunScan\vunscan.cmd user list
+          if ($LASTEXITCODE -ne 0) { throw "vunscan.cmd failed" }
+          Pop-Location
+          # NETWORK SERVICE may write only data\ and logs\
+          (Get-Acl C:\VunScan).Access | Format-Table IdentityReference, FileSystemRights -AutoSize | Out-String | Write-Host
+      - name: Upgrade in place on another port
+        shell: powershell
+        run: |
+          & .\scripts\install-windows.ps1 -InstallDir C:\VunScan -Port 8081 -ScanTimes 07:15,15:45
+          if (-not (Test-Path C:\VunScan\previous\vunscan)) { throw "previous version not kept" }
+          if (-not (Get-ChildItem C:\VunScan\data\backups\vunscan-*.db)) { throw "no pre-upgrade backup" }
+          if ((Get-Content C:\VunScan\config.toml -Raw) -notmatch 'port = 8081') { throw "port not updated" }
+          if ((Get-NetFirewallRule -DisplayName "VunScan Web" | Get-NetFirewallPortFilter).LocalPort -ne "8081") { throw "firewall not updated" }
+          try { $code = (Invoke-WebRequest -UseBasicParsing http://localhost:8081/healthz).StatusCode } catch { $code = [int]$_.Exception.Response.StatusCode }
+          if ($code -ne 503) { throw "healthz on 8081 answered $code" }
+      - name: Uninstall
+        shell: powershell
+        run: |
+          & .\scripts\uninstall-windows.ps1
+          if (Get-ScheduledTask -TaskPath "\VunScan\" -ErrorAction SilentlyContinue) { throw "tasks left behind" }
+      - name: Logs
+        if: always()
+        shell: powershell
+        run: Get-ChildItem C:\VunScan\logs -ErrorAction SilentlyContinue | ForEach-Object { "== $_"; Get-Content $_.FullName -Tail 60 }

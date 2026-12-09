@@ -1,51 +1,102 @@
 <#
 .SYNOPSIS
-  Installs VunScan on Windows Server as two Scheduled Tasks (no extra software needed):
-    "VunScan Web"  - the web UI, starts at boot, restarts if it stops
+  Installs or upgrades VunScan on Windows Server as two Scheduled Tasks (no extra software needed):
+    "VunScan Web"  - the web UI, starts at boot; a watchdog trigger starts it again if it stops
     "VunScan Scan" - the scan job, runs at each time in -ScanTimes
-  Run from an elevated PowerShell in the unpacked repository folder:
-    .\scripts\install-windows.ps1 -InstallDir C:\VunScan -Port 8080 -ScanTimes 06:30,14:30
+  Run from an elevated PowerShell in the unpacked release folder:
+    .\scripts\install-windows.ps1
+    .\scripts\install-windows.ps1 -Port 8443 -ScanTimes 06:30,14:30 -AllowFrom 10.20.0.0/16
+  Blocked by the execution policy? In the same elevated window:
+    Get-ChildItem -Recurse | Unblock-File ; Set-ExecutionPolicy -Scope Process Bypass
   The tasks run as the built-in low-privilege NETWORK SERVICE account (not SYSTEM). It can read the
   app folder and write only to data\ and logs\.
-  Offline server? Run "pip download --require-hashes -r requirements.txt -d wheels --platform win_amd64 --python-version 3.11 --only-binary=:all:"
-  on a connected PC (match the server's Python version), copy the
-  wheels folder next to this repo and add -WheelDir .\wheels
+  Re-running it upgrades in place: it backs up the database, keeps the previous version in
+  previous\ for a rollback, and changes config.toml only where -Port / -ScanTimes are given.
+  Offline server? On a connected PC, for the server's Python version:
+    pip download --require-hashes -r requirements.txt -d wheels --platform win_amd64 --python-version 3.12 --only-binary=:all:
+  copy the wheels folder to the server and add -WheelDir .\wheels
 #>
 [CmdletBinding()]
 param(
   [string]$InstallDir = "C:\VunScan",
-  [int]$Port = 8080,
-  [string[]]$ScanTimes = @("06:30", "14:30"),
+  [int]$Port = 0,                     # 0 = keep the port in config.toml (8080 on a new install)
+  [string[]]$ScanTimes = @(),         # empty = keep the times in config.toml (06:30 and 14:30 on a new install)
   [string]$WheelDir = "",
-  [string]$UiPassword = "",          # first password of the 'admin' account; generated and printed once if omitted
+  [string]$UiPassword = "",           # first password of the 'admin' account; generated and printed once if omitted
+  [string[]]$AllowFrom = @(),         # firewall: only these addresses/ranges may connect, e.g. 10.20.0.0/16
+  [string[]]$FirewallProfile = @("Domain"),
   [switch]$NoFirewall
 )
 $ErrorActionPreference = "Stop"
 if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-  throw "Run this from an elevated (Administrator) PowerShell."
+  throw "Run this from an elevated (Run as administrator) PowerShell."
 }
 $src = Split-Path -Parent $PSScriptRoot
-
-# 1. Python 3.11+
-$py = (Get-Command py -ErrorAction SilentlyContinue)
-$pyArgs = @("-3")
-if (-not $py) { $py = Get-Command python -ErrorAction SilentlyContinue; $pyArgs = @() }
-if (-not $py) { throw "Python 3.11+ not found. Install it for all users from python.org (tick 'Add to PATH')." }
-$ver = & $py.Source @pyArgs -c "import sys;print('%d.%d'%sys.version_info[:2])"
-if ([version]$ver -lt [version]"3.11") { throw "Python $ver found; 3.11 or newer is required." }
-Write-Host "Using Python $ver" -ForegroundColor Cyan
+$cfg = Join-Path $InstallDir "config.toml"
+$venvPy = Join-Path $InstallDir ".venv\Scripts\python.exe"
+$logs = Join-Path $InstallDir "logs"
 
 # Well-known SIDs, so this works on non-English Windows too.
 $SidSystem = "*S-1-5-18"; $SidAdmins = "*S-1-5-32-544"; $SidNetSvc = "*S-1-5-20"
 # Windows PowerShell 5.1's UTF8 encoding adds a byte-order mark; write plain UTF-8 instead.
 function Write-Utf8([string]$Path, [string]$Text) { [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding $false)) }
+function Read-Utf8([string]$Path) { [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8) }
 function New-RandomString([int]$Bytes) {
   $buf = New-Object byte[] $Bytes
   $rng = [Security.Cryptography.RandomNumberGenerator]::Create(); $rng.GetBytes($buf); $rng.Dispose()
   return ([Convert]::ToBase64String($buf)).TrimEnd("=").Replace("+", "-").Replace("/", "_")
 }
+function Invoke-Icacls {
+  & icacls @args | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "icacls $($args -join ' ') failed (exit $LASTEXITCODE)" }
+}
+# Runs the installed copy from its own folder (its config.toml and database). Prints what it says and
+# returns its exit code. (Windows PowerShell stops on any native stderr line under "Stop", hence Continue.)
+function Invoke-VunScan([string[]]$CmdArgs) {
+  $ErrorActionPreference = "Continue"
+  Push-Location $InstallDir
+  try {
+    & $venvPy -m vunscan @CmdArgs 2>&1 | ForEach-Object { $line = "$_"; $script:VsOutput += @($line); Write-Host $line }
+    return [int]$LASTEXITCODE
+  } finally { Pop-Location }
+}
 
-# 2. Folder: lock it down BEFORE copying anything in, so nobody else can plant code that the tasks run.
+# 1. Settings: what was given, else what config.toml already says, else the defaults.
+$old = if (Test-Path $cfg) { Read-Utf8 $cfg } else { "" }
+if ($Port -eq 0) { $Port = if ($old -match '(?m)^port\s*=\s*(\d+)') { [int]$Matches[1] } else { 8080 } }
+if ($Port -lt 1 -or $Port -gt 65535) { throw "-Port must be between 1 and 65535." }
+$ScanTimes = @($ScanTimes | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$timesGiven = $ScanTimes.Count -gt 0
+if (-not $timesGiven) {
+  if ($old -match '(?m)^times\s*=\s*\[([^\]]*)\]') { $ScanTimes = @([regex]::Matches($Matches[1], '\d{1,2}:\d{2}') | ForEach-Object { $_.Value }) }
+  if (-not $ScanTimes) { $ScanTimes = @("06:30", "14:30") }
+}
+foreach ($t in $ScanTimes) {
+  $parsed = [datetime]::MinValue
+  if (-not [datetime]::TryParseExact($t, "H:mm", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$parsed)) {
+    throw "-ScanTimes: '$t' is not a time like 06:30."
+  }
+}
+$https = $old -match '(?m)^tls_cert\s*=\s*"[^"]+"'
+
+# 2. Python 3.11+, installed for all users (NETWORK SERVICE cannot run a per-user or Microsoft Store Python).
+$py = Get-Command py -ErrorAction SilentlyContinue
+$pyArgs = @("-3")
+if (-not $py) { $py = Get-Command python -ErrorAction SilentlyContinue; $pyArgs = @() }
+$noPython = "Python 3.11 or newer was not found. Install it from python.org with 'Install for all users' and 'Add python.exe to PATH', then open a new PowerShell."
+if (-not $py) { throw $noPython }
+$info = ""
+try { $ErrorActionPreference = "Continue"; $info = "$(& $py.Source @pyArgs -c "import sys;print('%d.%d|%s' % (sys.version_info[0], sys.version_info[1], sys.base_prefix))" 2>$null)" }
+catch { $info = "" } finally { $ErrorActionPreference = "Stop" }
+if ($info -notmatch '^(\d+\.\d+)\|(.+)$') { throw $noPython }
+$ver, $pyHome = $Matches[1], $Matches[2]
+if ([version]$ver -lt [version]"3.11") { throw "Python $ver found; 3.11 or newer is required." }
+if ($pyHome -match '\\Users\\|WindowsApps') {
+  throw "Python at $pyHome is installed for one user (or from the Microsoft Store); the NETWORK SERVICE account cannot run it. Reinstall Python from python.org with 'Install for all users' (it goes to C:\Program Files)."
+}
+Write-Host "Using Python $ver from $pyHome" -ForegroundColor Cyan
+
+# 3. Folder: lock it down BEFORE copying anything in, so nobody else can plant code that the tasks run.
 if (Test-Path $InstallDir) {
   $owner = (Get-Acl $InstallDir).GetOwner([Security.Principal.SecurityIdentifier]).Value
   $okOwners = @("S-1-5-32-544", "S-1-5-18", [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
@@ -55,11 +106,36 @@ if (Test-Path $InstallDir) {
 } else {
   New-Item -ItemType Directory -Path $InstallDir | Out-Null
 }
-icacls $InstallDir /setowner $SidAdmins /T /C /Q | Out-Null
-icacls $InstallDir /inheritance:r /grant:r "${SidSystem}:(OI)(CI)F" "${SidAdmins}:(OI)(CI)F" "${SidNetSvc}:(OI)(CI)RX" | Out-Null
-if (Get-ChildItem $InstallDir -Force) { icacls "$InstallDir\*" /reset /T /C /Q | Out-Null }   # drop any planted explicit ACEs
-if ($LASTEXITCODE -ne 0) { throw "Could not set permissions on $InstallDir" }
-# Upgrade: stop the running tasks first, so python.exe releases its files before they are replaced.
+Invoke-Icacls $InstallDir /setowner $SidAdmins /T /C /Q
+Invoke-Icacls $InstallDir /reset /Q                                    # drop explicit entries on the folder itself
+Invoke-Icacls $InstallDir /inheritance:r /grant:r "${SidSystem}:(OI)(CI)F" "${SidAdmins}:(OI)(CI)F" "${SidNetSvc}:(OI)(CI)RX"
+if (Get-ChildItem $InstallDir -Force) { Invoke-Icacls "$InstallDir\*" /reset /T /C /Q }   # ...and on everything inside
+foreach ($w in "data", "logs") {   # the only folders the service account may write to
+  $d = Join-Path $InstallDir $w
+  New-Item -ItemType Directory -Force -Path $d | Out-Null
+  Invoke-Icacls $d /grant "${SidNetSvc}:(OI)(CI)M"
+}
+
+# 4. The new Python environment, built next to the running one: if pip fails, nothing has changed yet.
+$newVenv = Join-Path $InstallDir ".venv-new"
+if (Test-Path $newVenv) { Remove-Item -Recurse -Force $newVenv }
+& $py.Source @pyArgs -m venv $newVenv
+if ($LASTEXITCODE -ne 0) { throw "Could not create the Python environment in $newVenv" }
+$pipArgs = @("-m", "pip", "install", "--disable-pip-version-check", "--require-hashes", "--only-binary=:all:",
+             "-r", (Join-Path $src "requirements.txt"))
+if ($WheelDir) { $pipArgs += @("--no-index", "--find-links", (Resolve-Path $WheelDir).Path) }
+$ErrorActionPreference = "Continue"; & (Join-Path $newVenv "Scripts\python.exe") @pipArgs; $pipExit = $LASTEXITCODE; $ErrorActionPreference = "Stop"
+if ($pipExit -ne 0) {
+  Remove-Item -Recurse -Force $newVenv -ErrorAction SilentlyContinue
+  throw "pip install failed; the installed version (if any) is unchanged. Behind a proxy? Run `$env:HTTPS_PROXY = 'http://proxy:8080' in this window and re-run. Offline? See -WheelDir at the top of this script."
+}
+
+# 5. Upgrade: back up the database, stop the tasks, keep the previous version for a rollback.
+$upgrade = Test-Path $venvPy
+if ($upgrade -and (Test-Path (Join-Path $InstallDir "data\vunscan.db"))) {
+  Write-Host "Backing up the database before upgrading..." -ForegroundColor Cyan
+  if ((Invoke-VunScan @("backup")) -ne 0) { throw "The pre-upgrade backup failed (see above); nothing was changed." }
+}
 foreach ($t in "VunScan Web", "VunScan Scan") {
   $task = Get-ScheduledTask -TaskPath "\VunScan\" -TaskName $t -ErrorAction SilentlyContinue
   if ($task -and $task.State -eq "Running") {
@@ -67,91 +143,121 @@ foreach ($t in "VunScan Web", "VunScan Scan") {
     for ($i = 0; $i -lt 30 -and (Get-ScheduledTask -TaskPath "\VunScan\" -TaskName $t).State -eq "Running"; $i++) { Start-Sleep 1 }
   }
 }
-# Copy contents so re-running upgrades in place (skipped when run from the install folder itself).
+$listener = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($listener) {
+  $proc = (Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue).ProcessName
+  throw "Port $Port is already used by '$proc' (process $($listener.OwningProcess)). Re-run with another port, e.g. -Port 8443."
+}
 $sameFolder = (Resolve-Path $src).Path.TrimEnd("\") -ieq (Resolve-Path $InstallDir).Path.TrimEnd("\")
 if (-not $sameFolder) {
-foreach ($dir in "vunscan", "scripts") {
-  New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir $dir) | Out-Null
-  Copy-Item -Recurse -Force (Join-Path $src "$dir\*") (Join-Path $InstallDir $dir)
+  $prev = Join-Path $InstallDir "previous"
+  if (Test-Path (Join-Path $InstallDir "vunscan")) {
+    if (Test-Path $prev) { Remove-Item -Recurse -Force $prev }
+    New-Item -ItemType Directory -Path $prev | Out-Null
+    Move-Item (Join-Path $InstallDir "vunscan") $prev                  # the whole folder: no stale files survive
+    foreach ($f in "requirements.txt", "vunscan.cmd") { if (Test-Path (Join-Path $InstallDir $f)) { Copy-Item (Join-Path $InstallDir $f) $prev } }
+  }
+  foreach ($dir in "vunscan", "scripts", "docs") {
+    $target = Join-Path $InstallDir $dir
+    if (Test-Path $target) { Remove-Item -Recurse -Force $target }
+    Copy-Item -Recurse (Join-Path $src $dir) $target
+  }
+  foreach ($file in "requirements.txt", "config.example.toml", "inventory-sample.csv", "README.md", "THIRD_PARTY_NOTICES.md", "vunscan.cmd") {
+    if (Test-Path (Join-Path $src $file)) { Copy-Item -Force (Join-Path $src $file) $InstallDir }
+  }
+  # Files from a downloaded zip carry "Mark of the Web"; clear it so the copied scripts are not blocked later.
+  foreach ($dir in "vunscan", "scripts", "docs") { Get-ChildItem (Join-Path $InstallDir $dir) -Recurse -File | Unblock-File }
+  Get-ChildItem $InstallDir -File | Unblock-File
 }
-foreach ($file in "requirements.txt", "config.example.toml", "inventory-sample.csv", "README.md", "vunscan.cmd") {
-  Copy-Item -Force (Join-Path $src $file) $InstallDir
-}
-}
-foreach ($w in "data", "logs") {   # the only folders the service account may write to
-  $d = Join-Path $InstallDir $w
-  New-Item -ItemType Directory -Force -Path $d | Out-Null
-  icacls $d /grant "${SidNetSvc}:(OI)(CI)M" | Out-Null
-}
+$oldVenv = Join-Path $InstallDir ".venv"
+if (Test-Path $oldVenv) { Remove-Item -Recurse -Force $oldVenv }
+Rename-Item $newVenv ".venv"
 
-# 3. Virtual environment
-$venvPy = Join-Path $InstallDir ".venv\Scripts\python.exe"
-if (-not (Test-Path $venvPy)) { & $py.Source @pyArgs -m venv (Join-Path $InstallDir ".venv") }
-if ($WheelDir) { & $venvPy -m pip install --no-index --find-links $WheelDir --require-hashes -r (Join-Path $InstallDir "requirements.txt") }
-else { & $venvPy -m pip install --require-hashes -r (Join-Path $InstallDir "requirements.txt") }
-if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
-
-# 4. Config (never overwrite an existing one)
-$cfg = Join-Path $InstallDir "config.toml"
-$newPassword = $null
+# 6. Config: created once; afterwards only -Port / -ScanTimes change it. No password is ever stored in it.
 if (-not (Test-Path $cfg)) {
-  $secret = New-RandomString 48          # cryptographic RNG (Get-Random is not suitable for keys)
-  $newPassword = if ($UiPassword) { $UiPassword } else { New-RandomString 15 }
-  if ($newPassword -match '["\\]') { throw "-UiPassword must not contain quotes or backslashes." }
-  (Get-Content (Join-Path $InstallDir "config.example.toml") -Raw) `
-    -replace 'CHANGE-ME-to-a-long-random-string', $secret `
-    -replace 'password = ""(\s+# first sign-in)', ('password = "' + $newPassword.Replace('$', '$$') + '"$1') `
-    -replace 'port = 8080', "port = $Port" `
+  $text = (Read-Utf8 (Join-Path $InstallDir "config.example.toml")) `
+    -replace 'CHANGE-ME-to-a-long-random-string', (New-RandomString 48) `
+    -replace '(?m)^port = 8080', "port = $Port" `
     -replace 'vunscan.corp.local:8080', "$($env:COMPUTERNAME.ToLower()):$Port" `
-    -replace 'times = \["06:30", "14:30"\]', ('times = [' + (($ScanTimes | ForEach-Object { '"' + $_ + '"' }) -join ', ') + ']') |
-    ForEach-Object { Write-Utf8 $cfg $_ }
+    -replace 'times = \["06:30", "14:30"\]', ('times = [' + (($ScanTimes | ForEach-Object { '"' + $_ + '"' }) -join ', ') + ']')
+  Write-Utf8 $cfg $text
   Write-Host "Created $cfg - edit the [email] section, then restart the 'VunScan Web' task." -ForegroundColor Yellow
-} elseif ((Get-Content $cfg -Raw -Encoding UTF8) -match 'CHANGE-ME-to-a-long-random-string') {
-  Write-Utf8 $cfg ((Get-Content $cfg -Raw -Encoding UTF8) -replace 'CHANGE-ME-to-a-long-random-string', (New-RandomString 48))
-  Write-Host "Replaced the placeholder secret_key in $cfg." -ForegroundColor Yellow
-}
-# Upgrades from versions that allowed no password: the first start needs one to create the 'admin' account.
-# (Harmless once accounts exist: the app then ignores this line.) A shared password from an older version
-# becomes the 'admin' account's password on the first start.
-$raw = Get-Content $cfg -Raw -Encoding UTF8
-if ($raw -match '(?m)^password = ""(\s+# ((optional )?shared team password|first sign-in))') {
-  $newPassword = if ($UiPassword) { $UiPassword } else { New-RandomString 15 }
-  Write-Utf8 $cfg ($raw -replace '(?m)^password = ""(\s+# ((optional )?shared team password|first sign-in))', ('password = "' + $newPassword.Replace('$', '$$') + '"$1'))
+} else {
+  $text = Read-Utf8 $cfg
+  if ($text -match 'CHANGE-ME-to-a-long-random-string') {
+    $text = $text -replace 'CHANGE-ME-to-a-long-random-string', (New-RandomString 48)
+    Write-Host "Replaced the placeholder secret_key in $cfg." -ForegroundColor Yellow
+  }
+  if ($PSBoundParameters.ContainsKey("Port")) { $text = $text -replace '(?m)^port\s*=\s*\d+', "port = $Port" }
+  if ($timesGiven) { $text = $text -replace '(?m)^times\s*=\s*\[[^\]]*\]', ('times = [' + (($ScanTimes | ForEach-Object { '"' + $_ + '"' }) -join ', ') + ']') }
+  Write-Utf8 $cfg $text
 }
 
-# 5. Scheduled tasks
-# NETWORK SERVICE: built-in, no password, no admin rights; uses the computer account for an authenticating proxy.
+# 7. The first account, straight into the database (never into a file). Does nothing once accounts exist.
+$script:VsOutput = @()
+if ($UiPassword) { $env:VUNSCAN_NEW_PASSWORD = $UiPassword }
+try { $initExit = Invoke-VunScan @("user", "init") } finally { Remove-Item Env:\VUNSCAN_NEW_PASSWORD -ErrorAction SilentlyContinue }
+if ($initExit -ne 0) { throw "Could not create the first account (see above)." }
+$firstSignIn = ($script:VsOutput | Where-Object { $_ -like "FIRST SIGN-IN*" }) -join ""
+
+# 8. Scheduled tasks. Their output goes to logs\web.log and logs\scan.log (Task Scheduler keeps none).
 $netSvcName = ([Security.Principal.SecurityIdentifier]"S-1-5-20").Translate([Security.Principal.NTAccount]).Value   # localized name
 $principal = New-ScheduledTaskPrincipal -UserId $netSvcName -LogonType ServiceAccount -RunLevel Limited
-$webAction = New-ScheduledTaskAction -Execute $venvPy -Argument "-m vunscan serve" -WorkingDirectory $InstallDir
-$webTrigger = New-ScheduledTaskTrigger -AtStartup
-$webSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 `
-  -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-Register-ScheduledTask -TaskName "VunScan Web" -TaskPath "\VunScan\" -Action $webAction -Trigger $webTrigger `
-  -Principal $principal -Settings $webSettings -Description "VunScan web UI on port $Port" -Force | Out-Null
+$webAction = New-ScheduledTaskAction -Execute $venvPy -Argument "-m vunscan --log `"$logs\web.log`" serve" -WorkingDirectory $InstallDir
+# At boot, plus every 5 minutes: if the web UI has stopped (a crash, or End in Task Scheduler) it starts
+# again; while it runs, IgnoreNew makes those extra starts do nothing.
+$webTriggers = @(
+  (New-ScheduledTaskTrigger -AtStartup),
+  (New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 5))
+)
+$webSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew `
+  -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+Register-ScheduledTask -TaskName "VunScan Web" -TaskPath "\VunScan\" -Action $webAction -Trigger $webTriggers `
+  -Principal $principal -Settings $webSettings -Description "VunScan web UI on port $Port. Output: $logs\web.log" -Force | Out-Null
 
-$scanAction = New-ScheduledTaskAction -Execute $venvPy -Argument "-m vunscan scan" -WorkingDirectory $InstallDir
-$scanTriggers = $ScanTimes | ForEach-Object { New-ScheduledTaskTrigger -Daily -At $_ }
-$scanSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 2) -MultipleInstances IgnoreNew `
+$scanAction = New-ScheduledTaskAction -Execute $venvPy -Argument "-m vunscan --log `"$logs\scan.log`" scan" -WorkingDirectory $InstallDir
+$scanTriggers = @($ScanTimes | ForEach-Object { New-ScheduledTaskTrigger -Daily -At $_ })
+$scanSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 4) -MultipleInstances IgnoreNew `
   -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName "VunScan Scan" -TaskPath "\VunScan\" -Action $scanAction -Trigger $scanTriggers `
   -Principal $principal -Settings $scanSettings `
-  -Description "Vulnerability scan. Last Run Result 0x1 = scan failed (see web UI > Scans); 0x2 = another scan was running; 0x3 = email failed." -Force | Out-Null
+  -Description "Vulnerability scan. Last Run Result 0x1 = scan failed (see web UI > Scans); 0x2 = another scan was running; 0x3 = email failed. Output: $logs\scan.log" -Force | Out-Null
 
-# 6. Firewall (domain profile only)
+# 9. Firewall: only the given network profile(s), and only the -AllowFrom addresses when given.
 if (-not $NoFirewall) {
   Get-NetFirewallRule -DisplayName "VunScan Web" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-  New-NetFirewallRule -DisplayName "VunScan Web" -Direction Inbound -Protocol TCP -LocalPort $Port -Profile Domain -Action Allow | Out-Null
+  $rule = @{ DisplayName = "VunScan Web"; Direction = "Inbound"; Protocol = "TCP"; LocalPort = $Port; Action = "Allow"; Profile = $FirewallProfile }
+  if ($AllowFrom) { $rule.RemoteAddress = $AllowFrom }
+  New-NetFirewallRule @rule | Out-Null
+  $current = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | ForEach-Object { "$($_.NetworkCategory)" -replace 'DomainAuthenticated', 'Domain' })
+  if ($current.Count -gt 0 -and -not ($current | Where-Object { $FirewallProfile -contains $_ })) {
+    Write-Host "Note: this server's network is '$($current -join ', ')', but the firewall rule is for '$($FirewallProfile -join ', ')'. Other computers cannot connect until you re-run with -FirewallProfile $($current[0])." -ForegroundColor Yellow
+  }
 }
 
+# 10. Start, and check that it really answers before saying it worked.
 Start-ScheduledTask -TaskPath "\VunScan\" -TaskName "VunScan Web"
-Start-Sleep 4
+$up = $false
+for ($i = 0; $i -lt 90 -and -not $up; $i++) {
+  Start-Sleep 1
+  $tcp = New-Object Net.Sockets.TcpClient
+  try { $up = $tcp.ConnectAsync("127.0.0.1", $Port).Wait(1000) -and $tcp.Connected } catch { $up = $false } finally { $tcp.Dispose() }
+}
+if (-not $up) {
+  Write-Host "The web UI did not start. Last lines of $logs\web.log:" -ForegroundColor Red
+  if (Test-Path "$logs\web.log") { Get-Content "$logs\web.log" -Tail 25 | Write-Host }
+  throw "VunScan Web is not answering on port $Port. Fix the error above (often config.toml), then run: Start-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web'"
+}
+
+$scheme = if ($https) { "https" } else { "http" }
+$cmd = Join-Path $InstallDir "vunscan.cmd"
 Write-Host ""
-Write-Host "Installed. Next steps:" -ForegroundColor Green
-if ($newPassword) { Write-Host "  First sign-in: name 'admin', password $newPassword  (then add people under People, and change it under your name)" -ForegroundColor Yellow }
-Write-Host "  Locked out? On this server, as an administrator:  $InstallDir\vunscan.cmd user reset-password admin" -ForegroundColor Yellow
-Write-Host "  1. Edit $cfg (email relay + recipients, NVD API key, proxy)"
-Write-Host "  2. Check connectivity:   & '$venvPy' -m vunscan check"
-Write-Host "  3. Load inventory:       & '$venvPy' -m vunscan import your-inventory.csv   (or use the web UI)"
-Write-Host "  4. Restart the web task: Restart via Task Scheduler > VunScan > VunScan Web (End, then Run)"
-Write-Host "  5. Open http://$($env:COMPUTERNAME.ToLower()):$Port and click 'Scan now' for the first run"
+Write-Host ($(if ($upgrade) { "Upgraded" } else { "Installed" }) + " and running on port $Port. Next steps:") -ForegroundColor Green
+if ($firstSignIn) { Write-Host "  $firstSignIn   (shown once: note it, then change it under your name)" -ForegroundColor Yellow }
+Write-Host "  Locked out later? In an elevated prompt on this server:  $cmd user reset-password admin" -ForegroundColor Yellow
+Write-Host "  1. Edit $cfg (email relay + recipients, NVD API key, proxy), then restart the web task:"
+Write-Host "       Stop-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web'; Start-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web'"
+Write-Host "  2. Check connectivity:   $cmd check"
+Write-Host "  3. Load inventory:       $cmd import C:\path\to\inventory.xlsx   (or use the web UI)"
+Write-Host "  4. Open $scheme`://$($env:COMPUTERNAME.ToLower()):$Port and click Scan Now for the first run"
+if ($upgrade -and -not $sameFolder) { Write-Host "  Rollback: README > Upgrade and roll back (the previous version is in $InstallDir\previous)." }

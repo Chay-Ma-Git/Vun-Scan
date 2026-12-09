@@ -5,7 +5,7 @@ Passwords are stored as scrypt hashes (Python standard library, no extra package
 - viewer: reads everything, changes nothing except their own password
 
 Lost every password? On the server, as an administrator:
-    python -m vunscan user reset-password <name>
+    C:\VunScan\vunscan.cmd user reset-password <name>     (elsewhere: python -m vunscan ...)
 """
 from __future__ import annotations
 

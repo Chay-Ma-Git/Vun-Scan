@@ -9,9 +9,10 @@ data_dir = "data"                              # SQLite database lives here
 # backup_dir = "data/backups"                  # a consistent copy is written here by the first scan each day
 # backup_keep = 14                             # number of daily copies kept. Copy this folder off the server too.
 secret_key = "CHANGE-ME-to-a-long-random-string"   # 32+ random chars; the installer generates one. Required.
-password = ""                                  # first sign-in: the first start creates the account "admin" with this password.
-# After that, people and passwords are managed on the People page (or `python -m vunscan user ...` on this server),
-# and this line is no longer used. Locked out? On this server:  python -m vunscan user reset-password admin
+# Sign-in accounts live in the database, not in this file. The installer creates "admin" and prints its
+# password once. People and passwords are then managed on the People page, or on this server in an
+# elevated prompt with C:\VunScan\vunscan.cmd user ...  Locked out?  C:\VunScan\vunscan.cmd user reset-password admin
+# password = ""                                # optional: if no account exists yet, the first start creates "admin" with it
 # open_access = true                           # demo / lab only: no accounts, anyone who types a name can change anything
 # HTTPS (recommended): a certificate for this server's name, e.g. from your internal CA (AD CS). Either a .pfx
 # exported with its private key, or PEM files. Then use https:// in base_url. See README > HTTPS.

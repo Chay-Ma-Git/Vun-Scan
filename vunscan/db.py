@@ -145,7 +145,7 @@ CREATE INDEX IF NOT EXISTS idx_history_finding ON history(finding_id);
 -- CVEs newly added to CISA KEV that nobody has been emailed about yet (survives a scan that fails later)
 CREATE TABLE IF NOT EXISTS kev_pending (cve_id TEXT PRIMARY KEY);
 CREATE INDEX IF NOT EXISTS idx_cve_products_cve ON cve_products(cve_id);
--- sign-in accounts (see accounts.py); reset from the server with `python -m vunscan user reset-password`
+-- sign-in accounts (see accounts.py); reset from the server with `vunscan.cmd user reset-password`
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE COLLATE NOCASE,

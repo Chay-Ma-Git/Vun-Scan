@@ -53,7 +53,7 @@ Uploads are limited to 5 MB and 20,000 rows. A workbook is size-checked before i
 ## Command line
 
 ```bash
-python -m vunscan import inventory.xlsx
+C:\VunScan\vunscan.cmd import inventory.xlsx
 ```
 
 This applies the same rules and prints the same notes. If any row has an error, nothing is imported unless you add `--partial`.

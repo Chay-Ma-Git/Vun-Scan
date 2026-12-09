@@ -1,10 +1,13 @@
 """Command line. Examples:
 
-    python -m vunscan serve            # web UI (run as a service)
-    python -m vunscan scan             # one scan; exit code 0 = ok, 1 = failed (for Task Scheduler)
-    python -m vunscan import inv.csv   # bulk-load inventory
-    python -m vunscan test-email       # send a sample digest
-    python -m vunscan user reset-password jdoe   # locked out? run this on the server as an administrator
+    vunscan.cmd serve            # web UI (run as a service)
+    vunscan.cmd scan             # one scan; exit code 0 = ok, 1 = failed (for Task Scheduler)
+    vunscan.cmd import inv.csv   # bulk-load inventory
+    vunscan.cmd test-email       # send a sample digest
+    vunscan.cmd user reset-password jdoe   # locked out? run this on the server in an elevated prompt
+
+On Windows always use C:\VunScan\vunscan.cmd: it runs the installed copy with the installed config
+and database, whatever folder the prompt is in. (Elsewhere: python -m vunscan ...)
 """
 from __future__ import annotations
 
@@ -37,7 +40,8 @@ def main(argv=None) -> int:
     sub.add_parser("check", help="check config, database and connectivity to the feeds")
     sub.add_parser("backup", help="write a consistent copy of the database to the backup folder now")
     us = sub.add_parser("user", help="sign-in accounts: list, add, reset-password, role, disable, enable")
-    us.add_argument("action", choices=["list", "add", "reset-password", "role", "disable", "enable"])
+    us.add_argument("action", choices=["list", "add", "reset-password", "role", "disable", "enable", "init"],
+                    help="init: create the first account 'admin' if there are no accounts (used by the installer)")
     us.add_argument("name", nargs="?", help="account name")
     us.add_argument("--role", choices=["editor", "viewer"], help="for add (default editor) and role")
     us.add_argument("--generate", action="store_true", help="make up a password and print it instead of asking for one")
@@ -234,6 +238,28 @@ def _ask_password(generate: bool) -> str | None:
     return None
 
 
+def _init_admin(cfg, database) -> int:
+    """No accounts yet -> 'admin' (editor). Password: [app] password from an older config.toml, else
+    VUNSCAN_NEW_PASSWORD (the installer's -UiPassword, kept off the command line), else generated.
+    It is printed once and never written to a file."""
+    import os
+    from . import accounts
+    with database.connect() as c:
+        if c.execute("SELECT 1 FROM users").fetchone():
+            print("Accounts already exist: nothing to do.")
+            return 0
+        pw = cfg.password or os.environ.get("VUNSCAN_NEW_PASSWORD") or accounts.generate_password()
+        try:
+            accounts.check_password(pw)
+        except accounts.AccountError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 1
+        accounts.seed(c, pw)
+    source = "the password from config.toml" if cfg.password else "this password"
+    print(f"FIRST SIGN-IN: name admin, {source}: {pw}")
+    return 0
+
+
 def user_command(cfg, database, args) -> int:
     from . import accounts
     # Print where we are working, so nobody resets an account in the wrong copy of VunScan.
@@ -243,12 +269,14 @@ def user_command(cfg, database, args) -> int:
         with database.connect() as c:
             rows = accounts.all_users(c)
         if not rows:
-            print("No accounts yet. Add one:  python -m vunscan user add <name>")
+            print("No accounts yet. Add one:  vunscan.cmd user add <name>")
         for u in rows:
             print(f"  {u['name']:<30} {u['role']:<7} {'on ' if u['active'] else 'off'}  last sign-in {u['last_login'] or 'never'}")
         return 0
+    if args.action == "init":
+        return _init_admin(cfg, database)
     if not args.name:
-        print("ERROR: give the account name, e.g.  python -m vunscan user " + args.action + " jdoe", file=sys.stderr)
+        print("ERROR: give the account name, e.g.  vunscan.cmd user " + args.action + " jdoe", file=sys.stderr)
         return 2
     try:
         with database.connect() as c:
@@ -262,7 +290,7 @@ def user_command(cfg, database, args) -> int:
                 u = accounts.find(c, args.name)
                 if not u:
                     raise accounts.AccountError(f"No account named '{args.name}'. "
-                                                "See them with:  python -m vunscan user list")
+                                                "See them with:  vunscan.cmd user list")
                 pw = _ask_password(args.generate)
                 if pw is None:
                     return 1
