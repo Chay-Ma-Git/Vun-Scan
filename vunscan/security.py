@@ -93,6 +93,39 @@ def check_peer(addr: str, host: str) -> None:
         raise UnsafeURL(f"{host} connected to an internal or reserved address; only public feeds are allowed")
 
 
+def public_only_client(**kw):
+    """An httpx client that can only open connections to public addresses.
+
+    The name is resolved and every address checked *before* the connection opens, and the
+    connection goes to the checked address, so a name that changes its answer between the check
+    and the connection (DNS rebinding) reaches nothing internal. TLS still verifies the
+    certificate against the host name. Not for use with a proxy: there the proxy connects.
+    """
+    import httpcore
+    import httpx
+
+    class _PublicOnly(httpcore.SyncBackend):
+        def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+            try:
+                found = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+            except socket.gaierror:
+                raise UnsafeURL(f"cannot resolve {host}") from None
+            addrs = list(dict.fromkeys(ai[4][0] for ai in found))
+            for a in addrs:
+                check_peer(a, host)
+            err = None
+            for a in addrs:
+                try:
+                    return super().connect_tcp(a.split("%")[0], port, timeout, local_address, socket_options)
+                except httpcore.ConnectError as e:
+                    err = e
+            raise err or httpcore.ConnectError(f"cannot connect to {host}")
+
+    transport = httpx.HTTPTransport(verify=kw.pop("verify", True), trust_env=False)
+    transport._pool._network_backend = _PublicOnly()   # httpx/httpcore are pinned; a test checks this hook
+    return httpx.Client(transport=transport, trust_env=False, **kw)
+
+
 def check_public_https(url: str, *, proxy_configured: bool) -> None:
     """Refuse URLs that would make the server reach into the internal network (SSRF).
 

@@ -18,6 +18,7 @@ jobs:
       - run: "pip install --require-hashes --only-binary=:all: -r requirements.txt"
       - run: pip install pytest pip-audit
       - run: python -m pytest -q
+        env: { VUNSCAN_NET_TESTS: "1" }   # also run the tests that need the internet
       - name: Known vulnerabilities in the pinned packages
         run: pip-audit --strict -r requirements.txt
       - name: SBOM (CycloneDX) of the pinned packages

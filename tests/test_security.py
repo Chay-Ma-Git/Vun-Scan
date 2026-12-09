@@ -133,3 +133,41 @@ def test_connected_address_must_be_public():
         with pytest.raises(UnsafeURL):
             check_peer(bad, "example.org")
 
+
+
+def test_feed_client_refuses_internal_addresses_before_connecting():
+    """DNS rebinding: the address is checked before the connection opens, so nothing is sent."""
+    import http.server
+    import threading
+
+    from vunscan.security import public_only_client
+
+    hits = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        client = public_only_client(timeout=5)
+        assert hasattr(client._transport._pool, "_network_backend")   # the hook this relies on
+        for host in ("127.0.0.1", "localhost"):
+            with pytest.raises(UnsafeURL):
+                client.get(f"http://{host}:{srv.server_port}/secret")
+        assert hits == []          # the internal server never received a request
+    finally:
+        srv.shutdown()
+
+
+@pytest.mark.skipif(not __import__("os").environ.get("VUNSCAN_NET_TESTS"), reason="needs internet (CI sets VUNSCAN_NET_TESTS)")
+def test_feed_client_reaches_a_public_https_feed():
+    from vunscan.security import public_only_client, tls_context
+    r = public_only_client(timeout=30, verify=tls_context()).get("https://www.cisa.gov/")
+    assert r.status_code < 500      # connected by IP, certificate verified against the name

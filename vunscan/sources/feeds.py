@@ -12,7 +12,7 @@ from urllib.request import url2pathname
 import httpx
 
 from ..config import Config
-from ..security import check_peer, check_public_https, tls_context
+from ..security import check_public_https, public_only_client, tls_context
 
 NVD_CVES = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 NVD_CPES = "https://services.nvd.nist.gov/rest/json/cpes/2.0"
@@ -33,6 +33,7 @@ class Feeds:
         self.log = log
         self.offline = Path(cfg.offline_fixtures) if cfg.offline_fixtures else None
         self._client = None
+        self._feed_client = None
         self._last_nvd = 0.0
 
     # ---- http -----------------------------------------------------------
@@ -45,6 +46,17 @@ class Feeds:
             kw["verify"] = tls_context(self.cfg.ca_bundle)
             self._client = httpx.Client(**kw)
         return self._client
+
+    @property
+    def feed_client(self) -> httpx.Client:
+        """For URLs an admin typed in. Without a proxy, connections can only reach public addresses
+        (checked before connecting). With a proxy, the proxy connects; its own rules apply."""
+        if self.cfg.proxy:
+            return self.client
+        if self._feed_client is None:
+            self._feed_client = public_only_client(timeout=60, headers={"User-Agent": UA},
+                                                   verify=tls_context(self.cfg.ca_bundle))
+        return self._feed_client
 
     def _nvd_get(self, url: str, params: dict, attempts: int = 5) -> dict:
         # NVD: 5 requests / 30 s without a key, 50 with one.
@@ -148,12 +160,7 @@ class Feeds:
             raise RuntimeError("offline mode: only file:// feeds can be read")
         for _ in range(5):
             check_public_https(url, proxy_configured=bool(self.cfg.proxy))
-            with self.client.stream("GET", url, follow_redirects=False) as r:
-                if not self.cfg.proxy:   # through a proxy, the peer is the proxy and it resolves the name
-                    ns = r.extensions.get("network_stream")
-                    peer = ns.get_extra_info("server_addr") if ns else None
-                    if peer:
-                        check_peer(peer[0], urlsplit(url).hostname or "")
+            with self.feed_client.stream("GET", url, follow_redirects=False) as r:
                 if r.is_redirect:
                     url = str(r.url.join(r.headers.get("location", "")))
                     continue
