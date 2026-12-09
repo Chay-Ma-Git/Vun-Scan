@@ -7,11 +7,13 @@ If the web service itself is down, the monitor gets no answer at all, which it t
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from . import db as dbm
 
 STALE_HOURS = 26          # scans run at least daily; a day plus slack without success means something stopped
 STUCK_HOURS = 3           # the scan task is killed after 2 hours
+CERT_DAYS = 30            # warn this long before the HTTPS certificate expires
 
 MESSAGES = {
     "database_unavailable": "The database cannot be read.",
@@ -20,10 +22,15 @@ MESSAGES = {
     "scan_overdue": f"No successful scan in the last {STALE_HOURS} hours: check the \"VunScan Scan\" scheduled task.",
     "scan_stuck": f"A scan has been running for more than {STUCK_HOURS} hours.",
     "email_failing": "The last scan worked but its email could not be sent: check the mail relay in Settings.",
+    "backup_missing": f"No database backup in the last {STALE_HOURS} hours: run \"vunscan.cmd backup\" to see why.",
+    "cert_expiring": f"The HTTPS certificate expires within {CERT_DAYS} days: renew it and restart VunScan Web.",
 }
 
 
-def check(database: dbm.Database, now: datetime | None = None) -> dict:
+def check(database: dbm.Database, now: datetime | None = None, backup_dir: Path | None = None,
+          cert_days: int | None = None) -> dict:
+    """backup_dir: where daily backups go (checked once a scan has succeeded); cert_days: days the HTTPS
+    certificate has left, worked out once when the server starts."""
     now = now or datetime.now().astimezone()
     problems: list[str] = []
     last = last_ok = None
@@ -47,6 +54,10 @@ def check(database: dbm.Database, now: datetime | None = None) -> dict:
                 problems.append("email_failing")
             if not last_ok or datetime.fromisoformat(last_ok[0]) < now - timedelta(hours=STALE_HOURS):
                 problems.append("scan_overdue")
+            if backup_dir is not None and last_ok and not _recent_backup(backup_dir, now):
+                problems.append("backup_missing")
+    if cert_days is not None and cert_days < CERT_DAYS:
+        problems.append("cert_expiring")
     return {
         "ok": not problems,
         "problems": problems,
@@ -54,3 +65,11 @@ def check(database: dbm.Database, now: datetime | None = None) -> dict:
         "last_scan": dict(last) if last else None,
         "last_success": last_ok[0] if last_ok else None,
     }
+
+
+def _recent_backup(backup_dir: Path, now: datetime) -> bool:
+    cutoff = (now - timedelta(hours=STALE_HOURS)).timestamp()
+    try:
+        return any(p.stat().st_mtime >= cutoff for p in Path(backup_dir).glob("vunscan-*.db"))
+    except OSError:
+        return False

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
+import ssl
 from urllib.parse import urlsplit, urlunsplit
 
 WEAK_SECRETS = {"", "change-me", "CHANGE-ME-to-a-long-random-string", "demo-only"}
@@ -53,6 +55,30 @@ def redact_url(url: str) -> str:
         return urlunsplit((p.scheme, host, p.path, "", ""))
     except ValueError:
         return "<invalid url>"
+
+
+def tls_context(ca_bundle: str = "") -> ssl.SSLContext:
+    """Certificates trusted for outbound HTTPS and SMTP: the operating system's store (on Windows the
+    certificate store, so a corporate CA pushed by Group Policy just works), Mozilla's list from certifi
+    (a new server may not have downloaded every root yet), and ca_bundle if set. ca_bundle adds to
+    these; it does not replace them."""
+    ctx = ssl.create_default_context()
+    try:
+        import certifi
+        ctx.load_verify_locations(certifi.where())
+    except (ImportError, OSError):
+        pass
+    if ca_bundle:
+        ctx.load_verify_locations(ca_bundle)
+    return ctx
+
+
+_URL_IN_TEXT = re.compile(r"[a-z][a-z0-9+.-]*://[^\s'\"<>]+", re.I)
+
+
+def scrub(text: str) -> str:
+    """Redact every URL inside free text (exception messages) before it is logged, shown or emailed."""
+    return _URL_IN_TEXT.sub(lambda m: redact_url(m.group(0)), str(text))
 
 
 class UnsafeURL(ValueError):

@@ -11,7 +11,7 @@ import traceback
 from datetime import date, datetime, timedelta, timezone
 
 from . import cpe, db as dbm
-from . import health, selfcheck
+from . import health, security, selfcheck
 from .config import Config
 from .security import redact_url
 from .sources import cisco
@@ -93,11 +93,12 @@ class Scanner:
         self.cisco = cisco.OpenVuln(cfg, log=self.log)
 
     def warn(self, msg: str) -> None:
+        msg = security.scrub(msg)
         self.warnings.append(msg)
         self.log(f"WARNING: {msg}")
 
     def log(self, msg: str) -> None:
-        line = f"{datetime.now().strftime('%H:%M:%S')}  {msg}"
+        line = f"{datetime.now().strftime('%H:%M:%S')}  {security.scrub(msg)}"
         self.lines.append(line)
         print(line, flush=True)
 
@@ -349,10 +350,11 @@ class Scanner:
                                      WHERE cp.product_key IN ({q}) AND cves.vuln_status != 'Rejected'
                                      GROUP BY cves.id""", keys).fetchall()
                 wanted: dict[str, tuple[str, list[str], str]] = {}
-                for r in rows:
-                    configs = dbm.loads(r["configurations"])
+                parsed = [(r, dbm.loads(r["configurations"])) for r in rows]
+                known_hw = set().union(*(cpe.hardware_names(cf) for _, cf in parsed)) if parsed else set()
+                for r, configs in parsed:
                     if configs:
-                        res = cpe.evaluate(configs, idents)
+                        res = cpe.evaluate(configs, idents, known_hw)
                         if res.matched:
                             wanted[r["id"]] = (res.confidence, res.criteria, fixed_in(configs, res.criteria))
                     elif any(k.startswith("kw:") for k in (r["pkeys"] or "").split(",")):

@@ -16,7 +16,7 @@ from . import versions
 PART_LABELS = {"o": "OS / firmware", "a": "Application", "h": "Hardware"}
 
 CONFIRMED = "confirmed"            # version is inside an affected range
-PLATFORM_UNVERIFIED = "platform"   # software matches; CVE limits platforms and asset has no hardware ID
+PLATFORM_UNVERIFIED = "platform"   # software matches; CVE limits platform/edition and we cannot check it
 VERSION_UNKNOWN = "version_unknown"  # product matches but asset has no version recorded
 KEYWORD = "keyword"                # NVD has not analysed the CVE yet; matched by keyword
 
@@ -80,6 +80,34 @@ class Identity:
         return cls(bits[0], bits[1], bits[2], ver.strip(), upd.strip())
 
 
+# CPE fields after version/update: edition, language, sw_edition, target_sw, target_hw, other.
+# Assets do not record these, so a criterion that narrows by one of them can be shown but never confirmed.
+_NARROWING = (7, 9, 10, 11, 12)
+
+
+def _wild(v: str) -> bool:
+    return v in ("*", "-", "")
+
+
+def same_product(criterion_product: str, ident: Identity) -> bool:
+    """Hardware names in NVD come long and short (mds_9132t, mds_9132t_32-gbps_multilayer_fabric_switch)."""
+    if criterion_product == ident.product:
+        return True
+    return ident.part == "h" and criterion_product.startswith(ident.product + "_")
+
+
+def hardware_names(configurations: list[dict]) -> set[str]:
+    """Every hardware ``h:vendor:product`` a CVE's configurations mention."""
+    out = set()
+    for cfg in configurations or []:
+        for node in cfg.get("nodes", []):
+            for m in node.get("cpeMatch", []):
+                f = split_cpe(m.get("criteria", ""))
+                if f[2] == "h":
+                    out.add(f"h:{f[3].lower()}:{f[4].lower()}")
+    return out
+
+
 def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", versions.unescape(s).lower())
 
@@ -89,6 +117,15 @@ class MatchResult:
     matched: bool
     confidence: str = CONFIRMED
     criteria: list[str] = field(default_factory=list)
+
+
+def _update_check(upd: str, ident: Identity) -> str:
+    """'ok', 'unknown' or 'no' for the update field of a criterion."""
+    if _wild(upd):
+        return "ok"
+    if not ident.update:
+        return "unknown"  # NVD lists specific updates; we don't know which one we run
+    return "ok" if _norm(upd) == _norm(ident.update) else "no"
 
 
 def _criterion_hits(m: dict, identities: list[Identity]) -> tuple[bool, bool, Identity | None]:
@@ -103,28 +140,26 @@ def _criterion_hits(m: dict, identities: list[Identity]) -> tuple[bool, bool, Id
     }
     has_range = any(rng.values())
     for ident in identities:
-        if part not in ("*", ident.part) or vendor != ident.vendor or product != ident.product:
+        if part not in ("*", ident.part) or vendor != ident.vendor or not same_product(product, ident):
             continue
         if ident.part == "h" and not has_range:
             return True, False, ident
         if has_range:
             if not ident.version:
                 return True, True, ident
-            if versions.in_range(ident.version, **rng):
-                return True, False, ident
-            continue
-        if ver in ("*", "-", ""):
-            return True, False, ident
-        if not ident.version:
-            return True, True, ident
-        if not versions.equal(ver, ident.version):
-            continue
-        if upd not in ("*", "-", ""):
-            if not ident.update:
-                return True, True, ident  # NVD lists specific updates; we don't know which one we run
-            if _norm(upd) != _norm(ident.update):
+            if not versions.in_range(ident.version, **rng):
                 continue
-        return True, False, ident
+        elif not _wild(ver):
+            if not ident.version:
+                return True, True, ident
+            if not versions.equal(ver, ident.version):
+                continue
+        else:
+            return True, False, ident  # any version of the product
+        upd_state = _update_check(upd, ident)
+        if upd_state == "no":
+            continue
+        return True, upd_state == "unknown", ident
     return False, False, None
 
 
@@ -152,9 +187,26 @@ def _is_platform_node(node: dict) -> bool:
     return bool(matches) and all(not m.get("vulnerable", True) for m in matches)
 
 
-def evaluate(configurations: list[dict], identities: list[Identity]) -> MatchResult:
-    """Decide whether a CVE's configurations apply to an asset's identities."""
-    has_hw = any(i.part == "h" for i in identities)
+def _narrowed(criteria: list[str]) -> bool:
+    return any(not _wild(split_cpe(c)[i]) for c in criteria for i in _NARROWING)
+
+
+def _platform_vendors(nodes) -> set[str]:
+    return {split_cpe(m.get("criteria", ""))[3].lower() for n in nodes for m in n[0].get("cpeMatch", [])}
+
+
+def evaluate(configurations: list[dict], identities: list[Identity],
+             known_hardware: set[str] | None = None) -> MatchResult:
+    """Decide whether a CVE's configurations apply to an asset's identities.
+
+    Missing information never rules a CVE out. A CVE that lists platforms is only excluded when
+    the asset's hardware is known, NVD uses that hardware name elsewhere (``known_hardware``: the
+    hardware names seen across the asset's candidate CVEs), and the CVE lists platforms of the
+    same vendor. Otherwise the finding is kept as "Platform unverified".
+    """
+    hw = [i for i in identities if i.part == "h"]
+    if known_hardware is not None:
+        hw = [i for i in hw if any(k == i.key or k.startswith(i.key + "_") for k in known_hardware)]
     best: MatchResult | None = None
     for cfg in configurations or []:
         nodes = cfg.get("nodes", [])
@@ -171,7 +223,7 @@ def evaluate(configurations: list[dict], identities: list[Identity]) -> MatchRes
                 continue
             if pf_ok:
                 conf = VERSION_UNKNOWN if unknown else CONFIRMED
-            elif has_hw:
+            elif hw and {i.vendor for i in hw} & _platform_vendors(pf_nodes):
                 continue  # asset hardware is known and is not one of the listed platforms
             else:
                 conf = PLATFORM_UNVERIFIED
@@ -179,6 +231,8 @@ def evaluate(configurations: list[dict], identities: list[Identity]) -> MatchRes
             if not any(ok for _, ok, _, _ in evaluated) or not hits:
                 continue
             conf = VERSION_UNKNOWN if unknown else CONFIRMED
+        if conf == CONFIRMED and _narrowed(hits):
+            conf = PLATFORM_UNVERIFIED  # criterion names an edition / target platform we do not record
         res = MatchResult(True, conf, sorted(set(hits)))
         if best is None or CONFIDENCE_RANK[conf] < CONFIDENCE_RANK[best.confidence]:
             best = res

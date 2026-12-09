@@ -6,6 +6,8 @@ folder that the caller deletes as soon as the server has loaded it.
 """
 from __future__ import annotations
 
+import secrets
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -34,8 +36,11 @@ def files(cert: str, key: str, password: str, tmp: str) -> dict:
         out_cert, out_key = Path(tmp) / "cert.pem", Path(tmp) / "key.pem"
         pem = serialization.Encoding.PEM
         out_cert.write_bytes(b"".join(c.public_bytes(pem) for c in [leaf, *(chain or [])]))
-        out_key.write_bytes(pkey.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
-        return {"ssl_certfile": str(out_cert), "ssl_keyfile": str(out_key)}
+        # The key never touches the disk unencrypted: it is sealed with a one-time password kept in memory.
+        once = secrets.token_urlsafe(32)
+        out_key.write_bytes(pkey.private_bytes(pem, serialization.PrivateFormat.PKCS8,
+                                               serialization.BestAvailableEncryption(once.encode())))
+        return {"ssl_certfile": str(out_cert), "ssl_keyfile": str(out_key), "ssl_keyfile_password": once}
     if not key:
         raise TLSError("a PEM certificate needs tls_key (the private key file) as well")
     if not Path(key).is_file():
@@ -44,3 +49,23 @@ def files(cert: str, key: str, password: str, tmp: str) -> dict:
     if password:
         out["ssl_keyfile_password"] = password
     return out
+
+
+def expires(cert: str, password: str = "") -> datetime | None:
+    """When the server certificate stops being valid (UTC), or None if it cannot be read."""
+    try:
+        from cryptography import x509
+        data = Path(cert).read_bytes()
+        if Path(cert).suffix.lower() in (".pfx", ".p12"):
+            from cryptography.hazmat.primitives.serialization import pkcs12
+            leaf = pkcs12.load_key_and_certificates(data, password.encode() if password else None)[1]
+        else:
+            leaf = x509.load_pem_x509_certificate(data)
+        return leaf.not_valid_after_utc if leaf else None
+    except Exception:  # noqa: BLE001 - informational only
+        return None
+
+
+def days_left(cert: str, password: str = "") -> int | None:
+    until = expires(cert, password)
+    return None if until is None else (until - datetime.now(timezone.utc)).days

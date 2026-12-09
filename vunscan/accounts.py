@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import re
 import secrets
+import threading
 
 from . import db as dbm
 
@@ -21,9 +22,14 @@ ROLES = {"editor": "Editor", "viewer": "Viewer"}
 MIN_PASSWORD = 10
 # A username/login id: letters or digits, then letters, digits, dot, underscore or hyphen; no spaces.
 # \w matches any language's letters and digits, so jürgen or zoë work; 1-32 characters.
-NAME_RE = re.compile(r"^\w[\w.-]{0,31}$")
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$")   # ASCII only: no look-alike letters
 # scrypt cost: ~50 ms and 16 MB per check on a server; enough to make guessing a stolen hash slow.
-N, R, P = 2 ** 14, 8, 1
+# OWASP's scrypt baseline (N=2^17, r=8, p=1): about 0.35 s and 128 MB per check. Older, weaker hashes
+# are replaced at the next successful sign-in. At most two checks run at once, so a burst of sign-in
+# attempts cannot exhaust the server's memory.
+N, R, P = 2 ** 17, 8, 1
+_MAXMEM = 256 * 1024 * 1024
+_HASHING = threading.BoundedSemaphore(2)
 
 
 class AccountError(ValueError):
@@ -32,7 +38,8 @@ class AccountError(ValueError):
 
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
-    h = hashlib.scrypt(password.encode(), salt=salt, n=N, r=R, p=P, dklen=32)
+    with _HASHING:
+        h = hashlib.scrypt(password.encode(), salt=salt, n=N, r=R, p=P, dklen=32, maxmem=_MAXMEM)
     b = lambda x: base64.b64encode(x).decode()
     return f"scrypt${N}${R}${P}${b(salt)}${b(h)}"
 
@@ -43,11 +50,18 @@ def verify_password(password: str, stored: str) -> bool:
         if kind != "scrypt":
             return False
         want = base64.b64decode(h)
-        got = hashlib.scrypt(password.encode(), salt=base64.b64decode(salt), n=int(n), r=int(r), p=int(p),
-                             dklen=len(want), maxmem=64 * 1024 * 1024)
+        if not (2 ** 10 <= int(n) <= N and int(r) <= R and int(p) <= P):
+            return False   # never let a stored value make us burn more memory than our own settings
+        with _HASHING:
+            got = hashlib.scrypt(password.encode(), salt=base64.b64decode(salt), n=int(n), r=int(r), p=int(p),
+                                 dklen=len(want), maxmem=_MAXMEM)
     except (ValueError, TypeError):
         return False
     return hmac.compare_digest(got, want)
+
+
+def needs_rehash(stored: str) -> bool:
+    return not stored.startswith(f"scrypt${N}${R}${P}$")
 
 
 # A real hash to check against when the name is unknown, so a wrong name takes as long as a wrong password.
@@ -57,7 +71,7 @@ _DUMMY = hash_password(secrets.token_hex(8))
 def check_name(name: str) -> str:
     name = (name or "").strip()
     if not NAME_RE.match(name):
-        raise AccountError("A username is 1-32 characters: letters, digits, . _ or - (no spaces), starting with a letter or digit")
+        raise AccountError("A username is 1-32 characters: A-Z, 0-9, . _ or - (no spaces), starting with a letter or digit")
     return name
 
 
@@ -85,8 +99,11 @@ def authenticate(conn, name: str, password: str):
     ok = verify_password(password, u["pw_hash"] if u else _DUMMY)
     if not (u and ok and u["active"]):
         return None
+    if needs_rehash(u["pw_hash"]):
+        # Same password, stronger hash. (Other browsers signed in with the old hash sign in again once.)
+        conn.execute("UPDATE users SET pw_hash=? WHERE id=?", (hash_password(password), u["id"]))
     conn.execute("UPDATE users SET last_login=? WHERE id=?", (dbm.now(), u["id"]))
-    return u
+    return find(conn, u["name"])
 
 
 def add(conn, name: str, password: str, role: str = "editor"):

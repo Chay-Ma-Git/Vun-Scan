@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import smtplib
-import ssl
 from datetime import datetime
 from email.message import EmailMessage
 from pathlib import Path
@@ -12,7 +11,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from . import cpe, db as dbm
 from .config import Config
 from .scanner import severity_ok
-from .security import safe_url
+from .security import safe_url, tls_context
 from .statuses import OPEN, SEV_RANK
 
 _env = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"),
@@ -101,7 +100,7 @@ def send(cfg: Config, subject: str, html: str, text: str, to: list[str] | None =
     msg["To"] = ", ".join(to)
     msg.set_content(text)
     msg.add_alternative(html, subtype="html")
-    ctx = ssl.create_default_context(cafile=cfg.ca_bundle or None)
+    ctx = tls_context(cfg.ca_bundle)
     if cfg.smtp_ssl:
         server = smtplib.SMTP_SSL(cfg.smtp_host, cfg.smtp_port, context=ctx, timeout=60)
     else:
@@ -110,6 +109,9 @@ def send(cfg: Config, subject: str, html: str, text: str, to: list[str] | None =
         if cfg.smtp_starttls and not cfg.smtp_ssl:
             server.starttls(context=ctx)
         if cfg.smtp_user:
+            if not (cfg.smtp_ssl or cfg.smtp_starttls):
+                raise RuntimeError("Refusing to send the SMTP password unencrypted: turn on starttls (or ssl), "
+                                   "or remove smtp_user for a relay that needs no sign-in")
             server.login(cfg.smtp_user, cfg.smtp_password)
         server.send_message(msg)
 

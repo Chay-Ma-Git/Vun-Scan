@@ -19,7 +19,7 @@
 <section class="card">{% if feeds %}<div class="table-wrap"><table class="data">
   <thead><tr><th>Feed</th><th class="p2">Vendor Filter</th><th class="p1">Items</th><th class="p1">Matched</th><th>Last Read</th><th></th></tr></thead><tbody>
   {% for f in feeds %}<tr{% if not f.enabled %} class="is-dim"{% endif %}>
-    <td><div class="cell-title">{{ f.name }}</div><div class="cell-sub mono mid">{{ f.url }}</div></td>
+    <td><div class="cell-title">{{ f.name }}</div><div class="cell-sub mono mid">{{ f.url|redact_url }}</div></td>
     <td class="mono small p2">{{ f.vendor or 'any' }}</td><td class="mono p1">{{ f.n }}</td><td class="mono p1">{{ f.hits }}</td>
     <td class="small">{% if f.last_error %}<span class="badge bad" title="{{ f.last_error }}">error</span>{% elif f.last_ok %}<span class="status-dot"></span>{{ f.last_ok|ago }}{% else %}<span class="faint">next scan</span>{% endif %}</td>
     <td class="right nowrap">{% if can_edit %}<button class="btn sm" data-action="toggle" data-url="/api/feeds/{{ f.id }}/toggle">{{ 'Pause' if f.enabled else 'Resume' }}</button> <button class="btn sm danger" data-action="delete" data-url="/api/feeds/{{ f.id }}">Delete</button>{% endif %}</td>

@@ -24,6 +24,8 @@ def scan(database, status, started_hours_ago=1, finished=True):
 def setup(tmp_path):
     cfg = Config(data_dir=tmp_path, secret_key="x" * 40, password="pw")
     client = TestClient(create_app(cfg))              # no login: monitors don't have one
+    (tmp_path / "backups").mkdir()
+    (tmp_path / "backups" / "vunscan-20990101-063000.db").write_bytes(b"")   # a fresh daily backup
     return dbm.Database(cfg.db_path), client
 
 
@@ -65,3 +67,14 @@ def test_sidebar_shows_the_same_problem(setup):
     client.post("/login", data={"name": "admin", "password": "pw"}, headers={"origin": "http://testserver"})
     page = client.get("/").text
     assert "Email failing" in page and "Email is not being sent" in page
+
+
+def test_missing_backup_and_expiring_certificate_are_reported(tmp_path):
+    database = dbm.Database(tmp_path / "vunscan.db")
+    scan(database, "ok", 2)
+    h = health.check(database, backup_dir=tmp_path / "backups", cert_days=200)
+    assert h["problems"] == ["backup_missing"]
+    (tmp_path / "backups").mkdir()
+    (tmp_path / "backups" / "vunscan-20990101-063000.db").write_bytes(b"")
+    assert health.check(database, backup_dir=tmp_path / "backups", cert_days=200)["ok"]
+    assert health.check(database, backup_dir=tmp_path / "backups", cert_days=12)["problems"] == ["cert_expiring"]

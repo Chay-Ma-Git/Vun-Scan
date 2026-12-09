@@ -60,7 +60,10 @@ class Config:
 
     @property
     def backup_path(self) -> Path:
-        return Path(self.backup_dir) if self.backup_dir else Path(self.data_dir) / "backups"
+        if not self.backup_dir:
+            return Path(self.data_dir) / "backups"
+        p = Path(self.backup_dir)
+        return p if p.is_absolute() else ROOT / p   # relative to the install folder, not the current directory
 
 
 def load(path: str | os.PathLike | None = None) -> Config:

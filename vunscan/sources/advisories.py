@@ -6,8 +6,12 @@ import html
 import json
 import re
 
-from ..security import safe_url
 import xml.etree.ElementTree as ET
+
+import defusedxml.ElementTree as DET
+from defusedxml import DefusedXmlException
+
+from ..security import safe_url
 
 from .. import db as dbm
 
@@ -30,10 +34,11 @@ def _text(el, *names) -> str:
 def parse(xml_bytes: bytes) -> list[dict]:
     if len(xml_bytes) > MAX_BYTES:
         raise ValueError("feed is larger than 8 MB")
-    low = xml_bytes.lower()
-    if b"<!entity" in low or b"<!doctype" in low:
-        raise ValueError("feed contains a DOCTYPE/entity declaration; refusing to parse")
-    root = ET.fromstring(xml_bytes)
+    try:
+        # defusedxml refuses DTDs, entities and external references in any encoding (UTF-16 included).
+        root = DET.fromstring(xml_bytes, forbid_dtd=True)
+    except (DefusedXmlException, ET.ParseError) as e:
+        raise ValueError(f"not a readable RSS or Atom feed ({type(e).__name__})") from None
     atom = "{http://www.w3.org/2005/Atom}"
     items = root.findall(".//item") or root.findall(f".//{atom}entry")
     if not items and root.tag not in ("rss", f"{atom}feed") and not root.tag.endswith("RDF"):

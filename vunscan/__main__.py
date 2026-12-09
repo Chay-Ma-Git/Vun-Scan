@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -22,6 +23,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="vunscan", description="Inventory-driven vulnerability watch")
     ap.add_argument("--config", help="path to config.toml")
     ap.add_argument("--version", action="version", version=__version__)
+    ap.add_argument("--log", metavar="FILE", help="also append everything printed to FILE (the scheduled tasks use "
+                                                  "logs\\web.log and logs\\scan.log)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("serve", help="run the web UI")
     sc = sub.add_parser("scan", help="run one scan now")
@@ -39,6 +42,8 @@ def main(argv=None) -> int:
     us.add_argument("--role", choices=["editor", "viewer"], help="for add (default editor) and role")
     us.add_argument("--generate", action="store_true", help="make up a password and print it instead of asking for one")
     args = ap.parse_args(argv)
+    if args.log:
+        _log_to(args.log)
     cfg = load(args.config)
     database = dbm.Database(cfg.db_path)
 
@@ -142,15 +147,62 @@ def main(argv=None) -> int:
     return 0
 
 
+class _Tee:
+    """Writes to the console and to a log file. Task Scheduler throws a task's output away, so
+    without this a service that cannot start leaves no message anywhere."""
+
+    def __init__(self, stream, file):
+        self.stream, self.file = stream, file
+
+    def write(self, text):
+        if self.stream:
+            try:
+                self.stream.write(text)
+            except (OSError, ValueError):
+                pass
+        self.file.write(text)
+        self.file.flush()
+        return len(text)
+
+    def flush(self):
+        if self.stream:
+            try:
+                self.stream.flush()
+            except (OSError, ValueError):
+                pass
+
+    def isatty(self):
+        return False
+
+
+def _log_to(path: str, keep_bytes: int = 5 * 1024 * 1024) -> None:
+    from datetime import datetime
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if p.exists() and p.stat().st_size > keep_bytes:    # keep the log small: one older copy
+        p.replace(p.with_suffix(p.suffix + ".1"))
+    f = open(p, "a", encoding="utf-8", errors="replace")   # noqa: SIM115 - lives as long as the process
+    f.write(f"\n===== {datetime.now():%Y-%m-%d %H:%M:%S}  vunscan {' '.join(sys.argv[1:])} =====\n")
+    sys.stdout, sys.stderr = _Tee(sys.stdout, f), _Tee(sys.stderr, f)
+
+
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
 def serve(cfg) -> int:
     import uvicorn
     from .web import create_app
+    if cfg.open_access and cfg.host not in LOOPBACK:
+        raise SystemExit("open_access (demo mode, no passwords) only works with host = \"127.0.0.1\". "
+                         "Turn it off in config.toml to serve the network.")
     app = create_app(cfg)
     kw = {"host": cfg.host, "port": cfg.port, "log_level": "info", "server_header": False}
     if not cfg.tls_cert:
         uvicorn.run(app, **kw)
         return 0
     from . import tls
+    for old in Path(cfg.data_dir).glob("tls-*"):   # left behind if the server was killed while starting
+        shutil.rmtree(old, ignore_errors=True)
     with tempfile.TemporaryDirectory(dir=cfg.data_dir, prefix="tls-") as tmp:
         try:
             kw.update(tls.files(cfg.tls_cert, cfg.tls_key, cfg.tls_password, tmp))
@@ -158,8 +210,10 @@ def serve(cfg) -> int:
             raise SystemExit(f"config.toml [app] tls_cert: {e}") from e
         config = uvicorn.Config(app, **kw)
         config.load()   # reads the key into memory...
-    # ...so the temporary PEM copy of a .pfx key is already deleted while the server runs.
-    print(f"HTTPS on port {cfg.port} with {cfg.tls_cert}", flush=True)
+    # ...so the temporary (encrypted) PEM copy of a .pfx key is already deleted while the server runs.
+    until = tls.expires(cfg.tls_cert, cfg.tls_password)
+    print(f"HTTPS on port {cfg.port} with {cfg.tls_cert}" + (f", valid until {until:%Y-%m-%d}" if until else ""),
+          flush=True)
     uvicorn.Server(config).run()
     return 0
 

@@ -464,6 +464,8 @@ def workbook(rows: list[dict], examples: bool) -> bytes:
     for i, col in enumerate(COLUMNS, start=1):
         letter = get_column_letter(i)
         for (cell,) in ws.iter_rows(min_row=2, max_row=last, min_col=i, max_col=i):
+            if isinstance(cell.value, str) and cell.value.startswith("="):
+                cell.data_type = "s"                          # text, never a live formula (=HYPERLINK, =WEBSERVICE)
             if col in TEXT_COLUMNS or col in ("identifiers", "keywords", "name", "notes", "location", "owner"):
                 cell.number_format = "@"                      # Text: Excel keeps 8.0 as "8.0"
             elif col in ("warranty_end", "eol_date"):

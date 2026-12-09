@@ -24,7 +24,7 @@ from fastapi.templating import Jinja2Templates
 from . import __version__, accounts, branding, catalog, cpe, db as dbm, health as healthmod, importer, notifier, presets, selfcheck
 from .config import Config, load
 from .scanner import Scanner, ScanError, asset_identities
-from .security import SECURITY_HEADERS, WEAK_SECRETS, UnsafeURL, csv_cell, redact_url, safe_next, safe_url
+from .security import SECURITY_HEADERS, WEAK_SECRETS, UnsafeURL, csv_cell, redact_url, safe_next, safe_url, scrub
 from .sources.feeds import Feeds
 from .statuses import CATEGORIES, HANDLED, OPEN, SEV_RANK, SEVERITIES, STATUSES
 
@@ -43,11 +43,25 @@ class LoginThrottle:
     def __init__(self, now=time.monotonic):
         self.now = now
         self.fails: dict[str, list[float]] = {}
+        self.lock = threading.Lock()
 
     def _recent(self, key: str) -> list[float]:
         cutoff = self.now() - LOGIN_WINDOW
-        self.fails[key] = [t for t in self.fails.get(key, []) if t > cutoff]
-        return self.fails[key]
+        kept = [t for t in self.fails.get(key, []) if t > cutoff]
+        if kept:
+            self.fails[key] = kept
+        else:
+            self.fails.pop(key, None)
+        return kept
+
+    def attempt(self, client: str) -> int:
+        """Check and count one try in a single step, so parallel requests cannot all slip past the limit.
+        Returns seconds to wait (0 = go ahead; the try is already counted as a failure until it succeeds)."""
+        with self.lock:
+            wait = self.wait(client)
+            if not wait:
+                self.failed(client)
+            return wait
 
     def wait(self, client: str) -> int:
         """Seconds until this client may try again (0 = now). When many addresses are guessing at once
@@ -62,10 +76,13 @@ class LoginThrottle:
 
     def failed(self, client: str) -> None:
         for key in (client, "*"):
-            self._recent(key).append(self.now())
+            self.fails[key] = [*self._recent(key), self.now()]
 
     def succeeded(self, client: str) -> None:
-        self.fails.pop(client, None)
+        with self.lock:
+            self.fails.pop(client, None)
+            if self.fails.get("*"):
+                self.fails["*"].pop()   # the try counted in attempt() was not a wrong password
 
 
 
@@ -154,6 +171,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return u["name"], u["role"]
 
     throttle = LoginThrottle()
+    cert_until = None
+    if cfg.tls_cert:
+        from . import tls
+        cert_until = tls.expires(cfg.tls_cert, cfg.tls_password)   # read once; the server runs for months
+
+    def health():
+        days = (cert_until - datetime.now(timezone.utc)).days if cert_until else None
+        return healthmod.check(database, backup_dir=cfg.backup_path, cert_days=days)
 
     def set_session(resp, uid: str, pw_hash: str):
         resp.set_cookie(COOKIE, sign(uid, pw_hash), httponly=True, samesite="lax", max_age=SESSION_SECONDS,
@@ -164,6 +189,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     trusted = {(urlsplit(o).netloc or o.split("/")[0]).lower() for o in [cfg.base_url, *cfg.trusted_origins] if o}
     trusted.discard("")
     VIEWER_MAY_POST = {"/logout", "/account/password"}
+
 
     @app.middleware("http")
     async def require_login(request: Request, call_next):
@@ -181,6 +207,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 return JSONResponse({"error": "not signed in"}, status_code=401)
             return RedirectResponse("/login?" + urlencode({"next": str(request.url.path)}), status_code=303)
         request.state.user, request.state.role = who
+        if cfg.open_access and path.startswith("/people"):
+            # Demo mode: anyone is an editor, so nobody may create real accounts that outlive the demo.
+            return PlainTextResponse("Demo mode has no accounts: turn open_access off to manage people", status_code=403)
         if who[1] != "editor" and request.method not in ("GET", "HEAD", "OPTIONS") and path not in VIEWER_MAY_POST:
             msg = "Your account can view VunScan but not change it. Ask an editor."
             if path.startswith("/api/"):
@@ -195,10 +224,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             if k == "Cache-Control" and request.url.path.startswith("/static"):
                 continue
             resp.headers.setdefault(k, v)
+        if cfg.tls_cert:
+            resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         return resp
 
     def render(request: Request, name: str, **ctx):
-        h = healthmod.check(database)
+        h = health()
         last = h["last_scan"]
         stale = "scan_overdue" in h["problems"]
         with database.connect() as c:
@@ -214,14 +245,19 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     def healthz():
         """For Site24x7 (or any monitor): 200 + VUNSCAN_OK when scans and email work, 503 + problem codes otherwise.
         No login needed; it reveals only problem codes and the last successful scan time."""
-        h = healthmod.check(database)
+        h = health()
         body = {"status": "VUNSCAN_OK" if h["ok"] else "VUNSCAN_PROBLEM", "problems": h["problems"],
                 "last_success": h["last_success"], "version": __version__}
         return JSONResponse(body, status_code=200 if h["ok"] else 503, headers={"Cache-Control": "no-store"})
 
     @app.get("/login", response_class=HTMLResponse)
-    def login_page(request: Request, next: str = "/", error: str = "", name: str = ""):
-        return tpl.TemplateResponse(request, "login.html", {"next": safe_next(next), "error": error, "name": name[:60],
+    def login_page(request: Request, next: str = "/", error: str = "", name: str = "", minutes: int = 15):
+        # Only fixed messages: the page never shows text taken from the address bar.
+        minutes = max(1, min(minutes, 15))
+        message = {"empty": "Enter your username", "wrong": "Wrong name or password",
+                   "wait": f"Too many wrong passwords. Try again in {minutes} minute{'s' if minutes != 1 else ''}."
+                   }.get(error, "")
+        return tpl.TemplateResponse(request, "login.html", {"next": safe_next(next), "error": message, "name": name[:60],
                                                             "need_password": not cfg.open_access})
 
     @app.post("/login")
@@ -229,21 +265,19 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         name = name.strip()[:60].replace("|", "")
         back = {"next": next, "name": name}
         if not name:
-            return RedirectResponse("/login?" + urlencode({"error": "Enter your username", **back}), status_code=303)
+            return RedirectResponse("/login?" + urlencode({"error": "empty", **back}), status_code=303)
         resp = RedirectResponse(safe_next(next), status_code=303)
         if cfg.open_access:   # demo / lab: no accounts, a typed name only
             return set_session(resp, "~" + name, "")
         client = request.client.host if request.client else "?"
-        wait = throttle.wait(client)
+        wait = throttle.attempt(client)
         if wait:
-            minutes = max(1, round(wait / 60))
-            return RedirectResponse("/login?" + urlencode({"error": f"Too many wrong passwords. Try again in {minutes} "
-                                                           f"minute{'s' if minutes != 1 else ''}.", **back}), status_code=303)
+            return RedirectResponse("/login?" + urlencode({"error": "wait", "minutes": max(1, round(wait / 60)), **back}),
+                                    status_code=303)
         with database.connect() as c:
             u = accounts.authenticate(c, name, password)
         if not u:
-            throttle.failed(client)
-            return RedirectResponse("/login?" + urlencode({"error": "Wrong name or password", **back}), status_code=303)
+            return RedirectResponse("/login?" + urlencode({"error": "wrong", **back}), status_code=303)
         throttle.succeeded(client)
         return set_session(resp, str(u["id"]), u["pw_hash"])
 
@@ -270,9 +304,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             return RedirectResponse("/account?" + urlencode({"error": msg}), status_code=303)
         if cfg.open_access:
             return fail("Demo mode has no passwords")
+        key = "pw:" + request.state.user.lower()
+        if throttle.attempt(key):
+            return fail("Too many wrong passwords. Wait 15 minutes and try again")
         with database.connect() as c:
             if not accounts.authenticate(c, request.state.user, current):
                 return fail("Your current password is not right")
+            throttle.succeeded(key)
             if new != confirm:
                 return fail("The two new passwords are different")
             try:
@@ -824,7 +862,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             subject, html, text = notifier.render_digest(cfg, database, ids)
             notifier.send(cfg, "[TEST] " + subject, html, text)
         except Exception as e:  # noqa: BLE001
-            return RedirectResponse("/settings?" + urlencode({"error": str(e)}), status_code=303)
+            return RedirectResponse("/settings?" + urlencode({"error": scrub(e)[:300]}), status_code=303)
         return RedirectResponse("/settings?sent=1", status_code=303)
 
     @app.get("/email/preview", response_class=HTMLResponse)
@@ -841,11 +879,17 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return HTMLResponse(notifier.render_digest(cfg, database, ids, {"scan_id": 0})[1], headers=csp)
 
     @app.get("/api/cpe-search")
-    def cpe_search(q: str):
+    def cpe_search(request: Request, q: str):
+        # Editors only: each call spends the organisation's NVD quota.
+        if request.state.role != "editor":
+            return JSONResponse({"error": "Only editors can search NVD"}, status_code=403)
+        q = q.strip()[:100]
+        if len(q) < 2:
+            return {"results": []}
         try:
-            return {"results": Feeds(cfg).search_cpe(q)}
+            return {"results": Feeds(cfg).search_cpe(q, interactive=True)}
         except Exception as e:  # noqa: BLE001
-            return JSONResponse({"error": f"NVD lookup failed: {e}"}, status_code=502)
+            return JSONResponse({"error": f"NVD lookup failed: {scrub(e)}"}, status_code=502)
 
     return app
 

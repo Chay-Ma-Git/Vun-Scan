@@ -32,7 +32,7 @@ def env(tmp_path):
     return cfg, dbm.Database(cfg.db_path)
 
 
-def _client(cfg, name="Jürgen"):
+def _client(cfg, name="juergen"):
     c = TestClient(create_app(cfg))   # the first start creates 'admin' with cfg.password
     if name != "admin":
         from vunscan import accounts

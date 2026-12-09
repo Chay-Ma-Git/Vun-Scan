@@ -15,6 +15,7 @@ import time
 import httpx
 
 from ..config import Config
+from ..security import tls_context
 from .feeds import UA
 
 TOKEN_URL = "https://id.cisco.com/oauth2/default/v1/token"
@@ -120,8 +121,7 @@ class OpenVuln:
             kw = {"timeout": 60, "headers": {"User-Agent": UA}}
             if self.cfg.proxy:
                 kw["proxy"] = self.cfg.proxy
-            if self.cfg.ca_bundle:
-                kw["verify"] = self.cfg.ca_bundle
+            kw["verify"] = tls_context(self.cfg.ca_bundle)
             self._client = httpx.Client(**kw)
         return self._client
 
@@ -134,10 +134,10 @@ class OpenVuln:
     def token(self) -> str:
         if self._token and time.monotonic() < self._token_until:
             return self._token
-        r = self.client.post(TOKEN_URL, params={"client_id": self.cfg.cisco_client_id,
-                                                "client_secret": self.cfg.cisco_client_secret},
-                             data={"grant_type": "client_credentials"},
-                             headers={"Content-Type": "application/x-www-form-urlencoded"})
+        # Credentials go in the form body, never the URL: URLs end up in error text, logs and proxies.
+        r = self.client.post(TOKEN_URL, data={"grant_type": "client_credentials",
+                                              "client_id": self.cfg.cisco_client_id,
+                                              "client_secret": self.cfg.cisco_client_secret})
         if r.status_code in (400, 401, 403):
             raise CiscoError(f"Cisco refused the API credentials (HTTP {r.status_code}); check cisco_client_id/secret", final=True)
         r.raise_for_status()

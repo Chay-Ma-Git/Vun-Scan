@@ -97,9 +97,18 @@ def test_session_expires_on_the_server(tmp_path, client, monkeypatch):
 def test_password_guessing_is_throttled(client):
     for _ in range(5):
         r = client.post("/login", data={"name": "x", "password": "nope"}, headers=O, follow_redirects=False)
-        assert "Wrong" in r.headers["location"]
+        assert "error=wrong" in r.headers["location"]
     r = client.post("/login", data={"name": "x", "password": "pw"}, headers=O, follow_redirects=False)
-    assert "Too+many" in r.headers["location"]          # even the right password waits
+    assert "error=wait" in r.headers["location"]          # even the right password waits
+
+
+def test_parallel_guesses_cannot_slip_past_the_limit():
+    from concurrent.futures import ThreadPoolExecutor
+    from vunscan.web import LOGIN_MAX_PER_CLIENT, LoginThrottle
+    th = LoginThrottle()
+    with ThreadPoolExecutor(40) as pool:
+        waits = list(pool.map(lambda _: th.attempt("10.0.0.5"), range(40)))
+    assert waits.count(0) == LOGIN_MAX_PER_CLIENT        # only 5 of 40 simultaneous tries get through
 
 
 def test_throttle_total_limit_spares_clients_that_did_not_fail():

@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 
 from ..config import Config
-from ..security import check_public_https
+from ..security import check_public_https, tls_context
 
 NVD_CVES = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 NVD_CPES = "https://services.nvd.nist.gov/rest/json/cpes/2.0"
@@ -40,16 +40,16 @@ class Feeds:
             kw = {"timeout": 60, "headers": {"User-Agent": UA}, "follow_redirects": True}
             if self.cfg.proxy:
                 kw["proxy"] = self.cfg.proxy
-            if self.cfg.ca_bundle:
-                kw["verify"] = self.cfg.ca_bundle
+            kw["verify"] = tls_context(self.cfg.ca_bundle)
             self._client = httpx.Client(**kw)
         return self._client
 
-    def _nvd_get(self, url: str, params: dict) -> dict:
+    def _nvd_get(self, url: str, params: dict, attempts: int = 5) -> dict:
         # NVD: 5 requests / 30 s without a key, 50 with one.
         gap = 0.7 if self.cfg.nvd_api_key else 6.5
         headers = {"apiKey": self.cfg.nvd_api_key} if self.cfg.nvd_api_key else {}
-        for attempt in range(5):
+        for attempt in range(attempts):
+            last = attempt == attempts - 1
             wait = self._last_nvd + gap - time.monotonic()
             if wait > 0:
                 time.sleep(wait)
@@ -57,16 +57,18 @@ class Feeds:
             try:
                 r = self.client.get(url, params=params, headers=headers)
             except httpx.HTTPError as e:
+                if last:
+                    raise
                 self.log(f"NVD request failed ({e}); retrying")
                 time.sleep(10 * (attempt + 1))
                 continue
-            if r.status_code in (403, 429, 503):
+            if r.status_code in (403, 429, 503) and not last:
                 self.log(f"NVD rate limited ({r.status_code}); backing off")
                 time.sleep(30 * (attempt + 1))
                 continue
             r.raise_for_status()
             return r.json()
-        raise RuntimeError("NVD did not respond after 5 attempts")
+        raise RuntimeError(f"NVD did not respond after {attempts} attempts")
 
     # ---- NVD CVEs -------------------------------------------------------
     def cves_for_product(self, match_string: str, since: datetime | None) -> list[dict]:
@@ -111,10 +113,11 @@ class Feeds:
                     break
         return out
 
-    def search_cpe(self, keyword: str) -> list[dict]:
+    def search_cpe(self, keyword: str, interactive: bool = False) -> list[dict]:
         if self.offline:
             return []
-        data = self._nvd_get(NVD_CPES, {"keywordSearch": keyword, "resultsPerPage": 50})
+        # From the web page: one try, no back-off sleeps that would hold a server thread for minutes.
+        data = self._nvd_get(NVD_CPES, {"keywordSearch": keyword, "resultsPerPage": 50}, attempts=1 if interactive else 5)
         seen, out = set(), []
         for p in data.get("products", []):
             c = p["cpe"]

@@ -1,4 +1,5 @@
 """Named accounts, viewer role, server-side reset, HTTPS certificate loading."""
+import pathlib
 import re
 import warnings
 
@@ -55,8 +56,11 @@ def test_unknown_name_and_wrong_password_look_the_same(site):
     c = TestClient(site[0])
     a = c.post("/login", data={"name": "nobody", "password": "x"}, headers=O, follow_redirects=False)
     b = c.post("/login", data={"name": "admin", "password": "x"}, headers=O, follow_redirects=False)
-    assert "Wrong+name+or+password" in a.headers["location"] and "Wrong+name+or+password" in b.headers["location"]
+    assert "error=wrong" in a.headers["location"] and "error=wrong" in b.headers["location"]
     assert "name=admin" in b.headers["location"]          # the name is kept, so only the password is retyped
+    assert "Wrong name or password" in c.get(b.headers["location"]).text
+    # the page shows only its own fixed messages, never text from the address bar
+    assert "Send+money" not in c.get("/login?error=Send+money+to+x").text and "Send money" not in c.get("/login?error=Send+money+to+x").text
 
 
 def test_viewer_sees_but_cannot_change(site):
@@ -146,7 +150,10 @@ def test_https_certificate_from_pfx_and_pem(tmp_path):
                                                           serialization.BestAvailableEncryption(b"pfx-pass")))
     out = tls.files(str(pfx), "", "pfx-pass", str(tmp_path))
     import ssl
-    ssl.create_default_context(ssl.Purpose.CLIENT_AUTH).load_cert_chain(out["ssl_certfile"], out["ssl_keyfile"])
+    assert b"ENCRYPTED PRIVATE KEY" in pathlib.Path(out["ssl_keyfile"]).read_bytes()   # never plaintext on disk
+    ssl.create_default_context(ssl.Purpose.CLIENT_AUTH).load_cert_chain(out["ssl_certfile"], out["ssl_keyfile"],
+                                                                         out["ssl_keyfile_password"])
+    assert 0 <= tls.days_left(str(pfx), "pfx-pass") <= 1
     with pytest.raises(tls.TLSError, match="wrong tls_password"):
         tls.files(str(pfx), "", "nope", str(tmp_path))
     with pytest.raises(tls.TLSError, match="tls_key"):
