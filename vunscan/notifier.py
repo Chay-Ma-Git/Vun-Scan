@@ -1,0 +1,122 @@
+"""Email digests and failure alerts (SMTP to your internal relay)."""
+from __future__ import annotations
+
+import smtplib
+import ssl
+from datetime import datetime
+from email.message import EmailMessage
+from pathlib import Path
+
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+from . import cpe, db as dbm
+from .config import Config
+from .scanner import severity_ok
+from .statuses import OPEN, SEV_RANK
+
+_env = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"),
+                   autoescape=select_autoescape(["html"]))
+
+SEV_COLORS = {"CRITICAL": "#B4123A", "HIGH": "#C2410C", "MEDIUM": "#A16207", "LOW": "#1D5FBF", "NONE": "#5B6472"}
+
+
+def _digest_rows(database: dbm.Database, finding_ids: list[int]) -> list[dict]:
+    if not finding_ids:
+        return []
+    q = ",".join("?" * len(finding_ids))
+    with database.connect() as c:
+        rows = c.execute(f"""SELECT f.id, f.cve_id, f.confidence, f.fixed_in, f.due_date, a.name AS asset, a.quantity,
+                                    a.model, a.version, cves.severity, cves.cvss_score, cves.description, cves.kev,
+                                    cves.epss
+                             FROM findings f JOIN assets a ON a.id=f.asset_id JOIN cves ON cves.id=f.cve_id
+                             WHERE f.id IN ({q})""", finding_ids).fetchall()
+    grouped: dict[str, dict] = {}
+    for r in rows:
+        g = grouped.setdefault(r["cve_id"], {
+            "cve": r["cve_id"], "severity": r["severity"] or "NONE", "score": r["cvss_score"], "kev": r["kev"],
+            "epss": r["epss"], "desc": (r["description"] or "")[:220] + ("..." if len(r["description"] or "") > 220 else ""),
+            "fixed_in": r["fixed_in"], "assets": [], "due": r["due_date"], "units": 0,
+            "confidence": cpe.CONFIDENCE_LABELS.get(r["confidence"], r["confidence"]),
+        })
+        g["assets"].append(f"{r['asset']} ({r['version']})" if r["version"] else r["asset"])
+        g["units"] += r["quantity"]
+    return sorted(grouped.values(), key=lambda g: (not g["kev"], SEV_RANK.get(g["severity"], 4), -(g["score"] or 0)))
+
+
+def render_digest(cfg: Config, database: dbm.Database, finding_ids: list[int], scan: dict | None = None) -> tuple[str, str, str]:
+    items = _digest_rows(database, finding_ids)
+    counts = {s: sum(1 for i in items if i["severity"] == s) for s in ("CRITICAL", "HIGH", "MEDIUM", "LOW")}
+    kev = sum(1 for i in items if i["kev"])
+    with database.connect() as c:
+        open_total = c.execute(f"SELECT COUNT(*) FROM findings WHERE status IN ({','.join('?'*len(OPEN))})", OPEN).fetchone()[0]
+        overdue = c.execute(f"SELECT COUNT(*) FROM findings WHERE status IN ({','.join('?'*len(OPEN))}) AND due_date < ?",
+                            (*OPEN, dbm.today())).fetchone()[0]
+        expiring = c.execute("SELECT COUNT(*) FROM findings WHERE status='risk_accepted' AND accepted_until <= date('now','+14 day')").fetchone()[0]
+    n = len(items)
+    if n:
+        subject = f"{'[KEV] ' if kev else ''}{n} new vulnerabilit{'y' if n == 1 else 'ies'} in your inventory"
+    else:
+        subject = "No new vulnerabilities - scan summary"
+    ctx = dict(cfg=cfg, items=items[:25], more=max(0, n - 25), counts=counts, kev=kev, n=n, open_total=open_total,
+               overdue=overdue, expiring=expiring, colors=SEV_COLORS, subject=subject,
+               when=datetime.now().strftime("%A %d %B, %H:%M"), scan=scan or {})
+    html = _env.get_template("email.html").render(**ctx)
+    text = _env.get_template("email.txt").render(**ctx)
+    return subject, html, text
+
+
+def render_failure(cfg: Config, result: dict, log: str) -> tuple[str, str, str]:
+    ctx = dict(cfg=cfg, error=result.get("error", "unknown error"), log=log[-4000:], scan=result,
+               when=datetime.now().strftime("%A %d %B, %H:%M"), subject="Scan FAILED - vulnerability data not refreshed")
+    return ctx["subject"], _env.get_template("email_failure.html").render(**ctx), (
+        f"VunScan scan #{result.get('scan_id')} FAILED at {ctx['when']}.\n\nError: {ctx['error']}\n\n"
+        f"Findings were NOT updated. Open {cfg.base_url}/scans for details.\n\n{ctx['log']}")
+
+
+def send(cfg: Config, subject: str, html: str, text: str, to: list[str] | None = None) -> None:
+    to = to or cfg.mail_to
+    if not cfg.smtp_host or not to:
+        raise RuntimeError("Email is not configured (set [email] smtp_host and to in config.toml)")
+    msg = EmailMessage()
+    msg["Subject"] = f"{cfg.app_name}: {subject}"
+    msg["From"] = cfg.mail_from
+    msg["To"] = ", ".join(to)
+    msg.set_content(text)
+    msg.add_alternative(html, subtype="html")
+    ctx = ssl.create_default_context(cafile=cfg.ca_bundle or None)
+    if cfg.smtp_ssl:
+        server = smtplib.SMTP_SSL(cfg.smtp_host, cfg.smtp_port, context=ctx, timeout=60)
+    else:
+        server = smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=60)
+    with server:
+        if cfg.smtp_starttls and not cfg.smtp_ssl:
+            server.starttls(context=ctx)
+        if cfg.smtp_user:
+            server.login(cfg.smtp_user, cfg.smtp_password)
+        server.send_message(msg)
+
+
+def after_scan(cfg: Config, database: dbm.Database, result: dict) -> bool:
+    if not cfg.smtp_host or not cfg.mail_to:
+        return False
+    if result["status"] != "ok":
+        with database.connect() as c:
+            log = c.execute("SELECT log FROM scans WHERE id=?", (result["scan_id"],)).fetchone()[0]
+        send(cfg, *render_failure(cfg, result, log))
+        return True
+    with database.connect() as c:
+        rows = c.execute(f"""SELECT f.id, cves.severity FROM findings f JOIN cves ON cves.id=f.cve_id
+                             WHERE f.notified=0 AND f.status IN ({','.join('?'*len(OPEN))})""", OPEN).fetchall()
+        ids = [r["id"] for r in rows if severity_ok(r["severity"], cfg.min_severity)]
+        if result.get("kev_new"):
+            q = ",".join("?" * len(result["kev_new"]))
+            ids += [r[0] for r in c.execute(f"SELECT id FROM findings WHERE cve_id IN ({q}) AND status NOT IN ('resolved','not_affected')",
+                                            result["kev_new"]) if r[0] not in ids]
+    if not ids and cfg.send_when != "always":
+        return False
+    send(cfg, *render_digest(cfg, database, ids, result))
+    with database.connect() as c:
+        all_ids = [r["id"] for r in rows] + ids
+        if all_ids:
+            c.execute(f"UPDATE findings SET notified=1 WHERE id IN ({','.join('?'*len(all_ids))})", all_ids)
+    return True

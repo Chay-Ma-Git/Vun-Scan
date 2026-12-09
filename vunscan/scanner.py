@@ -1,0 +1,286 @@
+"""The scan job: refresh feeds, match CVEs to inventory, update findings, notify.
+
+A scan either completes fully or is marked FAILED. When a feed cannot be
+reached nothing is auto-closed, so partial data never hides a finding.
+"""
+from __future__ import annotations
+
+import json
+import threading
+import traceback
+from datetime import date, datetime, timedelta, timezone
+
+from . import cpe, db as dbm
+from .config import Config
+from .sources.feeds import Feeds
+from .statuses import OPEN, SEV_RANK
+
+_lock = threading.Lock()
+
+
+class ScanError(RuntimeError):
+    pass
+
+
+def _cvss(cve: dict) -> tuple[float | None, str, str]:
+    m = cve.get("metrics", {})
+    for key in ("cvssMetricV40", "cvssMetricV31", "cvssMetricV30", "cvssMetricV2"):
+        rows = m.get(key) or []
+        if not rows:
+            continue
+        row = next((r for r in rows if r.get("type") == "Primary"), rows[0])
+        d = row.get("cvssData", {})
+        sev = (d.get("baseSeverity") or row.get("baseSeverity") or "").upper()
+        return d.get("baseScore"), sev or "NONE", d.get("vectorString", "")
+    return None, "NONE", ""
+
+
+def upsert_cve(conn, cve: dict) -> None:
+    score, sev, vector = _cvss(cve)
+    desc = next((d["value"] for d in cve.get("descriptions", []) if d.get("lang") == "en"), "")
+    cwe = ",".join(sorted({d["value"] for w in cve.get("weaknesses", []) for d in w.get("description", [])
+                           if d.get("value", "").startswith("CWE-")}))
+    refs = [{"url": r["url"], "tags": r.get("tags", [])} for r in cve.get("references", [])][:40]
+    conn.execute(
+        """INSERT INTO cves (id, published, last_modified, vuln_status, description, cvss_score, severity,
+                             vector, cwe, configurations, refs)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(id) DO UPDATE SET published=excluded.published, last_modified=excluded.last_modified,
+             vuln_status=excluded.vuln_status, description=excluded.description, cvss_score=excluded.cvss_score,
+             severity=excluded.severity, vector=excluded.vector, cwe=excluded.cwe,
+             configurations=excluded.configurations, refs=excluded.refs""",
+        (cve["id"], cve.get("published"), cve.get("lastModified"), cve.get("vulnStatus"), desc, score, sev,
+         vector, cwe, json.dumps(cve.get("configurations", [])), json.dumps(refs)),
+    )
+
+
+def fixed_in(configurations: list[dict], criteria: list[str]) -> str:
+    """Best-effort 'upgrade to' hint from versionEndExcluding of the matched criteria."""
+    fixes = set()
+    for cfg in configurations:
+        for node in cfg.get("nodes", []):
+            for m in node.get("cpeMatch", []):
+                if m.get("criteria") in criteria and m.get("versionEndExcluding"):
+                    fixes.add(m["versionEndExcluding"].replace("\\", ""))
+    return ", ".join(sorted(fixes))
+
+
+def asset_identities(asset) -> list[cpe.Identity]:
+    out = []
+    for text in dbm.loads(asset["identifiers"]):
+        try:
+            ident = cpe.Identity.parse(text)
+        except ValueError:
+            continue
+        if ident.part != "h" and not ident.version and asset["version"]:
+            ident.version = asset["version"]
+            ident.update = ident.update or asset["version_update"]
+        out.append(ident)
+    return out
+
+
+class Scanner:
+    def __init__(self, cfg: Config, database: dbm.Database, feeds: Feeds | None = None):
+        self.cfg = cfg
+        self.db = database
+        self.lines: list[str] = []
+        self.feeds = feeds or Feeds(cfg, log=self.log)
+
+    def log(self, msg: str) -> None:
+        line = f"{datetime.now().strftime('%H:%M:%S')}  {msg}"
+        self.lines.append(line)
+        print(line, flush=True)
+
+    # ------------------------------------------------------------------
+    def run(self, trigger: str = "manual", notify: bool = True) -> dict:
+        if not _lock.acquire(blocking=False):
+            raise ScanError("A scan is already running")
+        try:
+            return self._run(trigger, notify)
+        finally:
+            _lock.release()
+
+    def _run(self, trigger: str, notify: bool) -> dict:
+        with self.db.connect() as c:
+            scan_id = c.execute("INSERT INTO scans (started_at, trigger) VALUES (?,?)", (dbm.now(), trigger)).lastrowid
+        result = {"scan_id": scan_id, "status": "failed", "new": [], "closed": 0, "fetched": 0, "kev_new": []}
+        try:
+            self.log(f"Scan #{scan_id} started ({trigger})")
+            with self.db.connect() as c:
+                assets = c.execute("SELECT * FROM assets WHERE active=1").fetchall()
+            if not assets:
+                raise ScanError("Inventory is empty - add assets before scanning")
+            result["fetched"] = self._sync(assets)
+            result["kev_new"] = self._enrich()
+            new, closed = self._match(assets)
+            result["new"], result["closed"] = new, closed
+            result["status"] = "ok"
+            self.log(f"Done: {len(new)} new, {closed} closed, {result['fetched']} CVE records refreshed")
+        except Exception as e:  # noqa: BLE001 - every failure must be recorded
+            self.log(f"SCAN FAILED: {e}")
+            if not isinstance(e, ScanError):
+                self.log(traceback.format_exc(limit=3))
+            result["error"] = str(e)
+        with self.db.connect() as c:
+            open_count = c.execute(
+                f"SELECT COUNT(*) FROM findings WHERE status IN ({','.join('?'*len(OPEN))})", OPEN).fetchone()[0]
+            c.execute("""UPDATE scans SET finished_at=?, status=?, cves_fetched=?, new_findings=?,
+                         closed_findings=?, open_findings=?, log=? WHERE id=?""",
+                      (dbm.now(), result["status"], result["fetched"], len(result["new"]), result["closed"],
+                       open_count, "\n".join(self.lines), scan_id))
+        if notify:
+            from . import notifier
+            try:
+                sent = notifier.after_scan(self.cfg, self.db, result)
+            except Exception as e:  # noqa: BLE001
+                self.log(f"Email failed: {e}")
+                sent = False
+                if result["status"] == "ok":
+                    result["status"] = "ok_email_failed"
+            with self.db.connect() as c:
+                c.execute("UPDATE scans SET emailed=?, status=?, log=? WHERE id=?",
+                          (int(bool(sent)), result["status"], "\n".join(self.lines), scan_id))
+        return result
+
+    # ------------------------------------------------------------------
+    def _sync(self, assets) -> int:
+        products: set[str] = set()
+        keywords: set[str] = set()
+        for a in assets:
+            products.update(i.key for i in asset_identities(a))
+            keywords.update(k.strip() for k in dbm.loads(a["keywords"]) if k.strip())
+        fetched = 0
+        for key in sorted(products):
+            fetched += self._sync_query(f"cpe:{key}", lambda since, k=key: self.feeds.cves_for_product(f"cpe:2.3:{k}", since), key)
+        lookback = datetime.now(timezone.utc) - timedelta(days=self.cfg.keyword_lookback_days)
+        for kw in sorted(keywords):
+            fetched += self._sync_query(f"kw:{kw.lower()}", lambda since, k=kw: self.feeds.cves_for_keyword(k, max(since or lookback, lookback)), f"kw:{kw.lower()}")
+        return fetched
+
+    def _sync_query(self, query_key: str, fetch, product_key: str) -> int:
+        with self.db.connect() as c:
+            row = c.execute("SELECT last_sync FROM sync_state WHERE query_key=?", (query_key,)).fetchone()
+        since = datetime.fromisoformat(row["last_sync"]) - timedelta(hours=2) if row else None
+        started = datetime.now(timezone.utc)
+        self.log(f"Fetching {query_key} ({'changes since ' + since.date().isoformat() if since else 'full history'})")
+        try:
+            cves = fetch(since)
+        except Exception as e:
+            raise ScanError(f"Could not fetch {query_key} from NVD: {e}") from e
+        with self.db.connect() as c:
+            for cve in cves:
+                upsert_cve(c, cve)
+                c.execute("INSERT OR IGNORE INTO cve_products VALUES (?,?)", (product_key, cve["id"]))
+            c.execute("INSERT INTO sync_state VALUES (?,?) ON CONFLICT(query_key) DO UPDATE SET last_sync=excluded.last_sync",
+                      (query_key, started.isoformat()))
+        self.log(f"  {len(cves)} records")
+        return len(cves)
+
+    def _enrich(self) -> list[str]:
+        kev_new: list[str] = []
+        if self.cfg.use_kev:
+            try:
+                kev = self.feeds.kev()
+            except Exception as e:
+                raise ScanError(f"Could not download CISA KEV catalog: {e}") from e
+            with self.db.connect() as c:
+                was = {r[0] for r in c.execute("SELECT id FROM cves WHERE kev=1")}
+                for cid in [r[0] for r in c.execute("SELECT id FROM cves")]:
+                    k = kev.get(cid)
+                    if k:
+                        c.execute("""UPDATE cves SET kev=1, kev_added=?, kev_due=?, kev_ransomware=?, kev_action=?
+                                     WHERE id=?""", (k.get("dateAdded"), k.get("dueDate"),
+                                                    k.get("knownRansomwareCampaignUse"), k.get("requiredAction"), cid))
+                        if cid not in was:
+                            kev_new.append(cid)
+            self.log(f"CISA KEV: {len(kev)} known-exploited CVEs in catalog, {len(kev_new)} newly flagged")
+        if self.cfg.use_epss:
+            with self.db.connect() as c:
+                ids = [r[0] for r in c.execute("SELECT DISTINCT cve_id FROM findings")]
+            try:
+                scores = self.feeds.epss(ids)
+            except Exception as e:
+                raise ScanError(f"Could not fetch EPSS scores: {e}") from e
+            with self.db.connect() as c:
+                for cid, (e, p) in scores.items():
+                    c.execute("UPDATE cves SET epss=?, epss_percentile=? WHERE id=?", (e, p, cid))
+        return kev_new
+
+    def _match(self, assets) -> tuple[list[int], int]:
+        now = dbm.now()
+        new_ids: list[int] = []
+        closed = 0
+        with self.db.connect() as c:
+            for a in assets:
+                idents = asset_identities(a)
+                keys = [i.key for i in idents] + [f"kw:{k.strip().lower()}" for k in dbm.loads(a["keywords"]) if k.strip()]
+                if not keys:
+                    continue
+                q = ",".join("?" * len(keys))
+                rows = c.execute(f"""SELECT cves.*, GROUP_CONCAT(cp.product_key) AS pkeys FROM cves
+                                     JOIN cve_products cp ON cp.cve_id = cves.id
+                                     WHERE cp.product_key IN ({q}) AND cves.vuln_status != 'Rejected'
+                                     GROUP BY cves.id""", keys).fetchall()
+                wanted: dict[str, tuple[str, list[str], str]] = {}
+                for r in rows:
+                    configs = dbm.loads(r["configurations"])
+                    if configs:
+                        res = cpe.evaluate(configs, idents)
+                        if res.matched:
+                            wanted[r["id"]] = (res.confidence, res.criteria, fixed_in(configs, res.criteria))
+                    elif any(k.startswith("kw:") for k in (r["pkeys"] or "").split(",")):
+                        wanted[r["id"]] = (cpe.KEYWORD, [], "")
+                existing = {f["cve_id"]: f for f in c.execute("SELECT * FROM findings WHERE asset_id=?", (a["id"],))}
+                for cid, (conf, crit, fix) in wanted.items():
+                    f = existing.get(cid)
+                    if f is None:
+                        sev = c.execute("SELECT severity FROM cves WHERE id=?", (cid,)).fetchone()[0] or "NONE"
+                        due = (date.today() + timedelta(days=self.cfg.sla_days.get(sev, 90))).isoformat()
+                        kev_due = c.execute("SELECT kev_due FROM cves WHERE id=?", (cid,)).fetchone()[0]
+                        if kev_due and kev_due > date.today().isoformat():
+                            due = min(due, kev_due)
+                        fid = c.execute("""INSERT INTO findings (asset_id, cve_id, confidence, matched, fixed_in,
+                                           first_seen, last_seen, due_date) VALUES (?,?,?,?,?,?,?,?)""",
+                                        (a["id"], cid, conf, "\n".join(crit), fix, now, now, due)).lastrowid
+                        c.execute("INSERT INTO history (finding_id, at, actor, action) VALUES (?,?,?,?)",
+                                  (fid, now, "scanner", f"Detected ({cpe.CONFIDENCE_LABELS[conf]})"))
+                        new_ids.append(fid)
+                        continue
+                    c.execute("UPDATE findings SET last_seen=?, confidence=?, matched=?, fixed_in=? WHERE id=?",
+                              (now, conf, "\n".join(crit), fix, f["id"]))
+                    if f["status"] == "resolved":
+                        c.execute("UPDATE findings SET status='new', status_at=?, status_by='scanner', notified=0 WHERE id=?",
+                                  (now, f["id"]))
+                        c.execute("INSERT INTO history (finding_id, at, actor, action) VALUES (?,?,?,?)",
+                                  (f["id"], now, "scanner", "Reopened - matches again"))
+                        new_ids.append(f["id"])
+                for cid, f in existing.items():
+                    if cid in wanted or f["status"] in ("resolved", "not_affected"):
+                        continue
+                    c.execute("UPDATE findings SET status='resolved', status_at=?, status_by='scanner' WHERE id=?",
+                              (now, f["id"]))
+                    c.execute("INSERT INTO history (finding_id, at, actor, action, note) VALUES (?,?,?,?,?)",
+                              (f["id"], now, "scanner", "Resolved automatically",
+                               "Current version no longer matches the affected ranges in NVD."))
+                    closed += 1
+            # risk acceptances that expired go back to review
+            for f in c.execute("SELECT id FROM findings WHERE status='risk_accepted' AND accepted_until < ?",
+                               (dbm.today(),)).fetchall():
+                c.execute("UPDATE findings SET status='triage', status_at=?, status_by='scanner' WHERE id=?", (now, f["id"]))
+                c.execute("INSERT INTO history (finding_id, at, actor, action) VALUES (?,?,?,?)",
+                          (f["id"], now, "scanner", "Risk acceptance expired - back to review"))
+        # EPSS for brand-new CVEs
+        if self.cfg.use_epss and new_ids:
+            with self.db.connect() as c:
+                ids = [r[0] for r in c.execute(f"SELECT DISTINCT cve_id FROM findings WHERE id IN ({','.join('?'*len(new_ids))})", new_ids)]
+            try:
+                for cid, (e, p) in self.feeds.epss(ids).items():
+                    with self.db.connect() as c:
+                        c.execute("UPDATE cves SET epss=?, epss_percentile=? WHERE id=?", (e, p, cid))
+            except Exception as e:
+                raise ScanError(f"Could not fetch EPSS scores: {e}") from e
+        return new_ids, closed
+
+
+def severity_ok(sev: str, minimum: str) -> bool:
+    return SEV_RANK.get(sev or "NONE", 4) <= SEV_RANK.get(minimum, 3)

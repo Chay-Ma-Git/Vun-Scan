@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · {{ cfg.app_name }}</title><link rel="stylesheet" href="/static/app.css?v={{ version }}"></head>
+<body>
+<div class="login">
+  <form class="card" method="post" action="/login">
+    <div class="brand" style="padding:0 0 22px"><span class="brand-mark"><svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 3l8 3.5v5.5c0 4.4-3.3 8.1-8 9-4.7-.9-8-4.6-8-9V6.5L12 3z" fill="currentColor"/></svg></span>{{ cfg.app_name }}</div>
+    <h1 style="font-size:22px">Sign in</h1>
+    <p class="muted" style="margin:6px 0 22px">Your name is recorded on every status change, so risk decisions have an owner.</p>
+    {% if error %}<div class="banner err">{{ error }}</div>{% endif %}
+    <div class="field"><label for="name">Your name</label><input id="name" name="name" autocomplete="name" required autofocus></div>
+    {% if need_password %}<div class="field"><label for="pw">Team password</label><input id="pw" type="password" name="password" required></div>{% endif %}
+    <input type="hidden" name="next" value="{{ next }}">
+    <button class="btn primary" style="width:100%;justify-content:center;height:40px">Continue</button>
+  </form>
+</div>
+</body></html>

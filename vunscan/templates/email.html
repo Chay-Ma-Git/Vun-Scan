@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>{{ subject }}</title>
+<!--[if mso]><noscript><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript><![endif]-->
+<style>
+  body{margin:0;padding:0;width:100%!important;-webkit-text-size-adjust:100%}
+  table{border-collapse:collapse}
+  a{color:#2F3FC6}
+  @media (max-width:620px){
+    .container{width:100%!important}
+    .px{padding-left:22px!important;padding-right:22px!important}
+    .stat{display:block!important;width:100%!important;border-left:0!important;border-top:1px solid #E6E9EE!important}
+    .h1{font-size:26px!important;line-height:32px!important}
+  }
+  @media (prefers-color-scheme: dark){
+    .bg{background:#0E1116!important}
+    .card{background:#161A21!important;border-color:#262C36!important}
+    .ink{color:#EEF1F5!important}
+    .muted{color:#9AA3B2!important}
+    .line{border-color:#262C36!important}
+  }
+</style>
+</head>
+<body class="bg" style="margin:0;padding:0;background:#EEF1F4;">
+<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:#EEF1F4;">
+{% if n %}{{ counts.CRITICAL }} critical, {{ counts.HIGH }} high{% if kev %}, {{ kev }} actively exploited{% endif %}. Review and triage in {{ cfg.app_name }}.{% else %}All clear since the last scan. {{ open_total }} findings still open.{% endif %}
+&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;
+</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="bg" bgcolor="#EEF1F4" style="background:#EEF1F4;">
+<tr><td align="center" style="padding:32px 12px;">
+<!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<table role="presentation" class="container" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;">
+
+  <!-- brand -->
+  <tr><td class="px" style="padding:0 8px 18px 8px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td style="font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;font-size:15px;font-weight:700;color:#11151C;letter-spacing:-0.2px;" class="ink">
+        <span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:#2F3FC6;margin-right:8px;vertical-align:1px;"></span>{{ cfg.app_name }}
+      </td>
+      <td align="right" class="muted" style="font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;font-size:12px;color:#5B6472;">{{ when }}</td>
+    </tr></table>
+  </td></tr>
+
+  <!-- card -->
+  <tr><td class="card" bgcolor="#FFFFFF" style="background:#FFFFFF;border:1px solid #E1E5EA;border-radius:14px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+
+      <tr><td class="px" style="padding:40px 44px 8px 44px;font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;">
+        <div class="muted" style="font-size:12px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:#5B6472;">Scheduled scan{% if scan.scan_id %} &middot; #{{ scan.scan_id }}{% endif %}</div>
+        {% if n %}
+        <h1 class="h1 ink" style="margin:10px 0 0 0;font-size:30px;line-height:36px;font-weight:700;color:#11151C;letter-spacing:-0.6px;">{{ n }} new vulnerabilit{{ 'y' if n == 1 else 'ies' }} need{{ 's' if n == 1 else '' }} a look</h1>
+        <p class="muted" style="margin:12px 0 0 0;font-size:15px;line-height:23px;color:#4A5260;">
+          {% if kev %}<strong style="color:#B4123A;">{{ kev }} {{ 'is' if kev == 1 else 'are' }} being exploited in the wild</strong> (CISA KEV) &mdash; start there. {% endif %}Here is what changed since the last scan.
+        </p>
+        {% else %}
+        <h1 class="h1 ink" style="margin:10px 0 0 0;font-size:30px;line-height:36px;font-weight:700;color:#11151C;letter-spacing:-0.6px;">All clear since the last scan</h1>
+        <p class="muted" style="margin:12px 0 0 0;font-size:15px;line-height:23px;color:#4A5260;">No new vulnerabilities matched your inventory. Here is where things stand.</p>
+        {% endif %}
+      </td></tr>
+
+      {% if n %}
+      <!-- severity strip -->
+      <tr><td class="px" style="padding:26px 44px 4px 44px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="line" style="border:1px solid #E6E9EE;border-radius:10px;">
+          <tr>
+          {% for s, label in [('CRITICAL','Critical'),('HIGH','High'),('MEDIUM','Medium'),('LOW','Low')] %}
+            <td class="stat line" width="25%" style="padding:14px 16px;{% if not loop.first %}border-left:1px solid #E6E9EE;{% endif %}font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;">
+              <div style="font-size:24px;line-height:28px;font-weight:700;color:{{ colors[s] if counts[s] else '#A3AAB5' }};">{{ counts[s] }}</div>
+              <div class="muted" style="font-size:12px;color:#5B6472;margin-top:2px;">{{ label }}</div>
+            </td>
+          {% endfor %}
+          </tr>
+        </table>
+      </td></tr>
+
+      <!-- findings -->
+      <tr><td class="px" style="padding:18px 44px 0 44px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+        {% for i in items %}
+          <tr><td class="line" style="padding:18px 0;border-bottom:1px solid #EEF0F3;font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+              <td style="background:{{ colors[i.severity] }};border-radius:4px;padding:2px 7px;font-size:10px;font-weight:700;letter-spacing:.6px;color:#FFFFFF;">{{ i.severity }}{% if i.score %} {{ '%.1f' % i.score }}{% endif %}</td>
+              {% if i.kev %}<td width="6"></td><td style="background:#11151C;border-radius:4px;padding:2px 7px;font-size:10px;font-weight:700;letter-spacing:.6px;color:#FFFFFF;">EXPLOITED</td>{% endif %}
+              <td width="10"></td>
+              <td style="font-size:14px;font-weight:700;"><a href="{{ cfg.base_url }}/findings?q={{ i.cve }}" class="ink" style="color:#11151C;text-decoration:none;">{{ i.cve }}</a></td>
+            </tr></table>
+            <div class="ink" style="margin-top:8px;font-size:14px;line-height:20px;color:#11151C;font-weight:600;">{{ i.assets|join(', ') }}{% if i.units > 1 %} <span class="muted" style="color:#5B6472;font-weight:400;">&middot; {{ i.units }} units</span>{% endif %}</div>
+            <div class="muted" style="margin-top:4px;font-size:13px;line-height:20px;color:#4A5260;">{{ i.desc }}</div>
+            <div class="muted" style="margin-top:8px;font-size:12px;line-height:18px;color:#5B6472;">
+              {% if i.fixed_in %}<strong style="color:#11151C;" class="ink">Fix:</strong> upgrade to {{ i.fixed_in }} or later &nbsp;&middot;&nbsp; {% endif %}Due {{ i.due }}{% if i.epss %} &nbsp;&middot;&nbsp; EPSS {{ '%.1f' % (i.epss * 100) }}%{% endif %} &nbsp;&middot;&nbsp; {{ i.confidence }}
+            </div>
+          </td></tr>
+        {% endfor %}
+        {% if more %}<tr><td class="muted" style="padding:14px 0 0 0;font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:13px;color:#5B6472;">+ {{ more }} more in the dashboard</td></tr>{% endif %}
+        </table>
+      </td></tr>
+      {% endif %}
+
+      <!-- CTA -->
+      <tr><td class="px" style="padding:30px 44px 10px 44px;">
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+          <td align="center" bgcolor="#2F3FC6" style="border-radius:8px;background:#2F3FC6;">
+            <!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" href="{{ cfg.base_url }}/findings?status=new" style="height:44px;v-text-anchor:middle;width:220px;" arcsize="18%" stroke="f" fillcolor="#2F3FC6"><w:anchorlock/><center style="color:#ffffff;font-family:'Segoe UI',Arial,sans-serif;font-size:15px;font-weight:600;">Review findings</center></v:roundrect><![endif]-->
+            <!--[if !mso]><!-- --><a href="{{ cfg.base_url }}/findings?status=new" style="display:inline-block;padding:12px 26px;font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;color:#FFFFFF;text-decoration:none;border-radius:8px;">Review findings &rarr;</a><!--<![endif]-->
+          </td>
+        </tr></table>
+      </td></tr>
+
+      <!-- posture -->
+      <tr><td class="px" style="padding:22px 44px 36px 44px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F6F7F9" style="background:#F6F7F9;border-radius:10px;" class="bg">
+          <tr>
+            <td width="33%" style="padding:14px 16px;font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;"><div class="ink" style="font-size:18px;font-weight:700;color:#11151C;">{{ open_total }}</div><div class="muted" style="font-size:12px;color:#5B6472;">Open findings</div></td>
+            <td width="33%" style="padding:14px 16px;font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;"><div style="font-size:18px;font-weight:700;color:{{ '#B4123A' if overdue else '#11151C' }};" class="{{ '' if overdue else 'ink' }}">{{ overdue }}</div><div class="muted" style="font-size:12px;color:#5B6472;">Past due date</div></td>
+            <td width="34%" style="padding:14px 16px;font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;"><div class="ink" style="font-size:18px;font-weight:700;color:#11151C;">{{ expiring }}</div><div class="muted" style="font-size:12px;color:#5B6472;">Acceptances expiring &le;14d</div></td>
+          </tr>
+        </table>
+      </td></tr>
+    </table>
+  </td></tr>
+
+  <tr><td class="px muted" style="padding:20px 8px 0 8px;font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:#7A8291;">
+    Matched against NVD{% if cfg.use_kev %}, CISA KEV{% endif %}{% if cfg.use_epss %} and FIRST EPSS{% endif %} using the versions recorded in your inventory. Keep versions current for accurate results.<br>
+    Sent by {{ cfg.app_name }} &middot; internal use only
+  </td></tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr>
+</table>
+</body>
+</html>

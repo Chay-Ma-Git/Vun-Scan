@@ -1,0 +1,41 @@
+{% from "_macros.html" import icon %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% endblock %} · {{ cfg.app_name }}</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2l9 4v6c0 5-3.7 9.2-9 10-5.3-.8-9-5-9-10V6l9-4z' fill='%232F3FC6'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/app.css?v={{ version }}">
+<script>try{var t=localStorage.getItem('vs-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body>
+<div class="shell">
+  <aside class="side" aria-label="Main">
+    <a class="brand" href="/"><span class="brand-mark">{{ icon('logo') }}</span>{{ cfg.app_name }}</a>
+    <nav class="nav">
+      <a href="/" {% if path == '/' %}aria-current="page"{% endif %}>{{ icon('dash') }}Overview</a>
+      <a href="/findings" {% if path.startswith('/findings') %}aria-current="page"{% endif %}>{{ icon('bug') }}Findings{% if nav_new %}<span class="count" title="New, not yet triaged">{{ nav_new }}</span>{% endif %}</a>
+      <a href="/assets" {% if path.startswith('/assets') %}aria-current="page"{% endif %}>{{ icon('server') }}Inventory</a>
+      <a href="/scans" {% if path.startswith('/scans') %}aria-current="page"{% endif %}>{{ icon('clock') }}Scans</a>
+      <a href="/settings" {% if path.startswith('/settings') %}aria-current="page"{% endif %}>{{ icon('gear') }}Settings</a>
+    </nav>
+    <div class="side-foot">
+      <div class="who"><span>{{ user }}</span><a href="/logout" class="small">Sign out</a></div>
+      <div>Last scan: {% if last_scan %}<a href="/scans">{{ last_scan.started_at|ago }}</a>{% else %}never{% endif %}</div>
+      <div>Scheduled {{ cfg.schedule_times|join(' & ') }}</div>
+      <button class="btn ghost sm" type="button" id="theme-toggle" style="justify-content:flex-start;padding:0">Toggle theme</button>
+    </div>
+  </aside>
+  <main id="main">
+    {% if last_scan and last_scan.status == 'failed' %}
+      <div class="banner err" role="alert">{{ icon('alert') }}<div><strong>The last scan failed</strong> ({{ last_scan.started_at|ago }}). Results below may be out of date. <a href="/scans">See what went wrong</a>.</div></div>
+    {% elif stale and last_scan %}
+      <div class="banner warn" role="status">{{ icon('clock') }}<div><strong>No successful scan in the last 26 hours.</strong> Check that the scheduled task is running.</div></div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</div>
+<script src="/static/app.js?v={{ version }}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

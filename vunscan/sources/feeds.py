@@ -1,0 +1,156 @@
+"""Clients for the public feeds. Only product names (vendor:product) and CVE IDs
+are ever sent out; nothing about your assets leaves the server."""
+from __future__ import annotations
+
+import json
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import httpx
+
+from ..config import Config
+
+NVD_CVES = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+NVD_CPES = "https://services.nvd.nist.gov/rest/json/cpes/2.0"
+KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+EPSS_URL = "https://api.first.org/data/v1/epss"
+UA = "VunScan/0.1 (internal vulnerability inventory)"
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+class Feeds:
+    def __init__(self, cfg: Config, log=print):
+        self.cfg = cfg
+        self.log = log
+        self.offline = Path(cfg.offline_fixtures) if cfg.offline_fixtures else None
+        self._client = None
+        self._last_nvd = 0.0
+
+    # ---- http -----------------------------------------------------------
+    @property
+    def client(self) -> httpx.Client:
+        if self._client is None:
+            kw = {"timeout": 60, "headers": {"User-Agent": UA}, "follow_redirects": True}
+            if self.cfg.proxy:
+                kw["proxy"] = self.cfg.proxy
+            if self.cfg.ca_bundle:
+                kw["verify"] = self.cfg.ca_bundle
+            self._client = httpx.Client(**kw)
+        return self._client
+
+    def _nvd_get(self, url: str, params: dict) -> dict:
+        # NVD: 5 requests / 30 s without a key, 50 with one.
+        gap = 0.7 if self.cfg.nvd_api_key else 6.5
+        headers = {"apiKey": self.cfg.nvd_api_key} if self.cfg.nvd_api_key else {}
+        for attempt in range(5):
+            wait = self._last_nvd + gap - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            self._last_nvd = time.monotonic()
+            try:
+                r = self.client.get(url, params=params, headers=headers)
+            except httpx.HTTPError as e:
+                self.log(f"NVD request failed ({e}); retrying")
+                time.sleep(10 * (attempt + 1))
+                continue
+            if r.status_code in (403, 429, 503):
+                self.log(f"NVD rate limited ({r.status_code}); backing off")
+                time.sleep(30 * (attempt + 1))
+                continue
+            r.raise_for_status()
+            return r.json()
+        raise RuntimeError("NVD did not respond after 5 attempts")
+
+    # ---- NVD CVEs -------------------------------------------------------
+    def cves_for_product(self, match_string: str, since: datetime | None) -> list[dict]:
+        """All CVEs whose configurations mention the product (optionally modified since)."""
+        if self.offline:
+            return self._offline_cves(lambda v: match_string.lower() in json.dumps(v.get("configurations", [])).lower())
+        params = {"virtualMatchString": match_string, "noRejected": ""}
+        return self._paged(params, since)
+
+    def cves_for_keyword(self, keyword: str, since: datetime) -> list[dict]:
+        if self.offline:
+            kw = keyword.lower()
+            return self._offline_cves(lambda v: any(kw in d.get("value", "").lower() for d in v.get("descriptions", [])))
+        params = {"keywordSearch": keyword, "noRejected": ""}
+        return self._paged(params, since, by="pub")
+
+    def _paged(self, base: dict, since: datetime | None, by: str = "mod") -> list[dict]:
+        windows: list[tuple[datetime, datetime] | None] = [None]
+        if since:
+            end = datetime.now(timezone.utc)
+            windows, start = [], since
+            while start < end:  # NVD allows at most 120 days per date window
+                stop = min(start + timedelta(days=119), end)
+                windows.append((start, stop))
+                start = stop
+        out: list[dict] = []
+        for win in windows:
+            params = dict(base)
+            if win:
+                a, b = ("lastModStartDate", "lastModEndDate") if by == "mod" else ("pubStartDate", "pubEndDate")
+                params[a], params[b] = _iso(win[0]), _iso(win[1])
+            start_index = 0
+            while True:
+                params.update(startIndex=start_index, resultsPerPage=2000)
+                data = self._nvd_get(NVD_CVES, params)
+                out.extend(v["cve"] for v in data.get("vulnerabilities", []))
+                start_index += data.get("resultsPerPage", 0)
+                if not data.get("resultsPerPage") or start_index >= data.get("totalResults", 0):
+                    break
+        return out
+
+    def search_cpe(self, keyword: str) -> list[dict]:
+        if self.offline:
+            return []
+        data = self._nvd_get(NVD_CPES, {"keywordSearch": keyword, "resultsPerPage": 50})
+        seen, out = set(), []
+        for p in data.get("products", []):
+            c = p["cpe"]
+            f = c["cpeName"].split(":")
+            key = ":".join(f[2:5])
+            if key in seen or c.get("deprecated"):
+                continue
+            seen.add(key)
+            title = next((t["title"] for t in c.get("titles", []) if t.get("lang") == "en"), key)
+            out.append({"key": key, "title": title})
+        return out
+
+    def _offline_cves(self, pred) -> list[dict]:
+        out = []
+        for f in sorted((self.offline / "nvd").glob("*.json")):
+            data = json.loads(f.read_text(encoding="utf-8"))
+            out.extend(v["cve"] for v in data.get("vulnerabilities", []) if pred(v["cve"]))
+        return out
+
+    # ---- enrichment -----------------------------------------------------
+    def kev(self) -> dict[str, dict]:
+        if self.offline:
+            p = self.offline / "kev.json"
+            data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"vulnerabilities": []}
+        else:
+            r = self.client.get(KEV_URL)
+            r.raise_for_status()
+            data = r.json()
+        return {v["cveID"]: v for v in data.get("vulnerabilities", [])}
+
+    def epss(self, cve_ids: list[str]) -> dict[str, tuple[float, float]]:
+        out: dict[str, tuple[float, float]] = {}
+        if self.offline:
+            p = self.offline / "epss.json"
+            data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+            return {k: tuple(v) for k, v in data.items() if k in cve_ids}
+        for i in range(0, len(cve_ids), 100):
+            chunk = [c for c in cve_ids[i:i + 100] if c.startswith("CVE-")]
+            if not chunk:
+                continue
+            r = self.client.get(EPSS_URL, params={"cve": ",".join(chunk), "limit": 100})
+            r.raise_for_status()
+            for row in r.json().get("data", []):
+                out[row["cve"]] = (float(row["epss"]), float(row["percentile"]))
+        return out

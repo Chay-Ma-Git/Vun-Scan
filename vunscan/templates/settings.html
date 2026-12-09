@@ -1,0 +1,59 @@
+{% extends "base.html" %}{% from "_macros.html" import icon %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Settings</h1><p>Settings live in <span class="mono">config.toml</span> on the server. Restart the service after editing it.</p></div></div>
+{% if sent %}<div class="banner ok">{{ icon('check') }}Test email sent to {{ cfg.mail_to|join(', ') }}.</div>{% endif %}
+{% if error %}<div class="banner err">{{ icon('alert') }}{{ error }}</div>{% endif %}
+<div class="row r-1-1">
+  <section class="card">
+    <div class="card-head"><h2>Email</h2></div>
+    <div class="card-body">
+      <dl class="facts" style="grid-template-columns:1fr 1fr">
+        <div><dt>SMTP relay</dt><dd>{{ cfg.smtp_host or 'not set' }}{% if cfg.smtp_host %}:{{ cfg.smtp_port }}{% endif %}</dd></div>
+        <div><dt>Security</dt><dd>{{ 'SSL' if cfg.smtp_ssl else ('STARTTLS' if cfg.smtp_starttls else 'none (internal relay)') }}</dd></div>
+        <div><dt>From</dt><dd>{{ cfg.mail_from }}</dd></div>
+        <div><dt>To</dt><dd>{{ cfg.mail_to|join(', ') or 'not set' }}</dd></div>
+        <div><dt>Send when</dt><dd>{{ 'every scan' if cfg.send_when == 'always' else 'something new or newly exploited' }}</dd></div>
+        <div><dt>Minimum severity</dt><dd>{{ cfg.min_severity|capitalize }}</dd></div>
+      </dl>
+      <p class="small muted">Failed scans always send an alert.</p>
+      <div class="actions">
+        <form method="post" action="/settings/test-email"><button class="btn primary">{{ icon('mail') }}Send test email</button></form>
+        <a class="btn" href="/email/preview" target="_blank">Preview digest</a>
+        <a class="btn" href="/email/preview?kind=failure" target="_blank">Preview failure alert</a>
+      </div>
+    </div>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>Scanning</h2></div>
+    <div class="card-body">
+      <dl class="facts" style="grid-template-columns:1fr 1fr">
+        <div><dt>Schedule</dt><dd>{{ cfg.schedule_times|join(', ') }}</dd></div>
+        <div><dt>NVD API key</dt><dd>{{ 'configured' if cfg.nvd_api_key else 'none (slower)' }}</dd></div>
+        <div><dt>CISA KEV</dt><dd>{{ 'on' if cfg.use_kev else 'off' }}</dd></div>
+        <div><dt>FIRST EPSS</dt><dd>{{ 'on' if cfg.use_epss else 'off' }}</dd></div>
+        <div><dt>Proxy</dt><dd>{{ cfg.proxy or 'system / none' }}</dd></div>
+        <div><dt>Keyword lookback</dt><dd>{{ cfg.keyword_lookback_days }} days</dd></div>
+      </dl>
+      <p class="small muted" style="margin-bottom:0">Due dates: {% for k, v in cfg.sla_days.items() %}{{ k|capitalize }} {{ v }}d{{ ', ' if not loop.last }}{% endfor %}. CISA KEV due dates win when sooner.</p>
+    </div>
+  </section>
+</div>
+<section class="card">
+  <div class="card-head"><h2>What leaves this server</h2></div>
+  <div class="card-body">
+    <p style="margin-top:0">Only these outbound HTTPS calls are made, and only during a scan. None of them include asset names, hostnames, serial numbers, IPs or locations.</p>
+    <table class="data"><thead><tr><th>Host</th><th>What is sent</th><th>Why</th></tr></thead><tbody>
+      <tr><td class="mono">services.nvd.nist.gov</td><td>Product names (e.g. <span class="mono">cisco:nx-os</span>) and keywords</td><td>CVE records with affected version ranges</td></tr>
+      <tr><td class="mono">www.cisa.gov</td><td>Nothing (downloads one public file)</td><td>Known Exploited Vulnerabilities catalog</td></tr>
+      <tr><td class="mono">api.first.org</td><td>CVE IDs</td><td>EPSS exploit-probability scores (can be turned off)</td></tr>
+    </tbody></table>
+  </div>
+</section>
+<section class="card" style="margin-top:16px">
+  <div class="card-head"><h2>Product presets</h2></div>
+  <div class="card-body"><table class="data"><thead><tr><th>Preset</th><th>Identifiers</th><th>Version format</th></tr></thead><tbody>
+    {% for p in presets %}<tr><td class="cell-title">{{ p.label }}</td><td class="mono small">{{ p.identifiers|join(' + ') or '—' }}{% if p.keywords %}<div class="faint">keywords: {{ p.keywords|join(', ') }}</div>{% endif %}</td><td class="small muted">{{ p.version_hint }}</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endblock %}

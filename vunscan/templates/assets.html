@@ -1,0 +1,57 @@
+{% extends "base.html" %}{% from "_macros.html" import icon %}
+{% block title %}Inventory{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Inventory</h1><p>Group identical devices (same model and firmware) into one row with a quantity. Versions drive the matching — keep them current.</p></div>
+  <div class="actions">
+    <a class="btn" href="/assets.csv">{{ icon('download') }}Export</a>
+    <button class="btn" type="button" onclick="document.getElementById('import').showModal()">{{ icon('upload') }}Import CSV</button>
+    <a class="btn primary" href="/assets/new">{{ icon('plus') }}Add asset group</a>
+  </div>
+</div>
+{% if request.query_params.get('saved') %}<div class="banner ok">{{ icon('check') }}Saved. The next scan will use the new details.</div>{% endif %}
+{% if request.query_params.get('imported') %}<div class="banner {{ 'warn' if request.query_params.get('errors') else 'ok' }}">{{ icon('check') }}<div>Imported {{ request.query_params.get('imported') }} asset groups{% if request.query_params.get('skipped') != '0' %}, skipped {{ request.query_params.get('skipped') }} blank rows{% endif %}.{% if request.query_params.get('errors') %}<br>Problems: {{ request.query_params.get('errors') }}{% endif %}</div></div>{% endif %}
+
+<section class="card">
+  <form class="filters" method="get">
+    <input type="search" name="q" value="{{ q }}" placeholder="Search name, model, location…" aria-label="Search">
+    <select name="category" onchange="this.form.submit()" aria-label="Category"><option value="">All categories</option>{% for c in CATEGORIES %}<option {% if category == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+    <span class="muted small" style="margin-left:auto">{{ rows|length }} groups · {{ rows|sum(attribute='quantity') }} devices</span>
+  </form>
+  {% if rows %}
+  <div class="table-wrap" style="border-radius:0 0 12px 12px">
+  <table class="data">
+    <thead><tr><th>Asset group</th><th>Category</th><th>Model</th><th>Qty</th><th>Version</th><th>Watching</th><th>Support</th><th>Open findings</th><th></th></tr></thead>
+    <tbody>
+    {% for a in rows %}
+      {% set ids = a.identifiers|loads %}
+      <tr onclick="location.href='/assets/{{ a.id }}/edit'" {% if not a.active %}style="opacity:.55"{% endif %}>
+        <td><div class="cell-title">{{ a.name }}</div><div class="cell-sub">{{ a.location }}{% if a.owner %} · {{ a.owner }}{% endif %}</div></td>
+        <td class="small">{{ a.category }}</td>
+        <td><div class="small">{{ a.vendor }}</div><div class="cell-sub">{{ a.model }}</div></td>
+        <td><strong>{{ a.quantity }}</strong></td>
+        <td class="mono small">{% if a.version %}{{ a.version }}{% if a.version_update %} {{ a.version_update }}{% endif %}{% else %}<span class="badge warn">missing</span>{% endif %}{% if a.build %}<div class="faint">build {{ a.build }}</div>{% endif %}</td>
+        <td class="small">{% for i in ids[:2] %}<div class="mono faint" style="font-size:11.5px">{{ i.split('@')[0] }}</div>{% endfor %}{% if ids|length > 2 %}<span class="faint">+{{ ids|length - 2 }}</span>{% endif %}{% if not ids %}<span class="badge">keywords only</span>{% endif %}</td>
+        <td>{% if a.eol_date and a.eol_date < today %}<span class="badge bad">EOL</span>{% elif a.warranty_end and a.warranty_end < today %}<span class="badge warn">Out of warranty</span>{% elif a.warranty_end %}<span class="badge good">until {{ a.warranty_end }}</span>{% else %}<span class="faint small">—</span>{% endif %}</td>
+        <td onclick="event.stopPropagation()">{% if a.open_n %}<a href="/findings?asset={{ a.id }}"><strong>{{ a.open_n }}</strong></a>{% if a.crit_n %} <span class="badge bad">{{ a.crit_n }} critical</span>{% endif %}{% if a.kev_n %} <span class="badge kev">{{ a.kev_n }} KEV</span>{% endif %}{% else %}<span class="faint">0</span>{% endif %}</td>
+        <td><span class="faint">›</span></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="empty">{{ icon('server') }}<h3>No assets yet</h3>Add a group by hand, or import a CSV (vendor, model, version, quantity is enough).</div>
+  {% endif %}
+</section>
+
+<dialog id="import" class="card" style="padding:0;width:min(560px,92vw);border:1px solid var(--line);color:var(--ink)">
+  <form method="post" action="/assets/import" enctype="multipart/form-data">
+    <div class="form-section"><h2>Import inventory CSV</h2>
+      <p>Columns: <span class="mono">vendor, model, version, quantity</span> are enough — product identifiers are filled in from presets. Optional: <span class="mono">name, category, version_update, build, location, owner, warranty_end, eol_date, identifiers, keywords, notes</span>. Identical rows are merged and their quantity summed.</p>
+      <input type="file" name="file" accept=".csv,text/csv" required>
+      <p class="small" style="margin:12px 0 0"><a href="/static/inventory-template.csv" download>Download a template</a> pre-filled with example rows.</p>
+    </div>
+    <div class="form-section actions" style="justify-content:flex-end"><button type="button" class="btn ghost" onclick="this.closest('dialog').close()">Cancel</button><button class="btn primary">Import</button></div>
+  </form>
+</dialog>
+{% endblock %}

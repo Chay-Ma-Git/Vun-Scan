@@ -1,0 +1,25 @@
+name,category,vendor,model,quantity,version,version_update,build,location,owner,warranty_end,eol_date,identifiers,keywords,notes
+UCS C240 M6SX,Compute,Cisco,UCSC-C240-M6SX,9,,,,,,,,,,Fill in CIMC firmware version e.g. 4.3(2.240002)
+UCS C240 M8S,Compute,Cisco,UCSC-C240-M8S,4,,,,,,,,,,
+UCS C220 M7S,Compute,Cisco,UCSC-C220-M7S,6,,,,,,,,,,
+UCS C240 M5SX,Compute,Cisco,UCSC-C240-M5SX,2,,,,,,,,,,
+HP ProLiant (generation unknown),Compute,HP,ProLiant,1,,,,,,,,,HPE ProLiant,Set generation; Gen9/Gen10 presets give exact iLO matching
+ProLiant DL360 Gen9,Compute,HPE,ProLiant DL360 Gen9,2,,,,,,,,,,iLO 4 firmware version
+PowerStore 500T,Storage,Dell EMC,Powerstore 500T,5,,,,,,,,,,PowerStoreOS version
+PowerStore 1200T,Storage,Dell EMC,Powerstore 1200T,2,,,,,,,,,,
+Unity 380,Storage,Dell EMC,Unity 380,1,,,,,,,,,,Unity OE version
+VNX5300,Storage,Dell EMC,VNX5300,1,,,,,,,,,,End of life
+CLARiiON CX4-480,Storage,Dell,CX4-480,1,,,,,,,,,,End of life
+UCS X-Direct FI 9108,Network,Cisco,UCSX-S9108-100G,2,,,,,,,,,,
+UCS Fabric Interconnect 6454,Network,Cisco,UCS-FI-6454,3,,,,,,,,,,UCS Manager infrastructure version
+MDS 9132T,SAN switch,Cisco,DS-C9132T-K9,8,,,,,,,,,,MDS 9132T 32X32G / -K9 / -K9-SUP are the same switch
+Nasuni filer on Hyper-V 2019,Storage,Nasuni,NVM Filer,1,,,,,,,,,,Nasuni Edge Appliance version
+Nasuni filer on Hyper-V 2016,Storage,Nasuni,NVM Filer,1,,,,,,,,,,
+Nasuni filer on ESXi,Storage,Nasuni,NVM Filer,2,,,,,,,,,,
+Hyper-V Server 2019 host,Virtualization,Microsoft,Hyper-V Server 2019,1,,,17763,,,,,,,Need full build 10.0.17763.xxxx (winver)
+Hyper-V Server 2016 host,Virtualization,Microsoft,Hyper-V Server 2016,1,,,14393,,,,,,,Need full build 10.0.14393.xxxx
+ESXi 8.0 U3 hosts,Virtualization,VMware,ESXi,2,8.0,,24784735,,,,,,,Look up the update letter for this build in Broadcom KB 316595
+vCenter Server,Virtualization,VMware,vCenter Server,1,8.0,,,,,,,,,
+VMware Cloud Foundation,Virtualization,VMware,VCF,1,,,,,,,,,,
+Avamar,Backup,Dell,Avamar,1,,,,,,,,,,
+NVIDIA (fill in product),GPU / AI,NVIDIA,,1,,,,,,,,,NVIDIA,Tell us which: GPU driver / vGPU / BlueField / DGX - each has its own CPE

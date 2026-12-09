@@ -1,0 +1,86 @@
+"""Configuration loaded from config.toml (next to the app, or VUNSCAN_CONFIG)."""
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+@dataclass
+class Config:
+    app_name: str = "VunScan"
+    base_url: str = "http://localhost:8080"
+    host: str = "0.0.0.0"
+    port: int = 8080
+    data_dir: Path = ROOT / "data"
+    password: str = ""              # optional shared password for the UI
+    secret_key: str = "change-me"   # signs the login cookie
+    # scanning
+    schedule_times: list[str] = field(default_factory=lambda: ["06:30", "14:30"])
+    nvd_api_key: str = ""
+    proxy: str = ""
+    ca_bundle: str = ""             # corporate TLS-inspection CA, if any
+    use_kev: bool = True
+    use_epss: bool = True
+    keyword_lookback_days: int = 120
+    offline_fixtures: str = ""      # folder of NVD-shaped JSON (demo / tests)
+    # SLA in days by severity (due date = first seen + SLA)
+    sla_days: dict = field(default_factory=lambda: {"CRITICAL": 15, "HIGH": 30, "MEDIUM": 90, "LOW": 180, "NONE": 365})
+    # email
+    smtp_host: str = ""
+    smtp_port: int = 25
+    smtp_starttls: bool = False
+    smtp_ssl: bool = False
+    smtp_user: str = ""
+    smtp_password: str = ""
+    mail_from: str = "vunscan@localhost"
+    mail_to: list[str] = field(default_factory=list)
+    send_when: str = "new"          # "new" = only when something new/changed, "always" = every scan
+    min_severity: str = "LOW"       # ignore new findings below this in emails
+
+    @property
+    def db_path(self) -> Path:
+        return Path(self.data_dir) / "vunscan.db"
+
+
+def load(path: str | os.PathLike | None = None) -> Config:
+    path = Path(path or os.environ.get("VUNSCAN_CONFIG") or ROOT / "config.toml")
+    cfg = Config()
+    if not path.exists():
+        return cfg
+    raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    app = raw.get("app", {})
+    scan = raw.get("scan", {})
+    mail = raw.get("email", {})
+    cfg.app_name = app.get("name", cfg.app_name)
+    cfg.base_url = app.get("base_url", cfg.base_url).rstrip("/")
+    cfg.host = app.get("host", cfg.host)
+    cfg.port = int(app.get("port", cfg.port))
+    cfg.password = app.get("password", "")
+    cfg.secret_key = app.get("secret_key", cfg.secret_key)
+    if app.get("data_dir"):
+        d = Path(app["data_dir"])
+        cfg.data_dir = d if d.is_absolute() else ROOT / d
+    cfg.schedule_times = scan.get("times", cfg.schedule_times)
+    cfg.nvd_api_key = scan.get("nvd_api_key", "") or os.environ.get("NVD_API_KEY", "")
+    cfg.proxy = scan.get("proxy", "")
+    cfg.ca_bundle = scan.get("ca_bundle", "")
+    cfg.use_kev = scan.get("use_kev", True)
+    cfg.use_epss = scan.get("use_epss", True)
+    cfg.keyword_lookback_days = int(scan.get("keyword_lookback_days", 120))
+    cfg.offline_fixtures = scan.get("offline_fixtures", "")
+    cfg.sla_days.update({k.upper(): int(v) for k, v in scan.get("sla_days", {}).items()})
+    cfg.smtp_host = mail.get("smtp_host", "")
+    cfg.smtp_port = int(mail.get("smtp_port", 25))
+    cfg.smtp_starttls = mail.get("starttls", False)
+    cfg.smtp_ssl = mail.get("ssl", False)
+    cfg.smtp_user = mail.get("username", "")
+    cfg.smtp_password = mail.get("password", "") or os.environ.get("VUNSCAN_SMTP_PASSWORD", "")
+    cfg.mail_from = mail.get("from", cfg.mail_from)
+    cfg.mail_to = mail.get("to", [])
+    cfg.send_when = mail.get("send_when", "new")
+    cfg.min_severity = mail.get("min_severity", "LOW").upper()
+    return cfg

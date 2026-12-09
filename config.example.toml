@@ -1,0 +1,39 @@
+# VunScan configuration. Copy to config.toml and edit. Restart the "VunScan Web" task after changes.
+
+[app]
+name = "VunScan"
+base_url = "http://vunscan.corp.local:8080"   # used for links in emails
+host = "0.0.0.0"
+port = 8080
+data_dir = "data"                              # SQLite database lives here - back this folder up
+secret_key = "CHANGE-ME-to-a-long-random-string"   # the installer generates one
+password = ""                                  # optional shared team password for the UI
+
+[scan]
+# Times are informational here; the schedule itself is the Windows Scheduled Task created by the installer.
+times = ["06:30", "14:30"]
+# Free key from https://nvd.nist.gov/developers/request-an-api-key - makes scans ~10x faster.
+nvd_api_key = ""
+proxy = ""            # e.g. "http://proxy.corp.local:8080" (or set HTTPS_PROXY)
+ca_bundle = ""        # path to your corporate root CA .pem if TLS is inspected
+use_kev = true        # CISA Known Exploited Vulnerabilities
+use_epss = true       # FIRST EPSS exploit-probability scores (sends CVE IDs to api.first.org)
+keyword_lookback_days = 120
+
+[scan.sla_days]       # due date = first seen + days (CISA KEV due date wins if sooner)
+CRITICAL = 15
+HIGH = 30
+MEDIUM = 90
+LOW = 180
+
+[email]
+smtp_host = "smtp.corp.local"   # your internal relay / Exchange connector
+smtp_port = 25
+starttls = false
+ssl = false
+username = ""
+password = ""                   # or set VUNSCAN_SMTP_PASSWORD
+from = "VunScan <vunscan@corp.local>"
+to = ["infra-team@corp.local"]
+send_when = "new"               # "new" = only when something new / newly exploited; "always" = every scan
+min_severity = "LOW"            # don't email new findings below this (they still appear in the UI)

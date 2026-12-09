@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+data/
+data-demo/
+config.toml
+demo.toml
+.pytest_cache/

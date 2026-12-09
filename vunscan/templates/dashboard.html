@@ -1,0 +1,92 @@
+{% extends "base.html" %}{% from "_macros.html" import icon, sev as sevm, status %}
+{% block title %}Overview{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Overview</h1><p>{{ assets_total[0] }} asset groups · {{ assets_total[1] }} devices tracked · {{ affected }} groups with open findings</p></div>
+  <div class="actions">
+    <a class="btn" href="/findings.csv">{{ icon('download') }}Export</a>
+    <form method="post" action="/scans/run"><button class="btn primary" {% if running %}disabled{% endif %}>{{ icon('play') }}{{ 'Scanning…' if running else 'Scan now' }}</button></form>
+  </div>
+</div>
+
+{% set total_open = sev.values()|sum %}
+<div class="kpis">
+  <a class="card kpi" style="--k:var(--crit)" href="/findings?severity=CRITICAL"><div class="label"><span class="dot"></span>Critical</div><div class="value">{{ sev.get('CRITICAL', 0) }}</div><div class="sub">open</div></a>
+  <a class="card kpi" style="--k:var(--high)" href="/findings?severity=HIGH"><div class="label"><span class="dot"></span>High</div><div class="value">{{ sev.get('HIGH', 0) }}</div><div class="sub">open</div></a>
+  <a class="card kpi" style="--k:var(--kev)" href="/findings?kev=1"><div class="label">{{ icon('flame', 14) }}Exploited in the wild</div><div class="value">{{ kev }}</div><div class="sub">on CISA KEV list</div></a>
+  <a class="card kpi" style="--k:{{ 'var(--crit)' if overdue else 'transparent' }}" href="/findings?overdue=1"><div class="label">Past due date</div><div class="value" {% if overdue %}style="color:var(--crit)"{% endif %}>{{ overdue }}</div><div class="sub">by severity SLA</div></a>
+  <a class="card kpi" href="/findings?status=handled"><div class="label">Handled</div><div class="value">{{ (status_counts.get('risk_accepted',0) + status_counts.get('mitigated',0) + status_counts.get('eol',0) + status_counts.get('not_affected',0)) }}</div><div class="sub">accepted · mitigated · EOL</div></a>
+  <a class="card kpi" style="--k:{{ 'var(--med)' if oow else 'transparent' }}" href="/assets"><div class="label">Out of warranty / EOL</div><div class="value">{{ oow }}</div><div class="sub">asset groups</div></a>
+</div>
+
+<div class="row r-2-1">
+  <section class="card">
+    <div class="card-head"><h2>Needs attention</h2><a class="link" href="/findings">All {{ total_open }} open →</a></div>
+    {% if attention %}
+    <div class="table-wrap" style="margin-top:10px">
+    <table class="data">
+      <thead><tr><th>Severity</th><th>CVE</th><th>Affected</th><th>Status</th></tr></thead>
+      <tbody>
+      {% for f in attention %}
+        <tr data-finding="{{ f.id }}">
+          <td>{{ sevm(f.severity) }}</td>
+          <td class="cve">{{ f.cve_id }}{% if f.kev %} <span class="badge kev">KEV</span>{% endif %}</td>
+          <td><div class="cell-title">{{ f.asset }}{% if f.quantity > 1 %} <span class="faint">×{{ f.quantity }}</span>{% endif %}</div><div class="cell-sub">{{ f.description }}</div></td>
+          <td>{{ status(f.status) }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}
+      <div class="empty">{{ icon('check') }}<h3>Nothing open</h3>{% if not last_scan %}Add your inventory and run the first scan.{% else %}Every match has been triaged.{% endif %}</div>
+    {% endif %}
+  </section>
+
+  <div class="grid" style="align-content:start">
+    <section class="card">
+      <div class="card-head"><h2>Open by severity</h2><span class="muted small">{{ total_open }} total</span></div>
+      <div class="card-body">
+        <div class="stack" role="img" aria-label="Open findings by severity">
+          {% for s in ['CRITICAL','HIGH','MEDIUM','LOW','NONE'] %}{% if sev.get(s) %}<span class="sev-{{ s }}" style="flex:{{ sev[s] }}"></span>{% endif %}{% endfor %}
+        </div>
+        <div class="legend">{% for s in ['CRITICAL','HIGH','MEDIUM','LOW'] %}<span class="sev-{{ s }}"><i></i>{{ s|capitalize }} {{ sev.get(s, 0) }}</span>{% endfor %}</div>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>Scan history</h2><a class="link" href="/scans">Log →</a></div>
+      <div class="card-body">
+        {% if scans %}
+        {% set peak = [scans|map(attribute='open_findings')|max, 1]|max %}
+        <div class="spark" aria-label="Open findings after each scan">
+          {% for s in scans %}<a href="/scans#scan-{{ s.id }}" class="{{ 'fail' if s.status == 'failed' else '' }}" style="height:{{ [8, (s.open_findings / peak * 100)|int]|max if s.status != 'failed' else 100 }}%" title="#{{ s.id }} · {{ s.started_at|d }} · {{ s.status }} · {{ s.open_findings }} open, {{ s.new_findings }} new"></a>{% endfor %}
+        </div>
+        <div class="legend"><span>Open findings after each scan</span><span style="--c:var(--crit)"><i></i>failed</span></div>
+        {% else %}<p class="muted" style="margin:0">No scans yet.</p>{% endif %}
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="row r-1-1">
+  <section class="card">
+    <div class="card-head"><h2>Open findings by category</h2></div>
+    <div class="card-body">
+      {% for cat, counts in cats.items() %}
+        {% set n = counts.values()|sum %}
+        <div class="catrow"><a href="/findings?category={{ cat|urlencode }}" class="cell-title">{{ cat }}</a>
+          <div class="stack">{% for s in ['CRITICAL','HIGH','MEDIUM','LOW','NONE'] %}{% if counts[s] %}<span class="sev-{{ s }}" style="flex:{{ counts[s] }}" title="{{ s|capitalize }}: {{ counts[s] }}"></span>{% endif %}{% endfor %}</div>
+          <span class="n">{{ n }}</span></div>
+      {% else %}<p class="muted" style="margin:0">No open findings.</p>{% endfor %}
+    </div>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>Risk acceptances expiring soon</h2><span class="muted small">next 30 days</span></div>
+    <div class="card-body">
+      {% for f in expiring %}
+        <div class="catrow" style="grid-template-columns:1fr auto" data-finding="{{ f.id }}"><div><span class="mono">{{ f.cve_id }}</span> · {{ f.asset }}<div class="cell-sub">{{ f.status_note }} — {{ f.status_by }}</div></div><span class="badge warn">{{ icon('calendar', 12) }}{{ f.accepted_until }}</span></div>
+      {% else %}<p class="muted" style="margin:0">None. Accepted risks come back to review automatically when they expire.</p>{% endfor %}
+    </div>
+  </section>
+</div>
+{% include "_drawer.html" %}
+{% endblock %}

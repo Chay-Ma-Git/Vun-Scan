@@ -1,0 +1,16 @@
+{{ cfg.app_name }} - {{ subject }}
+{{ when }}{% if scan.scan_id %} (scan #{{ scan.scan_id }}){% endif %}
+
+{% if n %}Critical {{ counts.CRITICAL }} | High {{ counts.HIGH }} | Medium {{ counts.MEDIUM }} | Low {{ counts.LOW }}{% if kev %}
+{{ kev }} actively exploited (CISA KEV) - start there.{% endif %}
+
+{% for i in items %}- {{ i.cve }} [{{ i.severity }}{% if i.score %} {{ i.score }}{% endif %}]{% if i.kev %} [EXPLOITED]{% endif %}
+  {{ i.assets|join(', ') }}
+  {{ i.desc }}
+  {% if i.fixed_in %}Fix: upgrade to {{ i.fixed_in }} or later. {% endif %}Due {{ i.due }}.
+{% endfor %}{% if more %}+ {{ more }} more in the dashboard
+{% endif %}{% else %}No new vulnerabilities matched your inventory.
+{% endif %}
+Open findings: {{ open_total }} | Past due: {{ overdue }} | Acceptances expiring in 14 days: {{ expiring }}
+
+Review: {{ cfg.base_url }}/findings?status=new

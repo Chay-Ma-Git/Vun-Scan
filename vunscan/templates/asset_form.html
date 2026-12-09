@@ -1,0 +1,55 @@
+{% extends "base.html" %}{% from "_macros.html" import icon %}
+{% block title %}{{ 'Edit' if a and a.id else 'Add' }} asset group{% endblock %}
+{% block content %}
+{% set ids = (a.identifiers|loads) if a and a.identifiers else [] %}
+{% set kws = (a.keywords|loads) if a and a.keywords else [] %}
+<div class="page-head">
+  <div><a href="/assets" class="small">← Inventory</a><h1 style="margin-top:6px">{{ a.name if a and a.id else 'Add asset group' }}</h1></div>
+  {% if a and a.id %}<form method="post" action="/assets/{{ a.id }}/delete" onsubmit="return confirm('Delete this asset group and all its findings and history?')"><button class="btn danger">Delete</button></form>{% endif %}
+</div>
+{% if error %}<div class="banner err">{{ icon('alert') }}{{ error }}</div>{% endif %}
+<form method="post" action="{{ '/assets/' ~ a.id if a and a.id else '/assets' }}" class="card" id="asset-form">
+  <div class="form-section">
+    <h2>What is it?</h2><p>Pick a preset to fill in the product identifiers, or set them up yourself below.</p>
+    <div class="preset-grid" id="presets">
+      {% for p in presets %}<button type="button" class="preset {{ 'on' if a and a.preset == p.key else '' }}" data-preset="{{ p.key }}"><b>{{ p.label }}</b><span>{{ p.category }}</span></button>{% endfor %}
+    </div>
+    <input type="hidden" name="preset" id="preset" value="{{ a.preset if a else '' }}">
+  </div>
+  <div class="form-section">
+    <h2>Details</h2><p>One row per group of identical devices.</p>
+    <div class="grid g3">
+      <div class="field"><label for="name">Name</label><input id="name" name="name" required value="{{ a.name if a else '' }}" placeholder="MDS fabric A – DC1"></div>
+      <div class="field"><label for="category">Category</label><select id="category" name="category">{% for c in CATEGORIES %}<option {% if a and a.category == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="quantity">Quantity</label><input id="quantity" type="number" min="1" name="quantity" value="{{ a.quantity if a else 1 }}"></div>
+      <div class="field"><label for="vendor">Vendor</label><input id="vendor" name="vendor" value="{{ a.vendor if a else '' }}"></div>
+      <div class="field"><label for="model">Model</label><input id="model" name="model" value="{{ a.model if a else '' }}" placeholder="DS-C9132T-K9"></div>
+      <div class="field"><label for="location">Location</label><input id="location" name="location" value="{{ a.location if a else '' }}"></div>
+    </div>
+    <div class="grid g4">
+      <div class="field"><label for="version">Firmware / OS version</label><input id="version" name="version" class="mono" value="{{ a.version if a else '' }}"><div class="hint" id="version-hint">The version the vendor uses in advisories.</div></div>
+      <div class="field"><label for="version_update">Update / patch level</label><input id="version_update" name="version_update" class="mono" value="{{ a.version_update if a else '' }}" placeholder="update3e"><div class="hint">VMware-style updates. Leave blank otherwise.</div></div>
+      <div class="field"><label for="build">Build</label><input id="build" name="build" class="mono" value="{{ a.build if a else '' }}" placeholder="24784735"><div class="hint">For reference only.</div></div>
+      <div class="field"><label for="owner">Owner / team</label><input id="owner" name="owner" value="{{ a.owner if a else '' }}"></div>
+      <div class="field"><label for="warranty_end">Warranty / support ends</label><input id="warranty_end" type="date" name="warranty_end" value="{{ a.warranty_end or '' if a else '' }}"></div>
+      <div class="field"><label for="eol_date">Vendor end of life</label><input id="eol_date" type="date" name="eol_date" value="{{ a.eol_date or '' if a else '' }}"></div>
+      <div class="field" style="grid-column:span 2"><label for="notes">Notes</label><input id="notes" name="notes" value="{{ a.notes if a else '' }}"></div>
+    </div>
+  </div>
+  <div class="form-section">
+    <h2>What to match against</h2>
+    <p>Product identifiers use NVD's CPE naming (<span class="mono">type:vendor:product</span>). Software rows inherit the version above unless you set one. Add the <strong>hardware</strong> row when you can: many Cisco CVEs only apply to some models, and the hardware row lets the scanner rule those out.</p>
+    <div id="idents"></div>
+    <div class="actions" style="margin-top:4px">
+      <button type="button" class="btn sm" id="add-ident">{{ icon('plus') }}Add identifier</button>
+      <div style="display:flex;gap:6px;flex:1;min-width:260px;max-width:460px"><input id="cpe-q" placeholder="Find a CPE in NVD, e.g. powerstore" style="height:30px"><button type="button" class="btn sm" id="cpe-go">{{ icon('search') }}Find</button></div>
+    </div>
+    <div id="cpe-results"></div>
+    <textarea name="identifiers" id="identifiers" hidden>{{ ids|join('\n') }}</textarea>
+    <div class="field" style="margin-top:18px"><label for="keywords">Keyword watch (optional)</label><input id="keywords" name="keywords" value="{{ kws|join(', ') }}" placeholder="Nasuni, PowerStore"><div class="hint">Catches brand-new CVEs NVD has not analysed yet (no version data). Comma-separated. They show as "Keyword watch" for you to judge.</div></div>
+    <label class="chk"><input type="checkbox" name="active" value="1" {% if not a or a.active is not defined or a.active %}checked{% endif %}>Include in scans</label>
+  </div>
+  <div class="form-section actions" style="justify-content:flex-end"><a class="btn ghost" href="/assets">Cancel</a><button class="btn primary">Save asset group</button></div>
+</form>
+<script>window.PRESETS = {{ presets_json|safe }};</script>
+{% endblock %}

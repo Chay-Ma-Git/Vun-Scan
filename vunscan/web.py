@@ -1,0 +1,474 @@
+"""Web UI (FastAPI + server-rendered Jinja). No external CDNs - works on an isolated network."""
+from __future__ import annotations
+
+import csv
+import hashlib
+import hmac
+import io
+import json
+import threading
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from urllib.parse import urlencode
+
+from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from . import __version__, cpe, db as dbm, notifier, presets
+from .config import Config, load
+from .scanner import Scanner, ScanError, asset_identities
+from .sources.feeds import Feeds
+from .statuses import CATEGORIES, HANDLED, OPEN, SEV_RANK, SEVERITIES, STATUSES
+
+HERE = Path(__file__).parent
+COOKIE = "vunscan_user"
+
+
+def create_app(cfg: Config | None = None) -> FastAPI:
+    cfg = cfg or load()
+    database = dbm.Database(cfg.db_path)
+    app = FastAPI(title=cfg.app_name, docs_url=None, redoc_url=None, openapi_url=None)
+    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+    tpl = Jinja2Templates(directory=HERE / "templates")
+    tpl.env.globals.update(cfg=cfg, STATUSES=STATUSES, SEVERITIES=SEVERITIES, CATEGORIES=CATEGORIES,
+                           CONF=cpe.CONFIDENCE_LABELS, version=__version__, PART_LABELS=cpe.PART_LABELS)
+    tpl.env.filters["ago"] = _ago
+    tpl.env.filters["d"] = lambda v: (v or "")[:10]
+    tpl.env.filters["loads"] = dbm.loads
+    tpl.env.globals["qs"] = lambda params, **kw: urlencode({k: v for k, v in {**params, **kw}.items() if v not in (None, "")})
+    state = {"scan_thread": None}
+
+    # ---------- auth: optional shared password, always a name for the audit trail ----------
+    def sign(name: str) -> str:
+        sig = hmac.new(cfg.secret_key.encode(), name.encode(), hashlib.sha256).hexdigest()[:24]
+        return f"{name}|{sig}"
+
+    def current_user(request: Request) -> str | None:
+        raw = request.cookies.get(COOKIE, "")
+        name, _, sig = raw.rpartition("|")
+        if name and hmac.compare_digest(sign(name), raw):
+            return name
+        return None
+
+    @app.middleware("http")
+    async def require_login(request: Request, call_next):
+        path = request.url.path
+        if path.startswith("/static") or path in ("/login", "/healthz"):
+            return await call_next(request)
+        user = current_user(request)
+        if not user:
+            if path.startswith("/api/"):
+                return JSONResponse({"error": "not signed in"}, status_code=401)
+            return RedirectResponse("/login?" + urlencode({"next": str(request.url.path)}), status_code=303)
+        request.state.user = user
+        return await call_next(request)
+
+    def render(request: Request, name: str, **ctx):
+        with database.connect() as c:
+            last = c.execute("SELECT * FROM scans ORDER BY id DESC LIMIT 1").fetchone()
+            last_ok = c.execute("SELECT finished_at FROM scans WHERE status LIKE 'ok%' ORDER BY id DESC LIMIT 1").fetchone()
+            new_count = c.execute("SELECT COUNT(*) FROM findings WHERE status='new'").fetchone()[0]
+        stale = not last_ok or datetime.fromisoformat(last_ok[0]) < datetime.now().astimezone() - timedelta(hours=26)
+        running = state["scan_thread"] is not None and state["scan_thread"].is_alive()
+        return tpl.TemplateResponse(request, name, {"user": getattr(request.state, "user", None), "last_scan": last,
+                                                    "stale": stale, "running": running, "nav_new": new_count,
+                                                    "path": request.url.path, "today": dbm.today(), **ctx})
+
+    @app.get("/healthz")
+    def healthz():
+        return {"ok": True, "version": __version__}
+
+    @app.get("/login", response_class=HTMLResponse)
+    def login_page(request: Request, next: str = "/", error: str = ""):
+        return tpl.TemplateResponse(request, "login.html", {"next": next, "error": error, "need_password": bool(cfg.password)})
+
+    @app.post("/login")
+    def login(name: str = Form(...), password: str = Form(""), next: str = Form("/")):
+        name = name.strip()[:60].replace("|", "")
+        if not name:
+            return RedirectResponse("/login?error=Enter+your+name", status_code=303)
+        if cfg.password and not hmac.compare_digest(password, cfg.password):
+            return RedirectResponse("/login?error=Wrong+password&" + urlencode({"next": next}), status_code=303)
+        resp = RedirectResponse(next if next.startswith("/") else "/", status_code=303)
+        resp.set_cookie(COOKIE, sign(name), httponly=True, samesite="lax", max_age=60 * 60 * 24 * 30)
+        return resp
+
+    @app.get("/logout")
+    def logout():
+        resp = RedirectResponse("/login", status_code=303)
+        resp.delete_cookie(COOKIE)
+        return resp
+
+    # ---------- dashboard ----------
+    @app.get("/", response_class=HTMLResponse)
+    def dashboard(request: Request):
+        o = ",".join("?" * len(OPEN))
+        with database.connect() as c:
+            sev = {r["severity"] or "NONE": r["n"] for r in c.execute(
+                f"""SELECT cves.severity, COUNT(*) n FROM findings f JOIN cves ON cves.id=f.cve_id
+                    WHERE f.status IN ({o}) GROUP BY cves.severity""", OPEN)}
+            kev = c.execute(f"SELECT COUNT(*) FROM findings f JOIN cves ON cves.id=f.cve_id WHERE f.status IN ({o}) AND cves.kev=1", OPEN).fetchone()[0]
+            overdue = c.execute(f"SELECT COUNT(*) FROM findings WHERE status IN ({o}) AND due_date < ?", (*OPEN, dbm.today())).fetchone()[0]
+            status_counts = {r["status"]: r["n"] for r in c.execute("SELECT status, COUNT(*) n FROM findings GROUP BY status")}
+            assets_total = c.execute("SELECT COUNT(*), COALESCE(SUM(quantity),0) FROM assets WHERE active=1").fetchone()
+            affected = c.execute(f"SELECT COUNT(DISTINCT asset_id) FROM findings WHERE status IN ({o})", OPEN).fetchone()[0]
+            oow = c.execute("SELECT COUNT(*) FROM assets WHERE active=1 AND ((warranty_end IS NOT NULL AND warranty_end!='' AND warranty_end < ?) OR (eol_date IS NOT NULL AND eol_date!='' AND eol_date < ?))",
+                            (dbm.today(), dbm.today())).fetchone()[0]
+            attention = c.execute(f"""SELECT f.*, a.name asset, a.quantity, cves.severity, cves.cvss_score, cves.kev, cves.epss, cves.description
+                                     FROM findings f JOIN assets a ON a.id=f.asset_id JOIN cves ON cves.id=f.cve_id
+                                     WHERE f.status IN ({o})
+                                     ORDER BY cves.kev DESC, CASE cves.severity WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END,
+                                              cves.cvss_score DESC LIMIT 8""", OPEN).fetchall()
+            by_cat = c.execute(f"""SELECT a.category, cves.severity, COUNT(*) n FROM findings f JOIN assets a ON a.id=f.asset_id
+                                   JOIN cves ON cves.id=f.cve_id WHERE f.status IN ({o}) GROUP BY a.category, cves.severity""", OPEN).fetchall()
+            expiring = c.execute("""SELECT f.*, a.name asset FROM findings f JOIN assets a ON a.id=f.asset_id
+                                    WHERE f.status='risk_accepted' AND f.accepted_until <= date('now','+30 day')
+                                    ORDER BY f.accepted_until LIMIT 5""").fetchall()
+            scans = c.execute("SELECT * FROM scans ORDER BY id DESC LIMIT 14").fetchall()
+        cats: dict[str, dict] = {}
+        for r in by_cat:
+            cats.setdefault(r["category"], {s: 0 for s in SEVERITIES})[r["severity"] or "NONE"] = r["n"]
+        cats = dict(sorted(cats.items(), key=lambda kv: -sum(kv[1].values())))
+        return render(request, "dashboard.html", sev=sev, kev=kev, overdue=overdue, status_counts=status_counts,
+                      assets_total=assets_total, affected=affected, oow=oow, attention=attention, cats=cats,
+                      expiring=expiring, scans=list(reversed(scans)))
+
+    # ---------- findings ----------
+    def query_findings(params: dict):
+        where, args = [], []
+        status = params.get("status") or "open"
+        if status == "open":
+            where.append(f"f.status IN ({','.join('?'*len(OPEN))})"); args += OPEN
+        elif status == "handled":
+            where.append(f"f.status IN ({','.join('?'*len(HANDLED))})"); args += HANDLED
+        elif status != "all":
+            where.append("f.status = ?"); args.append(status)
+        if params.get("severity"):
+            where.append("cves.severity = ?"); args.append(params["severity"])
+        if params.get("category"):
+            where.append("a.category = ?"); args.append(params["category"])
+        if params.get("asset"):
+            where.append("a.id = ?"); args.append(params["asset"])
+        if params.get("kev"):
+            where.append("cves.kev = 1")
+        if params.get("overdue"):
+            where.append("f.due_date < ?"); args.append(dbm.today())
+        if params.get("q"):
+            like = f"%{params['q']}%"
+            where.append("(f.cve_id LIKE ? OR a.name LIKE ? OR a.model LIKE ? OR cves.description LIKE ? OR f.owner LIKE ?)")
+            args += [like] * 5
+        sql = f"""SELECT f.*, a.name asset, a.model, a.vendor, a.category, a.quantity, a.version, a.version_update, a.warranty_end,
+                         cves.severity, cves.cvss_score, cves.kev, cves.kev_due, cves.epss, cves.description, cves.published
+                  FROM findings f JOIN assets a ON a.id=f.asset_id JOIN cves ON cves.id=f.cve_id
+                  {'WHERE ' + ' AND '.join(where) if where else ''}
+                  ORDER BY cves.kev DESC, CASE cves.severity WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END,
+                           cves.cvss_score DESC, f.first_seen DESC LIMIT 2000"""
+        with database.connect() as c:
+            return c.execute(sql, args).fetchall()
+
+    @app.get("/findings", response_class=HTMLResponse)
+    def findings(request: Request):
+        params = dict(request.query_params)
+        rows = query_findings(params)
+        with database.connect() as c:
+            assets = c.execute("SELECT id, name FROM assets ORDER BY name").fetchall()
+        return render(request, "findings.html", rows=rows, params=params, assets=assets)
+
+    @app.get("/findings.csv")
+    def findings_csv(request: Request):
+        rows = query_findings(dict(request.query_params))
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["cve", "severity", "cvss", "kev", "epss", "asset", "model", "category", "quantity", "version", "status",
+                    "owner", "ticket", "note", "accepted_until", "due_date", "fixed_in", "confidence", "first_seen", "last_seen"])
+        for r in rows:
+            w.writerow([r["cve_id"], r["severity"], r["cvss_score"], "yes" if r["kev"] else "", r["epss"], r["asset"], r["model"],
+                        r["category"], r["quantity"], r["version"], STATUSES[r["status"]]["label"], r["owner"], r["ticket"],
+                        r["status_note"], r["accepted_until"], r["due_date"], r["fixed_in"],
+                        cpe.CONFIDENCE_LABELS.get(r["confidence"]), r["first_seen"][:10], r["last_seen"][:10]])
+        return Response(buf.getvalue(), media_type="text/csv",
+                        headers={"Content-Disposition": f"attachment; filename=vunscan-findings-{dbm.today()}.csv"})
+
+    @app.get("/findings/{fid}", response_class=HTMLResponse)
+    def finding_detail(request: Request, fid: int):
+        with database.connect() as c:
+            f = c.execute("""SELECT f.*, a.name asset, a.model, a.vendor, a.category, a.quantity, a.version, a.version_update,
+                                    a.build, a.warranty_end, a.eol_date, a.identifiers, cves.*,
+                                    f.id AS fid
+                             FROM findings f JOIN assets a ON a.id=f.asset_id JOIN cves ON cves.id=f.cve_id WHERE f.id=?""", (fid,)).fetchone()
+            if not f:
+                raise HTTPException(404)
+            hist = c.execute("SELECT * FROM history WHERE finding_id=? ORDER BY id DESC", (fid,)).fetchall()
+            siblings = c.execute("""SELECT f.id, f.status, a.name, a.quantity FROM findings f JOIN assets a ON a.id=f.asset_id
+                                    WHERE f.cve_id=? AND f.id != ?""", (f["cve_id"], fid)).fetchall()
+        return render(request, "finding_detail.html", f=f, hist=hist, siblings=siblings)
+
+    @app.post("/api/findings/status")
+    async def set_status(request: Request):
+        body = await request.json()
+        ids = [int(i) for i in body.get("ids", [])]
+        status = body.get("status")
+        note = (body.get("note") or "").strip()
+        until = body.get("accepted_until") or None
+        if status not in STATUSES or not ids:
+            return JSONResponse({"error": "pick a status"}, status_code=400)
+        if status == "risk_accepted":
+            if not until:
+                return JSONResponse({"error": "Risk acceptance needs an expiry date"}, status_code=400)
+            if not note:
+                return JSONResponse({"error": "Risk acceptance needs a justification"}, status_code=400)
+            if until > (date.today() + timedelta(days=366)).isoformat():
+                return JSONResponse({"error": "Acceptances can last at most one year"}, status_code=400)
+        if status in ("not_affected", "mitigated") and not note:
+            return JSONResponse({"error": "Add a short note explaining why"}, status_code=400)
+        now = dbm.now()
+        with database.connect() as c:
+            for fid in ids:
+                c.execute("""UPDATE findings SET status=?, status_note=?, status_by=?, status_at=?, accepted_until=?,
+                             owner=COALESCE(?, owner), ticket=COALESCE(?, ticket) WHERE id=?""",
+                          (status, note, request.state.user, now, until if status == "risk_accepted" else None,
+                           body.get("owner"), body.get("ticket"), fid))
+                label = STATUSES[status]["label"] + (f" until {until}" if status == "risk_accepted" else "")
+                c.execute("INSERT INTO history (finding_id, at, actor, action, note) VALUES (?,?,?,?,?)",
+                          (fid, now, request.state.user, label, note))
+        return {"ok": True, "updated": len(ids)}
+
+    # ---------- inventory ----------
+    @app.get("/assets", response_class=HTMLResponse)
+    def assets(request: Request, q: str = "", category: str = ""):
+        o = ",".join("?" * len(OPEN))
+        with database.connect() as c:
+            rows = c.execute(f"""SELECT a.*,
+                       (SELECT COUNT(*) FROM findings f WHERE f.asset_id=a.id AND f.status IN ({o})) open_n,
+                       (SELECT COUNT(*) FROM findings f JOIN cves ON cves.id=f.cve_id WHERE f.asset_id=a.id AND f.status IN ({o}) AND cves.severity='CRITICAL') crit_n,
+                       (SELECT COUNT(*) FROM findings f JOIN cves ON cves.id=f.cve_id WHERE f.asset_id=a.id AND f.status IN ({o}) AND cves.kev=1) kev_n
+                FROM assets a WHERE (? = '' OR a.category = ?)
+                  AND (? = '' OR a.name LIKE ? OR a.model LIKE ? OR a.vendor LIKE ? OR a.location LIKE ?)
+                ORDER BY a.category, a.vendor, a.model, a.name""",
+                (*OPEN, *OPEN, *OPEN, category, category, q, f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%")).fetchall()
+        return render(request, "assets.html", rows=rows, q=q, category=category)
+
+    def asset_form(request: Request, asset=None, error: str = ""):
+        return render(request, "asset_form.html", a=asset, error=error, presets=presets.PRESETS,
+                      presets_json=json.dumps({p["key"]: p for p in presets.PRESETS}))
+
+    @app.get("/assets/new", response_class=HTMLResponse)
+    def asset_new(request: Request):
+        return asset_form(request)
+
+    @app.get("/assets/{aid}/edit", response_class=HTMLResponse)
+    def asset_edit(request: Request, aid: int):
+        with database.connect() as c:
+            a = c.execute("SELECT * FROM assets WHERE id=?", (aid,)).fetchone()
+        if not a:
+            raise HTTPException(404)
+        return asset_form(request, a)
+
+    def _clean_asset(form) -> dict:
+        idents = []
+        for line in (form.get("identifiers") or "").splitlines():
+            if line.strip():
+                idents.append(str(cpe.Identity.parse(line)))
+        kws = [k.strip() for k in (form.get("keywords") or "").replace("\n", ",").split(",") if k.strip()]
+        data = {k: (form.get(k) or "").strip() for k in
+                ("name", "category", "vendor", "model", "version", "version_update", "build", "location", "owner",
+                 "warranty_end", "eol_date", "notes", "preset")}
+        if not data["name"]:
+            raise ValueError("Give the asset group a name")
+        data["quantity"] = max(1, int(form.get("quantity") or 1))
+        data["identifiers"] = json.dumps(idents)
+        data["keywords"] = json.dumps(kws)
+        data["active"] = 1 if form.get("active", "1") in ("1", "on", "true") else 0
+        if not idents and not kws:
+            raise ValueError("Add at least one product identifier or keyword - otherwise nothing can be matched")
+        return data
+
+    @app.post("/assets")
+    async def asset_create(request: Request):
+        form = dict(await request.form())
+        try:
+            data = _clean_asset(form)
+        except ValueError as e:
+            return asset_form(request, _form_back(form, None), str(e))
+        now = dbm.now()
+        with database.connect() as c:
+            cols = list(data) + ["created_at", "updated_at"]
+            c.execute(f"INSERT INTO assets ({','.join(cols)}) VALUES ({','.join('?'*len(cols))})", (*data.values(), now, now))
+        return RedirectResponse("/assets?saved=1", status_code=303)
+
+    @app.post("/assets/{aid}")
+    async def asset_update(request: Request, aid: int):
+        form = dict(await request.form())
+        try:
+            data = _clean_asset(form)
+        except ValueError as e:
+            return asset_form(request, _form_back(form, aid), str(e))
+        with database.connect() as c:
+            c.execute(f"UPDATE assets SET {', '.join(k + '=?' for k in data)}, updated_at=? WHERE id=?",
+                      (*data.values(), dbm.now(), aid))
+        return RedirectResponse("/assets?saved=1", status_code=303)
+
+    @app.post("/assets/{aid}/delete")
+    def asset_delete(aid: int):
+        with database.connect() as c:
+            c.execute("DELETE FROM assets WHERE id=?", (aid,))
+        return RedirectResponse("/assets", status_code=303)
+
+    @app.get("/assets.csv")
+    def assets_csv():
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        cols = ["name", "category", "vendor", "model", "quantity", "version", "version_update", "build", "location", "owner",
+                "warranty_end", "eol_date", "identifiers", "keywords", "notes"]
+        w.writerow(cols)
+        with database.connect() as c:
+            for a in c.execute("SELECT * FROM assets ORDER BY category, name"):
+                w.writerow([("; ".join(dbm.loads(a[k])) if k in ("identifiers", "keywords") else a[k]) for k in cols])
+        return Response(buf.getvalue(), media_type="text/csv",
+                        headers={"Content-Disposition": "attachment; filename=vunscan-inventory.csv"})
+
+    @app.post("/assets/import")
+    async def assets_import(request: Request, file: UploadFile):
+        text = (await file.read()).decode("utf-8-sig")
+        added, skipped, errors = import_csv(database, text)
+        return RedirectResponse("/assets?" + urlencode({"imported": added, "skipped": skipped, "errors": "; ".join(errors[:5])}), status_code=303)
+
+    # ---------- scans / settings ----------
+    @app.get("/scans", response_class=HTMLResponse)
+    def scans(request: Request):
+        with database.connect() as c:
+            rows = c.execute("SELECT * FROM scans ORDER BY id DESC LIMIT 60").fetchall()
+        return render(request, "scans.html", rows=rows)
+
+    @app.post("/scans/run")
+    def scan_run():
+        if state["scan_thread"] and state["scan_thread"].is_alive():
+            return RedirectResponse("/scans", status_code=303)
+
+        def job():
+            try:
+                Scanner(cfg, database).run(trigger="manual")
+            except ScanError:
+                pass
+        state["scan_thread"] = threading.Thread(target=job, daemon=True)
+        state["scan_thread"].start()
+        return RedirectResponse("/scans?started=1", status_code=303)
+
+    @app.get("/api/scan-status")
+    def scan_status():
+        with database.connect() as c:
+            last = c.execute("SELECT id, status, started_at, finished_at FROM scans ORDER BY id DESC LIMIT 1").fetchone()
+        running = state["scan_thread"] is not None and state["scan_thread"].is_alive()
+        return {"running": running, "last": dict(last) if last else None}
+
+    @app.get("/settings", response_class=HTMLResponse)
+    def settings(request: Request, sent: str = "", error: str = ""):
+        return render(request, "settings.html", sent=sent, error=error, presets=presets.PRESETS)
+
+    @app.post("/settings/test-email")
+    def test_email(request: Request):
+        with database.connect() as c:
+            ids = [r[0] for r in c.execute(f"SELECT id FROM findings WHERE status IN ({','.join('?'*len(OPEN))}) LIMIT 6", OPEN)]
+        try:
+            subject, html, text = notifier.render_digest(cfg, database, ids)
+            notifier.send(cfg, "[TEST] " + subject, html, text)
+        except Exception as e:  # noqa: BLE001
+            return RedirectResponse("/settings?" + urlencode({"error": str(e)}), status_code=303)
+        return RedirectResponse("/settings?sent=1", status_code=303)
+
+    @app.get("/email/preview", response_class=HTMLResponse)
+    def email_preview(kind: str = "digest"):
+        if kind == "failure":
+            return notifier.render_failure(cfg, {"scan_id": 42, "error": "Could not fetch cpe:o:cisco:nx-os from NVD: ConnectTimeout"},
+                                           "06:30:01  Scan #42 started (scheduled)\n06:30:31  SCAN FAILED")[1]
+        with database.connect() as c:
+            ids = [r[0] for r in c.execute(f"SELECT id FROM findings WHERE status IN ({','.join('?'*len(OPEN))}) LIMIT 6", OPEN)]
+        return notifier.render_digest(cfg, database, ids, {"scan_id": 0})[1]
+
+    @app.get("/api/cpe-search")
+    def cpe_search(q: str):
+        try:
+            return {"results": Feeds(cfg).search_cpe(q)}
+        except Exception as e:  # noqa: BLE001
+            return JSONResponse({"error": f"NVD lookup failed: {e}"}, status_code=502)
+
+    return app
+
+
+def import_csv(database: dbm.Database, text: str) -> tuple[int, int, list[str]]:
+    """Import rows. Columns: name,category,vendor,model,quantity,version,version_update,build,location,owner,
+    warranty_end,eol_date,identifiers,keywords,notes. Only vendor+model are required: identifiers are guessed
+    from presets when blank. Rows with the same vendor/model/version are merged into one group (quantity summed)."""
+    reader = csv.DictReader(io.StringIO(text))
+    added = skipped = 0
+    errors: list[str] = []
+    groups: dict[tuple, dict] = {}
+    for n, row in enumerate(reader, start=2):
+        row = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items()}
+        vendor, model = row.get("vendor", ""), row.get("model", "")
+        if not (vendor or model):
+            skipped += 1
+            continue
+        key = (vendor.lower(), model.lower(), row.get("version", "").lower(), row.get("version_update", "").lower(),
+               row.get("location", "").lower(), row.get("name", "").lower())
+        if key in groups:
+            groups[key]["quantity"] += int(row.get("quantity") or 1)
+            continue
+        groups[key] = dict(row, quantity=int(row.get("quantity") or 1), _line=n)
+    now = dbm.now()
+    with database.connect() as c:
+        for g in groups.values():
+            preset = presets.guess(g.get("vendor", ""), g.get("model", ""))
+            idents = [s.strip() for s in g.get("identifiers", "").split(";") if s.strip()]
+            kws = [s.strip() for s in g.get("keywords", "").split(";") if s.strip()]
+            if not idents and preset:
+                idents = presets.expand(preset, g.get("model", ""), "", "")
+            if not kws and preset:
+                kws = list(preset["keywords"])
+            try:
+                idents = [str(cpe.Identity.parse(i)) for i in idents]
+            except ValueError as e:
+                errors.append(f"line {g['_line']}: {e}")
+                continue
+            if not idents and not kws:
+                errors.append(f"line {g['_line']}: no preset for {g.get('vendor')} {g.get('model')} - add identifiers")
+                continue
+            name = g.get("name") or f"{g.get('vendor', '')} {g.get('model', '')}".strip()
+            c.execute("""INSERT INTO assets (name, category, vendor, model, quantity, version, version_update, build, location,
+                         owner, warranty_end, eol_date, notes, identifiers, keywords, preset, created_at, updated_at)
+                         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                      (name, g.get("category") or (preset or {}).get("category", "Other"), g.get("vendor", ""), g.get("model", ""),
+                       g["quantity"], g.get("version", ""), g.get("version_update", ""), g.get("build", ""), g.get("location", ""),
+                       g.get("owner", ""), g.get("warranty_end") or None, g.get("eol_date") or None, g.get("notes", ""),
+                       json.dumps(idents), json.dumps(kws), (preset or {}).get("key", ""), now, now))
+            added += 1
+    return added, skipped, errors
+
+
+def _form_back(form: dict, aid) -> dict:
+    """Re-display a rejected form with what the user typed."""
+    ids = [l.strip() for l in (form.get("identifiers") or "").splitlines() if l.strip()]
+    kws = [k.strip() for k in (form.get("keywords") or "").split(",") if k.strip()]
+    return {**form, "id": aid, "identifiers": json.dumps(ids), "keywords": json.dumps(kws),
+            "active": form.get("active") == "1"}
+
+
+def _ago(value: str | None) -> str:
+    if not value:
+        return "never"
+    try:
+        dt = datetime.fromisoformat(value)
+    except ValueError:
+        return value
+    if dt.tzinfo is None:
+        dt = dt.astimezone()
+    secs = (datetime.now().astimezone() - dt).total_seconds()
+    if secs < 90:
+        return "just now"
+    if secs < 3600:
+        return f"{int(secs // 60)} min ago"
+    if secs < 86400 * 2:
+        return f"{int(secs // 3600)} h ago"
+    return f"{int(secs // 86400)} days ago"
