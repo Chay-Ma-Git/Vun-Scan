@@ -209,10 +209,12 @@ class Database:
                     if add:
                         c.execute("UPDATE assets SET keywords=? WHERE id=?", (json.dumps(have + add), a["id"]))
                 c.execute("PRAGMA user_version = 1")
-            if not c.execute("SELECT 1 FROM feeds LIMIT 1").fetchone():
-                for name, url, vendor in DEFAULT_FEEDS:
-                    c.execute("INSERT INTO feeds (name, url, vendor, created_by, created_at) VALUES (?,?,?,?,?)",
-                              (name, url, vendor, "default", now()))
+            if version < 2:   # the default feeds, once: a team that deletes them does not get them back
+                if not c.execute("SELECT 1 FROM feeds LIMIT 1").fetchone():
+                    for name, url, vendor in DEFAULT_FEEDS:
+                        c.execute("INSERT INTO feeds (name, url, vendor, created_by, created_at) VALUES (?,?,?,?,?)",
+                                  (name, url, vendor, "default", now()))
+                c.execute("PRAGMA user_version = 2")
 
     def backup(self, dest_dir: Path, keep: int = 14) -> Path:
         """A consistent copy of the database, taken with SQLite's online backup API, so it is safe while

@@ -188,7 +188,9 @@ def _read_csv(data: bytes):
             text, kind = data.decode("cp1252", errors="replace"), "CSV (Windows encoding)"
             notes.append("Saved as plain \"CSV (Comma delimited)\", so letters outside English were read with the "
                          "Western European code page. If any names look wrong, save as \"CSV UTF-8\" instead.")
-    first = next((ln for ln in text.splitlines() if ln.strip()), "")
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    # guess the separator from the header row (a title line above it may have no separators at all)
+    first = next((ln for ln in lines[:10] if re.search(r"vendor|model", ln, re.I)), lines[0] if lines else "")
     delim = max([",", ";", "\t"], key=first.count)
     if delim != ",":
         notes.append({";": "Fields are separated by semicolons (Excel does this where the decimal mark is a comma).",
@@ -303,6 +305,7 @@ def plan(database: dbm.Database, filename: str, data: bytes) -> Plan:
     with database.connect() as c:
         existing = {r["id"]: dict(r) for r in c.execute("SELECT * FROM assets")}
     by_key = {_group_key(a): a["id"] for a in existing.values()}
+    products = catalog.all_products(database)   # once, not once per row
 
     rows: list[Row] = []
     first_of: dict[tuple, Row] = {}
@@ -349,7 +352,7 @@ def plan(database: dbm.Database, filename: str, data: bytes) -> Plan:
                 v["category"] = ""
 
         # what it is: the product preset fills in identifiers / keywords that were left blank
-        preset = catalog.guess(database, v["vendor"], v["model"])
+        preset = catalog.guess(database, v["vendor"], v["model"], products)
         idents = [s.strip() for s in v["identifiers"].split(";") if s.strip()]
         kws = [s.strip() for s in v["keywords"].split(";") if s.strip()]
         if not idents and preset:

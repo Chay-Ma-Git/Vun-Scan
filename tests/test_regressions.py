@@ -167,7 +167,10 @@ def test_kev_alert_survives_a_scan_that_fails_later(env, monkeypatch):
     assert s.run(notify=False)["status"] == "failed"
     res = Scanner(cfg, database).run(notify=False)
     assert res["status"] == "ok" and res["kev_new"], "newly exploited CVEs must still be reported"
-    assert Scanner(cfg, database).run(notify=False)["kev_new"] == []   # and only once
+    # "scan --no-email" reports nothing, so the notices wait for a scan that does email
+    assert Scanner(cfg, database).run(notify=False)["kev_new"] == res["kev_new"]
+    assert Scanner(cfg, database).run(notify=True)["kev_new"] == res["kev_new"]
+    assert Scanner(cfg, database).run(notify=True)["kev_new"] == []    # and only once
 
 
 def test_second_process_cannot_start_a_scan(env):
@@ -318,3 +321,124 @@ def test_inventory_review_flags_unchecked_versions(env):
     c.post(f"/assets/{new}", data={"name": "new mds", "identifiers": "o:cisco:nx-os", "version": "9.4(3)"}, headers=O)
     with database.connect() as conn:   # an edit counts as a check too (trigger)
         assert conn.execute("SELECT verified_at >= updated_at FROM assets WHERE id=?", (new,)).fetchone()[0] == 1
+
+
+# ---------- found in the production-readiness review ----------
+def _cve(c, cid, severity="HIGH", configs=None):
+    c.execute("""INSERT OR REPLACE INTO cves (id, published, last_modified, vuln_status, description, severity, refs,
+                 configurations) VALUES (?,?,?,?,?,?,?,?)""",
+              (cid, "2099-01-01", "2099-01-01", "Analyzed" if configs else "Received", "test", severity, "[]",
+               json.dumps(configs or [])))
+
+
+def _active(database):
+    with database.connect() as c:
+        return c.execute("SELECT * FROM assets WHERE active=1").fetchall()
+
+
+def test_keyword_finding_survives_nvd_analysing_it_for_other_product_names(env):
+    cfg, database = env
+    aid = _add(database, "nas", [], "")
+    with database.connect() as c:
+        c.execute("UPDATE assets SET keywords=? WHERE id=?", (json.dumps(["Nasuni"]), aid))
+        _cve(c, "CVE-2099-9001")
+        c.execute("INSERT INTO cve_products VALUES ('kw:nasuni', 'CVE-2099-9001')")
+    s = Scanner(cfg, database)
+    s._match(_active(database))
+    with database.connect() as c:   # NVD now names a product this asset group does not list
+        _cve(c, "CVE-2099-9001", configs=[{"nodes": [{"operator": "OR", "cpeMatch": [
+            {"vulnerable": True, "criteria": "cpe:2.3:a:nasuni:nasuni_filer:*:*:*:*:*:*:*:*", "versionEndExcluding": "9.0"}]}]}])
+    _, closed = s._match(_active(database))
+    with database.connect() as c:
+        f = c.execute("SELECT status, confidence FROM findings").fetchone()
+    assert closed == 0 and (f["status"], f["confidence"]) == ("new", "keyword")
+
+
+def test_cisco_outage_does_not_reopen_resolved_findings(env):
+    from vunscan import scanner as sc
+    cfg, database = env
+    aid = _add(database, "mds", ["o:cisco:nx-os"], "9.4(2)")
+    with database.connect() as c:
+        _cve(c, "CVE-2099-9002")
+        c.execute("""INSERT INTO findings (asset_id, cve_id, confidence, matched, fixed_in, first_seen, last_seen, status)
+                     VALUES (?,?,?,?,?,?,?,'resolved')""", (aid, "CVE-2099-9002", "confirmed",
+                                                         sc.CISCO_MARK + "x: affected", "", dbm.now(), dbm.now()))
+    s = Scanner(cfg, database)
+
+    class Down:
+        enabled = True
+
+        def advisories(self, *a):
+            raise sc.cisco.CiscoError("HTTP 500")
+    s.cisco = Down()
+    extra = s._cisco(_active(database))
+    assert extra and not any(extra.values())    # the resolved finding is not carried over as "still affected"
+    new, _ = s._match(_active(database), extra)
+    with database.connect() as c:
+        assert c.execute("SELECT status FROM findings").fetchone()[0] == "resolved" and not new
+
+
+def test_due_date_follows_a_later_severity_and_restarts_on_reopen(env):
+    cfg, database = env
+    aid = _add(database, "nas", [], "")
+    with database.connect() as c:
+        c.execute("UPDATE assets SET keywords=? WHERE id=?", (json.dumps(["Nasuni"]), aid))
+        _cve(c, "CVE-2099-9003", severity=None)
+        c.execute("INSERT INTO cve_products VALUES ('kw:nasuni', 'CVE-2099-9003')")
+    s = Scanner(cfg, database)
+    s._match(_active(database))
+    with database.connect() as c:
+        c.execute("UPDATE cves SET severity='CRITICAL' WHERE id='CVE-2099-9003'")
+    s._match(_active(database))
+    with database.connect() as c:
+        due = c.execute("SELECT due_date FROM findings").fetchone()[0]
+    assert due == (date.today() + timedelta(days=cfg.sla_days["CRITICAL"])).isoformat()
+
+
+def test_fix_hint_only_from_the_release_train_the_asset_runs():
+    from vunscan import cpe
+    from vunscan.scanner import fixed_in
+    crit = "cpe:2.3:o:cisco:nx-os:*:*:*:*:*:*:*:*"
+    cfgs = [{"nodes": [{"operator": "OR", "cpeMatch": [
+        {"vulnerable": True, "criteria": crit, "versionStartIncluding": "9.3", "versionEndExcluding": "9.3(10)"},
+        {"vulnerable": True, "criteria": crit, "versionStartIncluding": "10.2", "versionEndExcluding": "10.2(5)"}]}]}]
+    assert fixed_in(cfgs, [crit], [cpe.Identity("o", "cisco", "nx-os", "9.3(5)")]) == "9.3(10)"
+
+
+def test_esxi_ga_entry_does_not_match_a_patched_update():
+    from vunscan.cpe import Identity, evaluate
+    cfg = [{"nodes": [{"operator": "OR", "cpeMatch": [
+        {"vulnerable": True, "criteria": "cpe:2.3:o:vmware:esxi:8.0:-:*:*:*:*:*:*"}]}]}]
+    assert not evaluate(cfg, [Identity("o", "vmware", "esxi", "8.0", "update3e")]).matched
+    assert evaluate(cfg, [Identity("o", "vmware", "esxi", "8.0", "")]).matched
+    cfg2 = [{"nodes": [{"operator": "OR", "cpeMatch": [
+        {"vulnerable": True, "criteria": "cpe:2.3:o:vmware:esxi:8.0:update3e:*:*:*:*:*:*"}]}]}]
+    assert evaluate(cfg2, [Identity("o", "vmware", "esxi", "8.0", "U3e")]).matched   # how people write it
+
+
+def test_switched_off_asset_group_stops_counting(env):
+    cfg, database = env
+    aid = _add(database, "nas", [], "")
+    with database.connect() as c:
+        c.execute("UPDATE assets SET keywords=? WHERE id=?", (json.dumps(["Nasuni"]), aid))
+        _cve(c, "CVE-2099-9004")
+        c.execute("INSERT INTO cve_products VALUES ('kw:nasuni', 'CVE-2099-9004')")
+    s = Scanner(cfg, database)
+    s._match(_active(database))
+    with database.connect() as c:
+        c.execute("UPDATE assets SET active=0 WHERE id=?", (aid,))
+    s._match(_active(database))
+    with database.connect() as c:
+        assert c.execute("SELECT status FROM findings").fetchone()[0] == "resolved"
+        c.execute("UPDATE assets SET active=1 WHERE id=?", (aid,))
+    new, _ = s._match(_active(database))
+    assert new                                         # back on: it applies again
+
+
+def test_deleted_default_feed_stays_deleted(env):
+    cfg, database = env
+    with database.connect() as c:
+        c.execute("DELETE FROM feeds")
+    dbm.Database(cfg.db_path)                          # every start / scan opens the database again
+    with database.connect() as c:
+        assert c.execute("SELECT COUNT(*) FROM feeds").fetchone()[0] == 0

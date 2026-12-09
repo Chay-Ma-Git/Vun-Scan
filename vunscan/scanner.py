@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 import traceback
 from datetime import date, datetime, timedelta, timezone
 
-from . import cpe, db as dbm
+from . import cpe, db as dbm, versions
 from . import health, security, selfcheck
 from .config import Config
 from .security import redact_url
@@ -58,15 +59,24 @@ def upsert_cve(conn, cve: dict) -> None:
     )
 
 
-def fixed_in(configurations: list[dict], criteria: list[str]) -> str:
-    """Best-effort 'upgrade to' hint from versionEndExcluding of the matched criteria."""
+def fixed_in(configurations: list[dict], criteria: list[str], identities: list[cpe.Identity] = ()) -> str:
+    """'Upgrade to' hint: versionEndExcluding of the matched ranges that contain the asset's version
+    (so a 9.3 switch is told 9.3(10), not the 10.2 train's fix as well)."""
     fixes = set()
     for cfg in configurations:
         for node in cfg.get("nodes", []):
             for m in node.get("cpeMatch", []):
-                if m.get("criteria") in criteria and m.get("versionEndExcluding"):
-                    fixes.add(m["versionEndExcluding"].replace("\\", ""))
-    return ", ".join(sorted(fixes))
+                end = m.get("versionEndExcluding")
+                if m.get("criteria") not in criteria or not end:
+                    continue
+                f = cpe.split_cpe(m["criteria"])
+                vers = [i.version for i in identities
+                        if i.vendor == f[3].lower() and cpe.same_product(f[4].lower(), i) and i.version]
+                rng = {"start_incl": m.get("versionStartIncluding"), "start_excl": m.get("versionStartExcluding"),
+                       "end_excl": end}
+                if not vers or any(versions.in_range(v, **rng) for v in vers):
+                    fixes.add(end.replace("\\", ""))
+    return ", ".join(sorted(fixes, key=versions.sort_key))
 
 
 def asset_identities(asset) -> list[cpe.Identity]:
@@ -150,13 +160,21 @@ class Scanner:
             if not isinstance(e, ScanError):
                 self.log(traceback.format_exc(limit=3))
             result["error"] = str(e)
-        with self.db.connect() as c:
-            open_count = c.execute(
-                f"SELECT COUNT(*) FROM findings WHERE status IN ({','.join('?'*len(OPEN))})", OPEN).fetchone()[0]
-            c.execute("""UPDATE scans SET finished_at=?, status=?, cves_fetched=?, new_findings=?,
-                         closed_findings=?, open_findings=?, log=?, warnings=? WHERE id=?""",
-                      (dbm.now(), result["status"], result["fetched"], len(result["new"]), result["closed"],
-                       open_count, "\n".join(self.lines), "\n".join(self.warnings), scan_id))
+        for attempt in range(5):   # the scan row must be finished, or every later scan is refused for hours
+            try:
+                with self.db.connect() as c:
+                    open_count = c.execute(
+                        f"SELECT COUNT(*) FROM findings WHERE status IN ({','.join('?'*len(OPEN))})", OPEN).fetchone()[0]
+                    c.execute("""UPDATE scans SET finished_at=?, status=?, cves_fetched=?, new_findings=?,
+                                 closed_findings=?, open_findings=?, log=?, warnings=? WHERE id=?""",
+                              (dbm.now(), result["status"], result["fetched"], len(result["new"]), result["closed"],
+                               open_count, "\n".join(self.lines), "\n".join(self.warnings), scan_id))
+                break
+            except Exception as e:  # noqa: BLE001 - e.g. "database is locked"
+                self.log(f"Could not record the scan result yet ({e}); retrying")
+                if attempt == 4:
+                    raise
+                time.sleep(5 * (attempt + 1))
         if notify:
             from . import notifier
             try:
@@ -169,7 +187,7 @@ class Scanner:
             with self.db.connect() as c:
                 c.execute("UPDATE scans SET emailed=?, status=?, log=? WHERE id=?",
                           (int(bool(sent)), result["status"], "\n".join(self.lines), scan_id))
-        if result["status"] == "ok" and result["kev_new"]:   # reported (or no email configured): done with them
+        if notify and result["status"] == "ok" and result["kev_new"]:   # reported (or no email configured): done
             with self.db.connect() as c:
                 c.executemany("DELETE FROM kev_pending WHERE cve_id=?", [(k,) for k in result["kev_new"]])
         return result
@@ -323,14 +341,23 @@ class Scanner:
                     self.warn(f"Cisco openVuln could not check '{a['name']}': {e}")
                 if isinstance(e, cisco.CiscoError) and e.final:
                     stop = str(e)
-                with self.db.connect() as c:   # keep what Cisco reported before
+                with self.db.connect() as c:   # keep what Cisco reported before (but never reopen anything)
                     found = {f["cve_id"]: (f["confidence"], f["matched"].split("\n"), f["fixed_in"])
-                             for f in c.execute("SELECT * FROM findings WHERE asset_id=?", (a["id"],))
+                             for f in c.execute("SELECT * FROM findings WHERE asset_id=? AND status NOT IN "
+                                                "('resolved','not_affected')", (a["id"],))
                              if CISCO_MARK in f["matched"]}
             out[a["id"]] = found
         if asked:
             self.log(f"Cisco openVuln: {asked} version checks, {sum(len(v) for v in out.values())} affected CVE matches")
         return out
+
+    def _due(self, c, cid: str, start: date) -> str:
+        """Due date by severity SLA from `start`, or the CISA KEV deadline if that is sooner."""
+        sev, kev_due = c.execute("SELECT severity, kev_due FROM cves WHERE id=?", (cid,)).fetchone()
+        due = (start + timedelta(days=self.cfg.sla_days.get(sev or "NONE", 90))).isoformat()
+        if kev_due and kev_due > date.today().isoformat():
+            due = min(due, kev_due)
+        return due
 
     def _match(self, assets, extra: dict[int, dict] | None = None) -> tuple[list[int], int]:
         extra = extra or {}
@@ -353,11 +380,16 @@ class Scanner:
                 parsed = [(r, dbm.loads(r["configurations"])) for r in rows]
                 known_hw = set().union(*(cpe.hardware_names(cf) for _, cf in parsed)) if parsed else set()
                 for r, configs in parsed:
+                    by_keyword = any(k.startswith("kw:") for k in (r["pkeys"] or "").split(","))
                     if configs:
                         res = cpe.evaluate(configs, idents, known_hw)
                         if res.matched:
-                            wanted[r["id"]] = (res.confidence, res.criteria, fixed_in(configs, res.criteria))
-                    elif any(k.startswith("kw:") for k in (r["pkeys"] or "").split(",")):
+                            wanted[r["id"]] = (res.confidence, res.criteria, fixed_in(configs, res.criteria, idents))
+                        elif by_keyword and not cpe.mentions(configs, idents):
+                            # NVD analysed it, but for products this asset does not name: NVD's data says
+                            # nothing about this asset, so the keyword match stands (never a silent close).
+                            wanted[r["id"]] = (cpe.KEYWORD, [], "")
+                    elif by_keyword:
                         wanted[r["id"]] = (cpe.KEYWORD, [], "")
                 for cid, (conf, crit, fix) in extra.get(a["id"], {}).items():
                     if cid in wanted:   # NVD and the vendor agree: keep both reasons, prefer the vendor's fix
@@ -369,11 +401,7 @@ class Scanner:
                 for cid, (conf, crit, fix) in wanted.items():
                     f = existing.get(cid)
                     if f is None:
-                        sev = c.execute("SELECT severity FROM cves WHERE id=?", (cid,)).fetchone()[0] or "NONE"
-                        due = (date.today() + timedelta(days=self.cfg.sla_days.get(sev, 90))).isoformat()
-                        kev_due = c.execute("SELECT kev_due FROM cves WHERE id=?", (cid,)).fetchone()[0]
-                        if kev_due and kev_due > date.today().isoformat():
-                            due = min(due, kev_due)
+                        due = self._due(c, cid, date.today())
                         fid = c.execute("""INSERT INTO findings (asset_id, cve_id, confidence, matched, fixed_in,
                                            first_seen, last_seen, due_date) VALUES (?,?,?,?,?,?,?,?)""",
                                         (a["id"], cid, conf, "\n".join(crit), fix, now, now, due)).lastrowid
@@ -384,11 +412,17 @@ class Scanner:
                     c.execute("UPDATE findings SET last_seen=?, confidence=?, matched=?, fixed_in=? WHERE id=?",
                               (now, conf, "\n".join(crit), fix, f["id"]))
                     if f["status"] == "resolved":
-                        c.execute("UPDATE findings SET status='new', status_at=?, status_by='scanner', notified=0 WHERE id=?",
-                                  (now, f["id"]))
+                        # a new clock from today: it was fixed, so it is not overdue the moment it comes back
+                        c.execute("UPDATE findings SET status='new', status_at=?, status_by='scanner', notified=0, "
+                                  "due_date=? WHERE id=?", (now, self._due(c, cid, date.today()), f["id"]))
                         c.execute("INSERT INTO history (finding_id, at, actor, action) VALUES (?,?,?,?)",
                                   (f["id"], now, "scanner", "Reopened - matches again"))
                         new_ids.append(f["id"])
+                    elif f["status"] != "not_affected":
+                        # NVD scored it later (or CISA added it to KEV): the due date follows, it never moves out
+                        due = self._due(c, cid, date.fromisoformat(f["first_seen"][:10]))
+                        if not f["due_date"] or due < f["due_date"]:
+                            c.execute("UPDATE findings SET due_date=? WHERE id=?", (due, f["id"]))
                 for cid, f in existing.items():
                     if cid in wanted or f["status"] in ("resolved", "not_affected"):
                         continue
@@ -398,6 +432,14 @@ class Scanner:
                               (f["id"], now, "scanner", "Resolved automatically",
                                "The current version no longer matches the affected ranges."))
                     closed += 1
+            # asset groups switched off (decommissioned): their findings stop counting. If the group is switched
+            # back on, the next scan reopens whatever still applies.
+            for f in c.execute("""SELECT f.id FROM findings f JOIN assets a ON a.id = f.asset_id
+                                  WHERE a.active = 0 AND f.status NOT IN ('resolved','not_affected')""").fetchall():
+                c.execute("UPDATE findings SET status='resolved', status_at=?, status_by='scanner' WHERE id=?", (now, f["id"]))
+                c.execute("INSERT INTO history (finding_id, at, actor, action, note) VALUES (?,?,?,?,?)",
+                          (f["id"], now, "scanner", "Resolved automatically", "The asset group was switched off."))
+                closed += 1
             # risk acceptances that expired go back to review
             for f in c.execute("SELECT id FROM findings WHERE status='risk_accepted' AND accepted_until < ?",
                                (dbm.today(),)).fetchall():

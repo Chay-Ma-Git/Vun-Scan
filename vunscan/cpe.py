@@ -108,6 +108,20 @@ def hardware_names(configurations: list[dict]) -> set[str]:
     return out
 
 
+def mentions(configurations: list[dict], identities: list[Identity]) -> bool:
+    """Does any affected criterion name one of the asset's vendor:product pairs? If not, NVD's data
+    says nothing about this asset either way, and only a keyword match can apply."""
+    for cfg in configurations or []:
+        for node in cfg.get("nodes", []):
+            for m in node.get("cpeMatch", []):
+                if not m.get("vulnerable", True):
+                    continue
+                f = split_cpe(m.get("criteria", ""))
+                if any(f[3].lower() == i.vendor and same_product(f[4].lower(), i) for i in identities):
+                    return True
+    return False
+
+
 def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", versions.unescape(s).lower())
 
@@ -121,11 +135,13 @@ class MatchResult:
 
 def _update_check(upd: str, ident: Identity) -> str:
     """'ok', 'unknown' or 'no' for the update field of a criterion."""
-    if _wild(upd):
+    if upd in ("*", ""):
         return "ok"
+    if upd == "-":   # the release itself, no update (e.g. ESXi 8.0 GA): not 8.0 update 3e
+        return "ok" if _norm(ident.update) in ("", "ga") else "no"
     if not ident.update:
         return "unknown"  # NVD lists specific updates; we don't know which one we run
-    return "ok" if _norm(upd) == _norm(ident.update) else "no"
+    return "ok" if versions.equal(upd, ident.update) else "no"   # "U3e" == "update3e" == "update_3e"
 
 
 def _criterion_hits(m: dict, identities: list[Identity]) -> tuple[bool, bool, Identity | None]:

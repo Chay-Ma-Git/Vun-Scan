@@ -22,10 +22,11 @@ def find(database: dbm.Database, key: str) -> dict | None:
     return next((p for p in all_products(database) if p["key"] == key), None)
 
 
-def guess(database: dbm.Database, vendor: str, model: str) -> dict | None:
+def guess(database: dbm.Database, vendor: str, model: str, products: list[dict] | None = None) -> dict | None:
+    """products: pass catalog.all_products() once when guessing for many rows (an import)."""
     text = f"{vendor} {model}".lower()
     # custom products first: the team's own definitions win
-    for p in sorted(all_products(database), key=lambda p: p["builtin"]):
+    for p in sorted(products if products is not None else all_products(database), key=lambda p: p["builtin"]):
         if p.get("match") and re.search(p["match"], text):
             return p
     return None

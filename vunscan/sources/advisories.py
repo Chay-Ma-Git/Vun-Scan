@@ -72,7 +72,7 @@ def watch_terms(asset) -> list[str]:
 
 
 def vendors_of(asset) -> set[str]:
-    out = {asset["vendor"].lower().split()[0]} if asset["vendor"] else set()
+    out = {asset["vendor"].lower().split()[0]} if (asset["vendor"] or "").strip() else set()
     for ident in dbm.loads(asset["identifiers"]):
         bits = ident.split(":")
         if len(bits) >= 2:

@@ -11,6 +11,7 @@ import secrets
 import time
 
 import httpx
+from starlette.concurrency import run_in_threadpool
 import threading
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -137,7 +138,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     tpl.env.filters["safe_url"] = safe_url
     tpl.env.filters["redact_url"] = redact_url
     tpl.env.globals["qs"] = lambda params, **kw: urlencode({k: v for k, v in {**params, **kw}.items() if v not in (None, "")})
-    state = {"scan_thread": None}
+    state = {"scan_thread": None, "scan_refused": ""}
 
     # ---------- auth: named accounts (accounts.py); open_access = demo only ----------
     def _key(pw_hash: str) -> bytes:
@@ -678,7 +679,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def assets_import(request: Request, file: UploadFile):
         data = await file.read(importer.MAX_BYTES + 1)
         try:
-            plan = importer.plan(database, file.filename or "", data)
+            plan = await run_in_threadpool(importer.plan, database, file.filename or "", data)   # keep the UI responsive
         except importer.ImportError_ as e:
             return render(request, "import_preview.html", plan=None, error=str(e), filename=file.filename, token="")
         now = time.monotonic()
@@ -693,7 +694,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         item = staged.pop(token, None)
         if not item:
             return RedirectResponse("/assets?import_expired=1", status_code=303)
-        added, updated = importer.apply(database, item[1])
+        added, updated = await run_in_threadpool(importer.apply, database, item[1])
         return RedirectResponse("/assets?" + urlencode({"imported": added, "updated": updated}), status_code=303)
 
     # ---------- add-anything (dashboard sheet) ----------
@@ -772,7 +773,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if not url.startswith("https://"):
             return JSONResponse({"error": "Feed URL must start with https://"}, status_code=400)
         try:
-            items = adv.parse(Feeds(cfg).fetch_url(url))
+            items = adv.parse(await run_in_threadpool(Feeds(cfg).fetch_url, url))   # slow sites must not freeze the UI
         except UnsafeURL as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         except httpx.HTTPStatusError as e:
@@ -823,7 +824,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     def scans(request: Request):
         with database.connect() as c:
             rows = c.execute("SELECT * FROM scans ORDER BY id DESC LIMIT 60").fetchall()
-        return render(request, "scans.html", rows=rows)
+        return render(request, "scans.html", rows=rows, refused=state["scan_refused"])
 
     @app.post("/scans/run")
     def scan_run():
@@ -833,8 +834,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         def job():
             try:
                 Scanner(cfg, database).run(trigger="manual")
-            except ScanError:
-                pass
+            except ScanError as e:   # e.g. the scheduled scan is running: say so on the Scans page
+                state["scan_refused"] = str(e)
+            except Exception as e:  # noqa: BLE001 - a crash here must not vanish with the thread
+                state["scan_refused"] = f"The scan could not start: {scrub(e)}"
+        state["scan_refused"] = ""
         state["scan_thread"] = threading.Thread(target=job, daemon=True)
         state["scan_thread"].start()
         return RedirectResponse("/scans?started=1", status_code=303)
