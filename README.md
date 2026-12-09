@@ -117,6 +117,8 @@ The results are normal findings, with SLA, triage, history and the e-mail digest
 
 The UI follows Apple's Human Interface Guidelines in **light and dark** appearance. It follows the OS by default; the Auto / Light / Dark switch at the bottom of the sidebar overrides that per browser. It uses system colors (`#007AFF`/`#0A84FF` blue and so on), grouped label opacities, a translucent sidebar, large titles, inset grouped lists, segmented controls, sheets and an inspector. Versions, CVE IDs and identifiers are set in a monospace face, so they read like command-line output.
 
+Surfaces are frosted glass: the sidebar, cards, drawer and sheets sit over a soft ambient light, with a hairline highlight rim. It's all plain CSS, so nothing is loaded from outside. If the OS is set to *Reduce transparency* or *Increase contrast*, every surface turns solid.
+
 Everything visual is defined once, as tokens at the top of `vunscan/static/app.css`: colors (`light-dark()` pairs), type scale, spacing, radii, control heights and motion. Templates use classes only; there are no inline styles or scripts. Tables mark their columns by priority, so lower-priority columns drop out on laptops, and on phones the tables become list rows.
 
 It uses SF Pro and SF Mono where available (macOS). Everywhere else it uses the bundled **Inter** and **JetBrains Mono** (SIL Open Font License, in `vunscan/static/fonts/`), so nothing is loaded from the internet.
