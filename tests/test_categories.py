@@ -133,11 +133,11 @@ def test_upgrade_fixes_identifiers_nvd_never_used(tmp_path):
 
 def test_online_keyword_search_is_an_exact_phrase(monkeypatch):
     """Without keywordExactMatch NVD wants each word anywhere: "Secure Connect Gateway" matched Istio CVEs."""
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
     from vunscan.config import Config
     from vunscan.sources.feeds import Feeds
     sent = []
     f = Feeds(Config())
     monkeypatch.setattr(f, "_nvd_get", lambda url, params, **kw: sent.append(dict(params)) or {"vulnerabilities": []})
-    f.cves_for_keyword("Secure Connect Gateway", datetime.now(timezone.utc))
+    f.cves_for_keyword("Secure Connect Gateway", datetime.now(timezone.utc) - timedelta(days=1))
     assert sent and all(p["keywordSearch"] == "Secure Connect Gateway" and "keywordExactMatch" in p for p in sent)
