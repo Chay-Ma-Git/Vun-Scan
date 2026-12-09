@@ -14,34 +14,10 @@
   const ff = $('#filter-form');
   if (ff) $$('select, input[type=checkbox]', ff).forEach(el => el.addEventListener('change', () => ff.submit()));
 
-  // ---------- drawer ----------
-  const drawer = $('#drawer'), scrim = $('#scrim'), content = $('#drawer-content');
-  let lastFocus = null;
-  async function openFinding(id) {
-    if (!drawer) return;
-    lastFocus = document.activeElement;
-    const r = await fetch(`/findings/${id}`);
-    content.innerHTML = await r.text();
-    drawer.classList.add('on'); scrim.classList.add('on');
-    history.replaceState(null, '', `#f${id}`);
-    wireStatusForm();
-    const closeBtn = $('[data-close]', content);
-    if (closeBtn) closeBtn.focus();
-  }
-  function closeDrawer() {
-    if (!drawer || !drawer.classList.contains('on')) return;
-    drawer.classList.remove('on'); scrim.classList.remove('on');
-    history.replaceState(null, '', location.pathname + location.search);
-    if (lastFocus) lastFocus.focus();
-  }
-  document.addEventListener('click', e => {
-    if (e.target.closest('[data-close]') || e.target === scrim) return closeDrawer();
-    const row = e.target.closest('[data-finding]');
-    if (row && !e.target.closest('a, input, button, [data-stop]')) openFinding(row.dataset.finding);
-  });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
-  const m = location.hash.match(/^#f(\d+)$/);
-  if (m) openFinding(m[1]);
+  // ---------- finding page ----------
+  // Old links (/findings#f12) used to open a side panel; send them to the finding's own page.
+  const old = location.hash.match(/^#f(\d+)$/);
+  if (old) location.replace(`/findings/${old[1]}`);
 
   async function postStatus(payload) {
     const r = await fetch('/api/findings/status', {
@@ -52,9 +28,11 @@
     return j;
   }
 
-  function wireStatusForm() {
-    const f = $('#status-form', content);
+  (function wireStatusForm() {
+    const f = $('#status-form');
     if (!f) return;
+    const ok = $('#status-ok', f);
+    if (sessionStorage.getItem('vunscan-saved') === f.dataset.id) { ok.hidden = false; sessionStorage.removeItem('vunscan-saved'); }
     const until = $('#until-field', f);
     const sync = () => { until.hidden = f.status.value !== 'risk_accepted'; };
     $$('input[name=status]', f).forEach(i => i.addEventListener('change', sync));
@@ -72,10 +50,11 @@
       try {
         await postStatus({ ids, status: f.status.value, note: f.note.value, accepted_until: f.accepted_until.value,
                            owner: f.owner.value, ticket: f.ticket.value });
+        sessionStorage.setItem('vunscan-saved', f.dataset.id);
         location.reload();
       } catch (ex) { err.textContent = ex.message; err.hidden = false; }
     });
-  }
+  })();
 
   // ---------- bulk select ----------
   const bulk = $('#bulk');

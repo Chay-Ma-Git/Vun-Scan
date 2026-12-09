@@ -1,6 +1,7 @@
 {% extends "base.html" %}{% from "_macros.html" import icon, sev as sevm, status %}
 {% block title %}Overview{% endblock %}
 {% block content %}
+{% set here = (request.url.path ~ ('?' ~ request.url.query if request.url.query else ''))|urlencode %}
 <div class="page-head">
   <div><div class="eyebrow"><b>$</b> vunscan status --fleet</div><h1>Overview</h1><p><span class="mono">{{ assets_total[0] }}</span> asset groups · <span class="mono">{{ assets_total[1] }}</span> devices · <span class="mono">{{ affected }}</span> with open findings</p></div>
   <div class="actions">
@@ -29,9 +30,9 @@
       <thead><tr><th>Severity</th><th>CVE</th><th>Affected</th><th>Status</th></tr></thead>
       <tbody>
       {% for f in attention %}
-        <tr data-finding="{{ f.id }}">
+        <tr data-href="/findings/{{ f.id }}?back={{ here }}">
           <td class="nowrap">{{ sevm(f.severity) }}</td>
-          <td><div class="cve">{{ f.cve_id }}</div>{% if f.kev %}<div class="mt-1"><span class="badge kev">KEV</span></div>{% endif %}</td>
+          <td><a class="cve" href="/findings/{{ f.id }}?back={{ here }}">{{ f.cve_id }}</a>{% if f.kev %}<div class="mt-1"><span class="badge kev">KEV</span></div>{% endif %}</td>
           <td><div class="cell-title">{{ f.asset }}{% if f.quantity > 1 %} <span class="faint">×{{ f.quantity }}</span>{% endif %}</div><div class="cell-sub">{{ f.description }}</div></td>
           <td>{{ status(f.status) }}</td>
         </tr>
@@ -84,7 +85,7 @@
     <div class="card-head"><h2>Risk acceptances expiring soon</h2><span class="muted small">next 30 days</span></div>
     <div class="card-body">
       {% for f in expiring %}
-        <div class="catrow pair" data-finding="{{ f.id }}"><div><span class="mono">{{ f.cve_id }}</span> · {{ f.asset }}<div class="cell-sub">{{ f.status_note }} — {{ f.status_by }}</div></div><span class="badge warn">{{ icon('calendar', 12) }}{{ f.accepted_until }}</span></div>
+        <div class="catrow pair" data-href="/findings/{{ f.id }}?back={{ here }}"><div><a class="mono" href="/findings/{{ f.id }}?back={{ here }}">{{ f.cve_id }}</a> · {{ f.asset }}<div class="cell-sub">{{ f.status_note }} — {{ f.status_by }}</div></div><span class="badge warn">{{ icon('calendar', 12) }}{{ f.accepted_until }}</span></div>
       {% else %}<p class="muted m-0">None. Accepted risks come back to review automatically when they expire.</p>{% endfor %}
     </div>
   </section>
@@ -100,5 +101,4 @@
     </div>
   </section>
 </div>
-{% include "_drawer.html" %}
 {% endblock %}

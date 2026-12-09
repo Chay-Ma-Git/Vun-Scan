@@ -115,9 +115,11 @@ The results are normal findings, with SLA, triage, history and the e-mail digest
 
 ### Design
 
-The UI follows Apple's Human Interface Guidelines in **light and dark** appearance. It follows the OS by default; the Auto / Light / Dark switch at the bottom of the sidebar overrides that per browser. It uses system colors (`#007AFF`/`#0A84FF` blue and so on), grouped label opacities, a translucent sidebar, large titles, inset grouped lists, segmented controls, sheets and an inspector. Versions, CVE IDs and identifiers are set in a monospace face, so they read like command-line output.
+The UI follows Apple's Human Interface Guidelines in **light and dark** appearance. It follows the OS by default; the Auto / Light / Dark switch at the bottom of the sidebar overrides that per browser. It uses Apple's system colour hues, a translucent sidebar, large titles, inset grouped lists, segmented controls and sheets. A finding opens on its own page; there are no side panels. Versions, CVE IDs and identifiers are set in a monospace face, so they read like command-line output.
 
-Surfaces are frosted glass: the sidebar, cards, drawer and sheets sit over a soft ambient light, with a hairline highlight rim. It's all plain CSS, so nothing is loaded from outside. If the OS is set to *Reduce transparency* or *Increase contrast*, every surface turns solid.
+Glass is used only where the HIG puts it, on navigation and controls: the sidebar, the floating bulk bar and sheets, over a soft ambient light. Content stays on solid cards so it reads cleanly. It's all plain CSS, so nothing is loaded from outside. If the OS is set to *Reduce transparency* or *Increase contrast*, every surface turns solid.
+
+All text meets 4.5:1 contrast (3:1 for large text), and every field and checkbox edge meets 3:1, in light and dark mode. `scripts/ui-check.js` measures this on the rendered pages. Every design decision, the guideline behind it and how conflicts are settled are listed in [`docs/DESIGN.md`](docs/DESIGN.md).
 
 Everything visual is defined once, as tokens at the top of `vunscan/static/app.css`: colors (`light-dark()` pairs), type scale, spacing, radii, control heights and motion. Templates use classes only; there are no inline styles or scripts. Tables mark their columns by priority, so lower-priority columns drop out on laptops, and on phones the tables become list rows.
 
@@ -211,6 +213,7 @@ This product uses the NVD API but is not endorsed or certified by the NVD.
 pip install --require-hashes -r requirements.txt && pip install pytest
 python -m pytest -q                                    # matcher + end-to-end scan tests (offline fixtures)
 python scripts/demo.py && python -m vunscan --config demo.toml serve   # demo UI on :8080
+node scripts/ui-check.js                               # contrast + layout check (needs Node + Playwright)
 ```
 
 Code layout: `vunscan/cpe.py` (applicability evaluation), `versions.py` (version comparison), `scanner.py` (scan job), `sources/feeds.py` (NVD/KEV/EPSS), `sources/advisories.py` (RSS/Atom feeds), `catalog.py` (presets + custom product types), `notifier.py` + `templates/email*.html` (email), `web.py` + `templates/` + `static/` (UI).

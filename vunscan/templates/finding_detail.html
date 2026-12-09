@@ -1,74 +1,97 @@
-{% from "_macros.html" import icon, sev as sevm, status %}
-<div class="drawer-head">
-  <div class="grow">
-    <div class="hstack wrap mb-0">{{ sevm(f.severity, f.cvss_score) }}{% if f.kev %}<span class="badge kev">KNOWN EXPLOITED</span>{% endif %}{{ status(f.status) }}</div>
-    <h2>{{ f.cve_id }}</h2>
-    <div class="muted small mt-1">{{ f.asset }}{% if f.quantity > 1 %} · {{ f.quantity }} units{% endif %} · {{ f.vendor }} {{ f.model }}</div>
+{% extends "base.html" %}{% from "_macros.html" import icon, sev as sevm, status %}
+{% block title %}{{ f.cve_id }} · {{ f.asset }}{% endblock %}
+{% block content %}
+{# One finding = one CVE on one asset group. Full page (no side panel): left column explains, right column decides. #}
+<div class="page-head">
+  <div>
+    <a href="{{ back }}" class="back">← {{ back_label }}</a>
+    <div class="hstack wrap mb-2">{{ sevm(f.severity, f.cvss_score) }}{% if f.kev %}<span class="badge kev">KNOWN EXPLOITED</span>{% endif %}{{ status(f.status) }}</div>
+    <h1 class="mono">{{ f.cve_id }}</h1>
+    <p>{{ f.asset }}{% if f.quantity > 1 %} · {{ f.quantity }} units{% endif %} · {{ f.vendor }} {{ f.model }}</p>
   </div>
-  <button class="btn ghost sm" data-close aria-label="Close">{{ icon('x', 18) }}</button>
+  <div class="actions"><a class="btn" href="/assets/{{ f.asset_id }}">{{ icon('server', 16) }}Asset group</a></div>
 </div>
-<div class="drawer-body">
-  {% if f.kev %}
-  <section class="callout kev"><strong>Exploited in the wild.</strong> CISA added this to the KEV catalog on {{ f.kev_added }}{% if f.kev_due %} (federal due date {{ f.kev_due }}){% endif %}.{% if f.kev_ransomware == 'Known' %} <strong>Used in ransomware campaigns.</strong>{% endif %}{% if f.kev_action %}<div class="small">{{ f.kev_action }}</div>{% endif %}</section>
-  {% endif %}
-  {% if f.fixed_in %}
-  <section class="callout fix"><strong>Fix:</strong> upgrade to <span class="mono">{{ f.fixed_in }}</span> or later (currently <span class="mono">{{ f.version or 'unknown' }}{% if f.version_update %} {{ f.version_update }}{% endif %}</span>). Confirm in the vendor advisory below.</section>
-  {% endif %}
 
-  <section>
-    <dl class="facts">
-      <div><dt>CVSS</dt><dd>{{ f.cvss_score or '—' }}</dd></div>
-      <div><dt>EPSS (30-day)</dt><dd>{% if f.epss is not none %}{{ '%.2f'|format(f.epss*100) }}%{% else %}—{% endif %}</dd></div>
-      <div><dt>Match</dt><dd>{{ CONF[f.confidence] }}</dd></div>
-      <div><dt>Published</dt><dd>{{ f.published|d }}</dd></div>
-      <div><dt>First seen</dt><dd>{{ f.first_seen|d }}</dd></div>
-      <div><dt>Due</dt><dd class="{{ 'overdue' if f.due_date and f.due_date < today and f.status in ['new','triage','in_progress'] else '' }}">{{ f.due_date or '—' }}</dd></div>
-    </dl>
-  </section>
+<div class="detail">
+  <div class="detail-main vstack">
+    {% if f.kev %}
+    <section class="callout kev"><strong>Exploited in the wild.</strong> CISA added this to the KEV catalog on {{ f.kev_added }}{% if f.kev_due %} (federal due date {{ f.kev_due }}){% endif %}.{% if f.kev_ransomware == 'Known' %} <strong>Used in ransomware campaigns.</strong>{% endif %}{% if f.kev_action %}<div class="small">{{ f.kev_action }}</div>{% endif %}</section>
+    {% endif %}
+    {% if f.fixed_in %}
+    <section class="callout fix"><strong>Fix:</strong> upgrade to <span class="mono">{{ f.fixed_in }}</span> or later (currently <span class="mono">{{ f.version or 'unknown' }}{% if f.version_update %} {{ f.version_update }}{% endif %}</span>). Confirm in the vendor advisory below.</section>
+    {% endif %}
+    {% if f.confidence != 'confirmed' %}
+    <section class="callout">
+      {% if f.confidence == 'platform' %}<strong>Platform unverified.</strong> The CVE applies to this software version only on certain hardware. Add a hardware identifier (h:vendor:model) to the asset to confirm or rule it out automatically.
+      {% elif f.confidence == 'version_unknown' %}<strong>Version unknown.</strong> Record the asset's version so the scanner can check the affected range.
+      {% else %}<strong>Keyword watch.</strong> NVD has not analysed this CVE yet, so there are no version ranges. It mentions a product you watch; read the advisory and decide.{% endif %}
+    </section>
+    {% endif %}
 
-  <section><h3>Description</h3><p class="desc">{{ f.description }}</p>
-    {% if f.vector %}<p class="vector">{{ f.vector }}{% if f.cwe %} · {{ f.cwe }}{% endif %}</p>{% endif %}
-  </section>
-
-  {% if f.confidence != 'confirmed' %}
-  <section class="callout">
-    {% if f.confidence == 'platform' %}<strong>Platform unverified.</strong> The CVE applies to this software version only on certain hardware. Add a hardware identifier (h:vendor:model) to the asset to confirm or rule it out automatically.
-    {% elif f.confidence == 'version_unknown' %}<strong>Version unknown.</strong> Record the asset's version so the scanner can check the affected range.
-    {% else %}<strong>Keyword watch.</strong> NVD has not analysed this CVE yet, so there are no version ranges. It mentions a product you watch; read the advisory and decide.{% endif %}
-  </section>
-  {% endif %}
-
-  <section>
-    <h3>Update status</h3>
-    <form id="status-form" data-id="{{ f.fid }}">
-      <div class="status-picker">
-        {% for k, s in STATUSES.items() %}
-        <label><input type="radio" name="status" value="{{ k }}" {% if f.status == k %}checked{% endif %}><span>{{ s.label }}<small>{{ s.help }}</small></span></label>
-        {% endfor %}
+    <section class="card">
+      <div class="card-head"><h2>Details</h2></div>
+      <div class="card-body">
+        <dl class="facts">
+          <div><dt>CVSS</dt><dd>{{ f.cvss_score or '—' }}</dd></div>
+          <div><dt>EPSS (30-day)</dt><dd>{% if f.epss is not none %}{{ '%.2f'|format(f.epss*100) }}%{% else %}—{% endif %}</dd></div>
+          <div><dt>Match</dt><dd>{{ CONF[f.confidence] }}</dd></div>
+          <div><dt>Published</dt><dd>{{ f.published|d }}</dd></div>
+          <div><dt>First seen</dt><dd>{{ f.first_seen|d }}</dd></div>
+          <div><dt>Due</dt><dd class="{{ 'overdue' if f.due_date and f.due_date < today and f.status in ['new','triage','in_progress'] else '' }}">{{ f.due_date or '—' }}</dd></div>
+        </dl>
+        <h3 class="mt-5 mb-2">Description</h3>
+        <p class="desc">{{ f.description }}</p>
+        {% if f.vector %}<p class="vector">{{ f.vector }}{% if f.cwe %} · {{ f.cwe }}{% endif %}</p>{% endif %}
       </div>
-      <div class="grid g2 mt-4">
-        <div class="field m-0"><label for="owner">Owner</label><input id="owner" name="owner" value="{{ f.owner }}" placeholder="Who fixes it"></div>
-        <div class="field m-0"><label for="ticket">Ticket / change #</label><input id="ticket" name="ticket" value="{{ f.ticket }}" placeholder="CHG0012345"></div>
+    </section>
+
+    {% if f.matched %}
+    <section class="card">
+      <div class="card-head"><h2>Why it matched</h2></div>
+      <div class="card-body"><pre class="log sm">{{ f.matched }}</pre></div>
+    </section>
+    {% endif %}
+
+    <section class="card">
+      <div class="card-head"><h2>References</h2></div>
+      <div class="card-body refs">
+        {% if f.cve_id.startswith('CVE-') %}<a href="https://nvd.nist.gov/vuln/detail/{{ f.cve_id }}" target="_blank" rel="noopener noreferrer">NVD — {{ f.cve_id }}</a>
+        {% else %}<a href="https://osv.dev/vulnerability/{{ f.cve_id }}" target="_blank" rel="noopener noreferrer">OSV — {{ f.cve_id }}</a>{% endif %}
+        {% for r in (f.refs|loads)[:12] %}<a href="{{ r.url|safe_url }}" target="_blank" rel="noopener noreferrer">{{ r.url }}{% if 'Vendor Advisory' in r.tags %} <span class="badge accent">Vendor advisory</span>{% endif %}</a>{% endfor %}
       </div>
-      <div class="field mt-4" id="until-field"><label for="until">Accept until</label><input type="date" id="until" name="accepted_until" value="{{ f.accepted_until or '' }}"><div class="hint">Required. Max one year. When it lapses the finding returns to review.</div></div>
-      <div class="field mt-4"><label for="note">Note / justification</label><textarea id="note" name="note" rows="3" placeholder="e.g. Management interface is on isolated OOB VLAN; upgrade scheduled for Q1 window">{{ f.status_note }}</textarea></div>
-      {% if siblings %}<label class="chk mb-3"><input type="checkbox" name="apply_all" value="{{ siblings|map(attribute='id')|join(',') }}">Also apply to {{ siblings|length }} other asset group{{ '' if siblings|length == 1 else 's' }} with this CVE</label>{% endif %}
-      <div id="status-error" class="banner err" hidden></div>
-      <button class="btn primary">Save</button>
-    </form>
-  </section>
+    </section>
+  </div>
 
-  {% if f.matched %}
-  <section><h3>Why it matched</h3><pre class="log sm">{{ f.matched }}</pre></section>
-  {% endif %}
+  <div class="detail-side vstack">
+    <section class="card">
+      <div class="card-head"><h2>Update status</h2></div>
+      <div class="card-body">
+        <form id="status-form" data-id="{{ f.fid }}">
+          <div class="status-picker">
+            {% for k, s in STATUSES.items() %}
+            <label><input type="radio" name="status" value="{{ k }}" {% if f.status == k %}checked{% endif %}><span>{{ s.label }}<small>{{ s.help }}</small></span></label>
+            {% endfor %}
+          </div>
+          <div class="grid g2 mt-4">
+            <div class="field m-0"><label for="owner">Owner</label><input id="owner" name="owner" value="{{ f.owner }}" placeholder="Who fixes it"></div>
+            <div class="field m-0"><label for="ticket">Ticket / change #</label><input id="ticket" name="ticket" value="{{ f.ticket }}" placeholder="CHG0012345"></div>
+          </div>
+          <div class="field mt-4" id="until-field"><label for="until">Accept until</label><input type="date" id="until" name="accepted_until" value="{{ f.accepted_until or '' }}"><div class="hint">Required. Max one year. When it lapses the finding returns to review.</div></div>
+          <div class="field mt-4"><label for="note">Note / justification</label><textarea id="note" name="note" rows="3" placeholder="e.g. Management interface is on isolated OOB VLAN; upgrade scheduled for Q1 window">{{ f.status_note }}</textarea></div>
+          {% if siblings %}<label class="chk mb-3"><input type="checkbox" name="apply_all" value="{{ siblings|map(attribute='id')|join(',') }}">Also apply to {{ siblings|length }} other asset group{{ '' if siblings|length == 1 else 's' }} with this CVE</label>{% endif %}
+          <div id="status-error" class="banner err" role="alert" hidden></div>
+          <div id="status-ok" class="banner ok" role="status" hidden>{{ icon('check') }}<div>Saved.</div></div>
+          <button class="btn primary">Save</button>
+        </form>
+      </div>
+    </section>
 
-  <section><h3>History</h3>
-    <ul class="timeline">{% for h in hist %}<li><div><strong>{{ h.action }}</strong> <span class="muted">by {{ h.actor }}</span></div>{% if h.note %}<div class="small">{{ h.note }}</div>{% endif %}<div class="t">{{ h.at|replace('T',' ')|truncate(16, True, '') }}</div></li>{% endfor %}</ul>
-  </section>
-
-  <section class="refs"><h3>References</h3>
-    {% if f.cve_id.startswith('CVE-') %}<a href="https://nvd.nist.gov/vuln/detail/{{ f.cve_id }}" target="_blank" rel="noopener noreferrer">NVD — {{ f.cve_id }}</a>
-    {% else %}<a href="https://osv.dev/vulnerability/{{ f.cve_id }}" target="_blank" rel="noopener noreferrer">OSV — {{ f.cve_id }}</a>{% endif %}
-    {% for r in (f.refs|loads)[:12] %}<a href="{{ r.url|safe_url }}" target="_blank" rel="noopener noreferrer">{{ r.url }}{% if 'Vendor Advisory' in r.tags %} <span class="badge accent">Vendor advisory</span>{% endif %}</a>{% endfor %}
-  </section>
+    <section class="card">
+      <div class="card-head"><h2>History</h2></div>
+      <div class="card-body">
+        <ul class="timeline">{% for h in hist %}<li><div><strong>{{ h.action }}</strong> <span class="muted">by {{ h.actor }}</span></div>{% if h.note %}<div class="small">{{ h.note }}</div>{% endif %}<div class="t">{{ h.at|replace('T',' ')|truncate(16, True, '') }}</div></li>{% else %}<li class="muted">No changes yet.</li>{% endfor %}</ul>
+      </div>
+    </section>
+  </div>
 </div>
+{% endblock %}

@@ -241,7 +241,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             hist = c.execute("SELECT * FROM history WHERE finding_id=? ORDER BY id DESC", (fid,)).fetchall()
             siblings = c.execute("""SELECT f.id, f.status, a.name, a.quantity FROM findings f JOIN assets a ON a.id=f.asset_id
                                     WHERE f.cve_id=? AND f.id != ?""", (f["cve_id"], fid)).fetchall()
-        return render(request, "finding_detail.html", f=f, hist=hist, siblings=siblings)
+        back = safe_next(request.query_params.get("back") or "/findings")
+        back_label = {"/": "Overview", "/findings": "Findings"}.get(back.split("?")[0], "Back")
+        return render(request, "finding_detail.html", f=f, hist=hist, siblings=siblings, back=back, back_label=back_label)
 
     @app.post("/api/findings/status")
     async def set_status(request: Request):

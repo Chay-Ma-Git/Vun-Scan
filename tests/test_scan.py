@@ -118,3 +118,20 @@ def test_vunscan_monitors_itself(env):
         assert c.execute("SELECT COUNT(*) FROM assets WHERE preset=?", (selfcheck.PRESET_KEY,)).fetchone()[0] == 1
         c.execute("DELETE FROM assets WHERE preset != ?", (selfcheck.PRESET_KEY,))
     assert Scanner(cfg, database).run(notify=False)["status"] == "failed"
+
+
+def test_finding_opens_as_a_page(env):
+    """Findings open on their own page (no side panel); the Back link only ever points inside the app."""
+    from dataclasses import replace
+    from fastapi.testclient import TestClient
+    from vunscan.web import create_app
+    cfg, database = env
+    add(database, "mds", ["o:cisco:nx-os"], "9.4(2)")
+    Scanner(cfg, database).run(notify=False)
+    fid = next(iter(findings(database).values()))["id"]
+    c = TestClient(create_app(replace(cfg, secret_key="s" * 40, password="pw")))
+    c.post("/login", data={"name": "Ana", "password": "pw"}, headers={"origin": "http://testserver"})
+    page = c.get(f"/findings/{fid}?back=/findings%3Fstatus%3Dall").text
+    assert '<a href="/findings?status=all" class="back">← Findings</a>' in page and 'id="status-form"' in page
+    assert 'href="/" class="back"' in c.get(f"/findings/{fid}?back=//evil.example").text
+    assert f'href="/findings/{fid}?back=' in c.get("/findings").text
