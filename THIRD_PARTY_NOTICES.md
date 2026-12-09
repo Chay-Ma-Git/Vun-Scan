@@ -35,7 +35,7 @@ All licenses are permissive. None is copyleft except MPL-2.0 (certifi), whose fi
 
 **About Excel uploads.** An .xlsx file is zipped XML from someone else's computer. openpyxl alone [does not guard against XML entity-expansion attacks](https://openpyxl.readthedocs.io/en/stable/#security); with defusedxml installed it uses defusedxml's parsers automatically (`openpyxl/xml/__init__.py`, `DEFUSEDXML`). VunScan checks that flag and refuses workbooks if it is off, checks the unzipped size (60 MB) before opening, and limits uploads to 5 MB. `tests/test_import.py` sends an entity-expansion workbook and a zip bomb and expects both to be refused.
 
-Python itself is licensed under the PSF License.
+Python itself is licensed under the PSF License. Every package's own licence file is installed alongside it (in `.venv\Lib\site-packages\<package>-<version>.dist-info\`), which meets the MIT/BSD/Apache requirement to keep the notice with the software.
 
 ## Bundled assets
 
@@ -44,7 +44,39 @@ Python itself is licensed under the PSF License.
 | Inter (variable font) | SIL Open Font License 1.1 | `vunscan/static/fonts/LICENSE-Inter.txt` |
 | JetBrains Mono | SIL Open Font License 1.1 | `vunscan/static/fonts/LICENSE-JetBrainsMono.txt` |
 
-The OFL permits bundling and redistribution with software. Icons are inline SVG drawn for this project. There are no CDNs, web fonts or analytics, and the browser loads nothing from outside the server.
+The OFL permits bundling and redistribution with software, and changing the fonts (these files are cut down to the characters the app uses). Neither font declares a Reserved Font Name, so the cut-down files may keep their names. The fonts are not sold on their own.
+
+The CSS names Apple's and Microsoft's system fonts (SF Pro, SF Mono, Segoe UI) only as *preferences*. None of them is bundled or downloaded: a browser uses one only if it is already installed on that computer, under that computer's own licence.
+
+Icons are inline SVG drawn for this project, except the **settings (gear)** icon, whose outline follows [Feather Icons](https://github.com/feathericons/feather) (MIT, notice below). There are no CDNs, external web fonts or analytics, and the browser loads nothing from outside the server.
+
+The look follows Apple's Human Interface Guidelines as a design reference only. No Apple artwork, SF Symbols, fonts or trademarks are included.
+
+### Feather Icons: MIT License
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2013-2023 Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Data sources (not redistributed)
 
@@ -54,6 +86,7 @@ The OFL permits bundling and redistribution with software. Icons are inline SVG 
 | CISA KEV | US government work, public domain |
 | FIRST EPSS | free to use; attribution to FIRST.org requested |
 | OSV.dev (Google) | data under CC-BY 4.0 / per-source terms (GitHub Advisory Database: CC-BY 4.0); used to check VunScan's own packages; links point back to osv.dev |
+| Cisco openVuln API (optional) | needs your own free Cisco API credentials and is used under Cisco's API terms of use; results are kept for your own matching and link back to Cisco's advisories |
 | Vendor advisory feeds (e.g. Cisco PSIRT RSS) | read for matching only; links point back to the vendor |
 
 ## Re-checking
