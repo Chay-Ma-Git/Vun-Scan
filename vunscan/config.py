@@ -71,7 +71,13 @@ def load(path: str | os.PathLike | None = None) -> Config:
     cfg = Config(config_path=str(path))
     if not path.exists():
         return cfg
-    raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))   # utf-8-sig: PowerShell 5.1 writes a BOM
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))   # utf-8-sig: PowerShell 5.1 writes a BOM
+    except tomllib.TOMLDecodeError as e:   # a plain message for whoever edited the file in Notepad, not a traceback
+        hint = " A Windows path needs single quotes: 'C:\\VunScan\\certs\\x.pfx'." if "escape" in str(e).lower() else ""
+        raise SystemExit(f"{path} has a mistake: {e}.{hint}") from None
+    except UnicodeDecodeError:
+        raise SystemExit(f"{path} is not saved as UTF-8. In Notepad: File > Save As > Encoding: UTF-8.") from None
     app = raw.get("app", {})
     scan = raw.get("scan", {})
     mail = raw.get("email", {})

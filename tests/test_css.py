@@ -74,7 +74,7 @@ def test_every_class_in_the_templates_is_styled_or_a_known_script_hook():
     for f in (ROOT / "templates").glob("*.html"):
         if f.name.startswith("email"):
             continue
-        for m in re.finditer(r'class="([^"]*)"', f.read_text()):
+        for m in re.finditer(r'class="([^"]*)"', f.read_text(encoding="utf-8")):
             for c in re.sub(r"\{\{.*?\}\}|\{%.*?%\}", " ", m.group(1)).split():
                 if re.fullmatch(r"[a-zA-Z][\w]*(?:-[\w]+)*", c) and c not in defined and c not in hooks:
                     missing.add(f"{f.name}: {c}")
@@ -87,7 +87,7 @@ def test_no_inline_styles_or_raw_colours_in_page_templates():
     for f in (ROOT / "templates").glob("*.html"):
         if f.name.startswith("email"):
             continue                      # emails are sent, not served: inline styles are how email works
-        t = f.read_text()
+        t = f.read_text(encoding="utf-8")
         bad += [f"{f.name}: style=" for _ in re.finditer(r"\sstyle=\"", t)]
         bad += [f"{f.name}: {m.group(0)}" for m in re.finditer(r"(?:fill|stroke|color)=\"#[0-9a-fA-F]{3,8}\"", t)]
     assert not bad, bad

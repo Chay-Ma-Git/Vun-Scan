@@ -15,10 +15,12 @@ VunScan can't report its own death: if the server is off, nothing on it can send
 | Problem code | What it means | Where to look |
 |---|---|---|
 | `never_scanned` | Installed, but no scan has run yet. | Choose **Scan Now** on the Scans page. |
-| `last_scan_failed` | The last scan failed (a source unreachable, an empty inventory, a bad feed). You also get a failure email, if email works. | **Scans** page: the log says why. |
+| `last_scan_failed` | The last scan failed (a source unreachable, an empty inventory, a bad feed). You also get a failure email, if email works. | **Scans** page: the log says why. Also `C:\VunScan\logs\scan.log`. |
 | `scan_overdue` | No successful scan in 26 hours. Usually the **VunScan Scan** scheduled task is disabled, failing to start, or the server was off at scan time. | Task Scheduler > `\VunScan\` > *Last Run Result*. |
-| `scan_stuck` | A scan has been "running" for over 3 hours (the task is killed after 2, so the process died mid-scan). | Task Scheduler and `logs\`. |
+| `scan_stuck` | A scan has been "running" for over 5 hours (the task is stopped after 4, so the process died mid-scan). | Task Scheduler, and `C:\VunScan\logs\scan.log`. |
 | `email_failing` | The scan worked but its email could not be sent, so digests are silently not arriving. | **Scans** page log, then **Settings > Send Test Email**. |
+| `backup_missing` | Scans work, but no database backup has been written in 26 hours (the first scan each day writes one). Usually the backup folder is full or not writable. | Run `C:\VunScan\vunscan backup` on the server: it prints the reason. |
+| `cert_expiring` | HTTPS is on and the certificate expires within 30 days. | Renew it ([HTTPS](../README.md#https)) and restart **VunScan Web**. |
 | `database_unavailable` | The database file cannot be read (disk full, permissions, or a deleted file). | The server's disk and `data\` folder. |
 
 Example:

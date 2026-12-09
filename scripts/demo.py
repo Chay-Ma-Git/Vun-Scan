@@ -104,7 +104,7 @@ host = "127.0.0.1"
 open_access = true   # demo only: no password, bound to localhost
 [scan]
 offline_fixtures = "{(ROOT / 'tests' / 'fixtures').as_posix()}"
-''')
+''', encoding="utf-8")
 cfg = load(cfg_path)
 if cfg.db_path.exists():
     cfg.db_path.unlink()

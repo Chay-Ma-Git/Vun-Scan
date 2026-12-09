@@ -136,32 +136,48 @@ It uses SF Pro and SF Mono where available (macOS). Everywhere else it uses the 
 Plan about 30 minutes. You need:
 
 - Windows Server 2016 or newer, and an administrator account on it.
-- **Python 3.11 or newer**, from python.org, installed *for all users* with *Add to PATH* ticked.
+- **Python 3.11 or newer** from python.org, installed with **Install for all users** and **Add python.exe to PATH** ticked. A per-user or Microsoft Store Python does not work: the service account cannot run it, and the installer stops with that message.
 - Outbound HTTPS from the server to `services.nvd.nist.gov`, `www.cisa.gov` and `api.first.org` (directly or through your proxy). For the installer, also `pypi.org` and `files.pythonhosted.org`, or use the offline wheels below.
 - An SMTP relay that accepts mail from the server, and the address(es) the team reads.
+- For the people using it: a current Edge, Chrome, Firefox or Safari (Edge/Chrome 123, Firefox 120, Safari 17.5 or newer). Older browsers show the pages without colours.
 
 ### 1. Run the installer
 
-Copy the repository folder to the server, open **PowerShell as Administrator** in it and run:
+Copy the repository folder to the server. Open **PowerShell as Administrator** (right-click › *Run as administrator*) in that folder and run:
 
 ```powershell
-.\scripts\install-windows.ps1 -InstallDir C:\VunScan -Port 8080 -ScanTimes 06:30,14:30
+powershell -ExecutionPolicy Bypass -File .\scripts\install-windows.ps1 -ScanTimes 06:30,14:30
 ```
 
-It prints the **first sign-in** once at the end: name `admin` and a password (also in `config.toml`). Copy it now, or choose your own with `-UiPassword`.
+(`-ExecutionPolicy Bypass` applies to this one command only. It is needed because Windows blocks scripts from a downloaded zip by default.)
+
+At the end it prints the **first sign-in** once: name `admin` and a password. Copy it now. It is stored only as a hash in the database, never in a file. To choose the password yourself, add `-UiPassword '...'`.
+
+| Option | Default | |
+|---|---|---|
+| `-InstallDir` | `C:\VunScan` | |
+| `-Port` | 8080 (on upgrade: the port in `config.toml`) | |
+| `-ScanTimes` | 06:30, 14:30 (on upgrade: the times in `config.toml`) | Server's local time. |
+| `-AllowFrom` | anyone on the network | Firewall: only these addresses or ranges may connect, e.g. `-AllowFrom 10.20.0.0/16,10.30.5.12` |
+| `-FirewallProfile` | `Domain` | The installer warns if the server's network is a different profile (then nobody else can connect). |
+| `-NoFirewall` | | Leave the firewall alone. |
+| `-WheelDir` | | Offline install, see below. |
 
 What the installer does:
 
-- creates `C:\VunScan` and locks it down **before** copying files in: owner Administrators, full control for SYSTEM and Administrators, read-only for the service account, write access only to `data\` and `logs\`
-- creates a Python virtual environment in `C:\VunScan\.venv` and installs the packages with `pip --require-hashes`, so every package is checked against the SHA-256 in `requirements.txt`
-- writes `config.toml` with a random cookie-signing key and the first `admin` password (it never overwrites an existing one)
-- puts `vunscan.cmd` in the folder, so server commands work from any folder: `C:\VunScan\vunscan check`
-- registers two **Scheduled Tasks** under `\VunScan\`, run as the built-in low-privilege **NETWORK SERVICE** account (not SYSTEM):
-  - `VunScan Web`: the dashboard. It starts at boot and restarts within a minute if it stops.
-  - `VunScan Scan`: `python -m vunscan scan`, daily at each `-ScanTimes` entry. *Last Run Result* 0 = ok, 1 = scan failed, 2 = another scan was already running, 3 = scan ok but email failed.
-- opens the port in Windows Firewall for the **Domain** profile only
+- creates `C:\VunScan` and locks it down **before** copying files in: owner Administrators, full control for SYSTEM and Administrators, read-only for the service account, write access only to `data\` and `logs\`. If the folder exists and belongs to someone else, it stops.
+- builds a new Python environment next to the running one (`.venv-new`) with `pip --require-hashes --only-binary=:all:`: every package is checked against the SHA-256 in `requirements.txt` and nothing is compiled. If that fails, nothing installed has changed.
+- on an upgrade, backs up the database first, stops both tasks, and moves the old program files to `previous\`
+- writes `config.toml` once, with a random cookie-signing key. On later runs it only changes the port and scan times, and only when you pass `-Port` or `-ScanTimes`.
+- creates the first account, `admin`, when there is none
+- puts `vunscan.cmd` in the folder, so server commands are `C:\VunScan\vunscan check`, `C:\VunScan\vunscan user list`, and so on
+- registers two **Scheduled Tasks** under `\VunScan\`, run as the built-in low-privilege **NETWORK SERVICE** account (not SYSTEM). Their output goes to `C:\VunScan\logs\` (Task Scheduler keeps none):
+  - `VunScan Web`: the web UI. It starts at boot and is started again within 5 minutes if it stops. Log: `logs\web.log`.
+  - `VunScan Scan`: the scan, daily at each `-ScanTimes` entry, stopped if it runs over 4 hours. Log: `logs\scan.log`. *Last Run Result* 0 = ok, 1 = scan failed, 2 = another scan was already running, 3 = scan ok but email failed.
+- opens the port in Windows Firewall for the chosen profile (and addresses)
+- starts the web UI and waits until it answers. If it doesn't, it shows the end of `logs\web.log`.
 
-No internet for pip on the server? On a connected machine with the same Python version, run `pip download --require-hashes -r requirements.txt -d wheels --platform win_amd64 --python-version 3.11 --only-binary=:all:` (use the server's version), copy the `wheels` folder over, and add `-WheelDir .\wheels` to the command above.
+**No internet for pip on the server?** On a connected machine, run `pip download --require-hashes -r requirements.txt -d wheels --platform win_amd64 --python-version 3.12 --only-binary=:all:` (use the server's Python version), copy the `wheels` folder over, and add `-WheelDir .\wheels`. **Behind a proxy?** Run `$env:HTTPS_PROXY = 'http://proxy.corp.example:8080'` in the same window first.
 
 ### 2. Set up email (and a proxy, if you have one)
 
@@ -177,15 +193,21 @@ to = ["infra-team@corp.example"]
 Also worth setting:
 
 - `nvd_api_key` under `[scan]`: [free from NVD](https://nvd.nist.gov/developers/request-an-api-key), makes scans about 10× faster.
-- `proxy` (and `ca_bundle` if the proxy inspects TLS), if the server reaches the internet through one.
+- `proxy` (and `ca_bundle` if the proxy inspects TLS), if the server reaches the internet through one. The Windows certificate store is trusted already, so a corporate CA installed there needs no `ca_bundle`.
 - `base_url`: the address people type, for example `http://vunscan.corp.example:8080`. Links in emails use it.
 
-Save it as UTF-8 (Notepad's default), then in **Task Scheduler › Task Scheduler Library › VunScan** right-click **VunScan Web › End**, then **Run**, so it reads the new settings.
+Windows paths in the file: use single quotes (`'C:\VunScan\certs\x.pfx'`) or double backslashes. Save as UTF-8 (Notepad's default). Then restart the web UI so it reads the new settings:
+
+```powershell
+Stop-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web'; Start-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web'
+```
+
+If the file has a mistake, the web UI doesn't start and `logs\web.log` says which line.
 
 ### 3. Check the connections
 
 ```powershell
-C:\VunScan\.venv\Scripts\python -m vunscan --config C:\VunScan\config.toml check
+C:\VunScan\vunscan check
 ```
 
 Every line should say OK. If NVD, KEV or EPSS fails, the proxy or firewall is blocking it. Fix that before going on: a scan that cannot reach NVD or KEV is marked failed and changes nothing. If EPSS or Cisco fails, scans still complete, with a warning. The Cisco line only appears when openVuln credentials are set.
@@ -206,25 +228,44 @@ The Overview shows a four-step checklist:
 
 ### 5. Monitor it
 
-VunScan cannot email you if the server itself is off, so let your monitoring watch `http://<server>:8080/healthz`: it answers 200 when all is well and 503 with the reason when not. Step-by-step setup for Site24x7: [docs/MONITORING.md](docs/MONITORING.md).
+VunScan cannot email you if the server itself is off, so let your monitoring watch `http://<server>:8080/healthz`: it answers 200 when all is well and 503 with the reason when not (failed or overdue scans, email failing, no recent backup, certificate about to expire). Step-by-step setup for Site24x7: [docs/MONITORING.md](docs/MONITORING.md).
 
-### Backup, upgrade, uninstall
+### Backup and restore
 
-- **Backup:** the first scan each day writes a checked, consistent copy of the database to `C:\VunScan\data\backups\` and keeps the last 14 (`backup_dir`, `backup_keep` in `config.toml`). Run `python -m vunscan backup` for one now. These copies are on the same disk, so also copy that folder and `config.toml` off the server with your usual file backup. To restore, stop **VunScan Web**, copy a backup over `data\vunscan.db`, and start it again.
-- **Upgrade:** copy the new version's folder to the server and run the same installer command again. It stops the running tasks, replaces the program files, keeps `config.toml` and `data\`, and starts the web task again. *Upgrading from the shared-password version:* the old team password becomes the password of a new `admin` account; sign in as `admin` and add everyone on the People page.
-- **Uninstall:** `.\scripts\uninstall-windows.ps1` (as Administrator) removes the tasks and the firewall rule and keeps your data.
+The first scan each day writes a checked, consistent copy of the database to `C:\VunScan\data\backups\vunscan-<date>-<time>.db` and keeps the last 14 (`backup_dir`, `backup_keep` in `config.toml`). `C:\VunScan\vunscan backup` makes one now. These copies are on the same disk: also copy that folder and `config.toml` (it holds the cookie-signing key and any SMTP/Cisco secrets) off the server with your usual file backup.
+
+To restore, as Administrator:
+
+```powershell
+Stop-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web'; Stop-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Scan'
+Remove-Item C:\VunScan\data\vunscan.db-wal, C:\VunScan\data\vunscan.db-shm -ErrorAction SilentlyContinue
+Copy-Item C:\VunScan\data\backups\vunscan-20261208-063012.db C:\VunScan\data\vunscan.db -Force
+Start-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web'
+```
+
+Deleting the `-wal` and `-shm` files matters: they belong to the database being replaced, and left in place they would be applied to the restored copy.
+
+### Upgrade and roll back
+
+**Upgrade:** copy the new version's folder to the server and run the same installer command again (options you leave out keep their current values). It backs up the database, stops the tasks, keeps `config.toml` and `data\`, moves the old program to `C:\VunScan\previous\`, and starts the web UI again. If pip fails, it stops before changing anything. *Upgrading from the shared-password version:* the old team password becomes the password of a new `admin` account; sign in as `admin` and add everyone on the People page, then remove `password` from `config.toml`.
+
+**Roll back:** run the *previous* release's installer from its own folder (keep the folder you installed from), then restore the backup the upgrade made (the newest `vunscan-*.db` from just before the upgrade, as above), because a newer version may have changed the database.
+
+**Uninstall:** `powershell -ExecutionPolicy Bypass -File .\scripts\uninstall-windows.ps1` (as Administrator) removes the tasks and the firewall rule, and keeps `C:\VunScan` with your data. It prints what is left to delete by hand.
 
 ### If something is wrong
 
 | What you see | What to do |
 |---|---|
-| The page doesn't load | Task Scheduler › VunScan › **VunScan Web**: is it *Running*? If not, run it and look at *Last Run Result*. From the server itself, try `http://localhost:8080/healthz`. From another machine, check the firewall rule (Domain profile only). |
-| A red "The last scan failed" message | Click **See what went wrong**: the scan log names the source that could not be reached. Usually proxy or firewall; run `check` from step 3. |
+| The installer stops | Its last red line says why and what to do. Most common: Python installed for one user only; the port is used by another program (`-Port 8443`); pip cannot reach the internet (set `HTTPS_PROXY`, or use `-WheelDir`). Nothing is half-installed: run it again once fixed. |
+| The page doesn't load | Task Scheduler › VunScan › **VunScan Web**: is it *Running*? Read `C:\VunScan\logs\web.log`. From the server itself, try `http://localhost:8080/healthz`. Works there but not from your PC? The firewall: the rule is for the Domain profile only, and for the `-AllowFrom` addresses if given. |
+| A red "The last scan failed" message | Click **See what went wrong**: the scan log names the source that could not be reached. Usually proxy or firewall; run `C:\VunScan\vunscan check`. |
 | "Email is not being sent" message | Settings › **Send Test Email** shows the SMTP error. Check `smtp_host`, port, and whether the relay accepts mail from this server. |
 | Findings say "version unknown" | Add the version for that asset group (Inventory, or import again). |
-| Scans don't run on schedule | Task Scheduler › **VunScan Scan** › *Last Run Result* and *History*. The server must be on at the scan times; missed runs start when it comes back. |
+| Scans don't run on schedule | Task Scheduler › **VunScan Scan** › *Last Run Result*, and `C:\VunScan\logs\scan.log`. The server must be on at the scan times; missed runs start when it comes back. |
+| The browser warns about the certificate | The PC doesn't trust the CA that issued it (common on a client's laptop outside your domain), or the name in the address bar isn't the one on the certificate. |
 | Someone forgot their password | An editor opens **People › Reset Password** and passes on the new one. |
-| Nobody can sign in (every editor locked out) | On the server, as an administrator: `C:\VunScan\vunscan user reset-password admin` (or any account name; `C:\VunScan\vunscan user list` shows them). It prints which database it changed, turns the account back on if it was off, and signs that account out everywhere. Add `--generate` to have it make up the password. |
+| Nobody can sign in (every editor locked out) | On the server, in PowerShell as Administrator: `C:\VunScan\vunscan user reset-password admin` (or any account name; `C:\VunScan\vunscan user list` shows them). It prints which database it changed, turns the account back on if it was off, and signs that account out everywhere. Add `--generate` to have it make up the password. |
 
 ## Inventory
 
@@ -276,14 +317,14 @@ Built to pass a client security review. The full component list and licenses are
 |---|---|
 | Supply chain | Exact versions with SHA-256 hashes (`pip --require-hashes`). `pip-audit` found no known vulnerabilities at release. All licenses are permissive (MIT / BSD / Apache-2.0 / PSF / MPL-2.0 / OFL). |
 | Telemetry | None. FastAPI's OpenTelemetry hooks are switched off in code. There are no CDNs, analytics or web fonts from the internet. |
-| Sign-in | Named accounts with salted scrypt password hashes (Python standard library). Editor and viewer roles, enforced on the server for every request, not only by hiding buttons. A wrong name and a wrong password give the same answer and take the same time. 5 wrong passwords from one address lock it out for 15 minutes, and 30 from all addresses together hold back every address that has failed. The cookie is HMAC-SHA256 signed over the account, the sign-in time and the account's password hash: it expires after 7 days on the server, and a password change, reset or turned-off account signs that person out everywhere. HttpOnly, SameSite=Lax, `Secure` with HTTPS. Generated passwords are shown once and never put in a URL, log or email. Recovery needs administrator access to the server. |
+| Sign-in | Named accounts with salted scrypt password hashes (Python standard library; N=2¹⁷, r=8, p=1, about 128 MB per check, at most two at once; older hashes are upgraded at the next sign-in). Editor and viewer roles, enforced on the server for every request, not only by hiding buttons. A wrong name and a wrong password give the same answer and take the same time. 5 wrong passwords from one address lock it out for 15 minutes, and 30 from all addresses together hold back every address that has failed. The cookie is HMAC-SHA256 signed over the account, the sign-in time and the account's password hash: it expires after 7 days on the server, and a password change, reset or turned-off account signs that person out everywhere. HttpOnly, SameSite=Lax, `Secure` with HTTPS. Generated passwords are shown once and never put in a URL, log or email. Recovery needs administrator access to the server. |
 | CSRF | Every POST/DELETE must carry an `Origin`/`Referer` from this app. Sign-out is a POST. |
 | XSS / clickjacking | Jinja autoescaping, a strict Content-Security-Policy (`script-src 'self'; style-src 'self'`, no inline scripts or styles), `frame-ancestors 'none'`, `nosniff`. Links from feeds and NVD are limited to http(s). |
 | SSRF | Feed URLs must be public `https://`. Every redirect hop is re-checked, and private, loopback, link-local and reserved addresses are refused. Fetches are capped at 8 MB, and errors are not echoed back. |
-| XML | Feeds with a DOCTYPE or entity declaration are rejected. ElementTree never resolves external entities. |
-| Exports | CSV cells starting with `= + - @` are prefixed with `'`, so they can't run as formulas in Excel. |
-| Host | Runs as NETWORK SERVICE with write access only to `data\` and `logs\`. The firewall rule covers the Domain profile only. |
-| HTTPS | Built in (`tls_cert`), off until you add a certificate. See [HTTPS](#https). |
+| XML | Feeds are parsed with `defusedxml`: a DOCTYPE or entity declaration is rejected. |
+| Exports / imports | CSV cells starting with `= + - @` are prefixed with `'`, so they can't run as formulas in Excel; XLSX text cells are written as text. Imported formulas are read as their saved values, never run. |
+| Host | Runs as NETWORK SERVICE with write access only to `data\` and `logs\`; the program folder is locked down before files are copied in. The firewall rule covers the Domain profile only, and only `-AllowFrom` addresses when given (kept on upgrade). |
+| HTTPS | Built in (`tls_cert`), off until you add a certificate. See [HTTPS](#https). With it on: `Secure` cookies and HSTS; the `.pfx` key is unpacked encrypted, never as a plain file; `/healthz` warns 30 days before the certificate expires. Outgoing HTTPS and SMTP verify certificates against the Windows store (plus `ca_bundle`); SMTP refuses to send a password without TLS. |
 | Not yet | Finer roles (for example, only named approvers may accept a risk). No multi-factor sign-in and no AD/SSO. |
 
 This product uses the NVD API but is not endorsed or certified by the NVD.
@@ -294,7 +335,7 @@ This product uses the NVD API but is not endorsed or certified by the NVD.
 pip install --require-hashes -r requirements.txt && pip install pytest
 python -m pytest -q                                    # matcher, scan, import, security, health and CSS-token tests (offline)
 python scripts/demo.py --stress && python -m vunscan --config demo.toml serve   # demo UI on :8080, with extreme data
-node scripts/ui-check.js --shots shots/                # contrast + layout on every page, light and dark, 5 sizes (Node + Playwright)
+node scripts/ui-check.js --shots shots/                # contrast + layout on every page, light and dark, 5 window sizes + 200%/400% zoom (Node + Playwright)
 ```
 
 Code layout: `vunscan/cpe.py` (applicability evaluation), `versions.py` (version comparison), `scanner.py` (scan job), `sources/feeds.py` (NVD/KEV/EPSS), `sources/advisories.py` (RSS/Atom feeds), `catalog.py` (presets + custom product types), `notifier.py` + `templates/email*.html` (email), `web.py` + `templates/` + `static/` (UI).

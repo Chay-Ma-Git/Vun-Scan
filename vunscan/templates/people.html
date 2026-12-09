@@ -28,7 +28,7 @@
   <div class="grid g3">
     <div class="field"><label for="p-name">Username</label><input id="p-name" name="name" required maxlength="32" value="{{ form.name if form else '' }}" placeholder="jdoe" autocomplete="off"></div>
     <div class="field"><label for="p-role">Role</label><select id="p-role" name="role">{% for k, v in ROLES.items() %}<option value="{{ k }}" {% if (form.role if form else 'viewer') == k %}selected{% endif %}>{{ v }}{{ ' (can change everything)' if k == 'editor' else ' (look only)' }}</option>{% endfor %}</select></div>
-    <div class="field"><label>&nbsp;</label><button class="btn primary">{{ icon('plus') }}Add Person</button></div>
+    <div class="field"><label class="spacer" aria-hidden="true">&nbsp;</label><button class="btn primary">{{ icon('plus') }}Add Person</button></div>
   </div>
   <p class="small muted mb-0">VunScan makes up a password and shows it once. Locked out of every editor account? An administrator of this server runs <span class="mono">vunscan user reset-password &lt;name&gt;</span> (<span class="mono">vunscan.cmd</span> in the VunScan folder, e.g. <span class="mono">C:\VunScan\vunscan</span>).</p>
 </div></form>

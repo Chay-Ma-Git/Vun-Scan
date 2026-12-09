@@ -442,3 +442,21 @@ def test_deleted_default_feed_stays_deleted(env):
     dbm.Database(cfg.db_path)                          # every start / scan opens the database again
     with database.connect() as c:
         assert c.execute("SELECT COUNT(*) FROM feeds").fetchone()[0] == 0
+
+
+def test_config_mistakes_get_a_plain_message(tmp_path):
+    from vunscan.config import load
+    cases = {
+        '[app]\nport = 80 80\n': "line 2",
+        '[app]\ntls_cert = "C:\\VunScan\\x.pfx"\n': "single quotes",
+    }
+    for text, expected in cases.items():
+        f = tmp_path / "c.toml"
+        f.write_text(text, encoding="utf-8")
+        with pytest.raises(SystemExit, match=expected):
+            load(f)
+    f.write_bytes('[app]\nname = "Zürich"\n'.encode("cp1252"))   # Notepad "ANSI"
+    with pytest.raises(SystemExit, match="UTF-8"):
+        load(f)
+    f.write_text("[app]\ntls_cert = 'C:\\VunScan\\x.pfx'\n", encoding="utf-8-sig")   # BOM + single quotes: fine
+    assert load(f).tls_cert == "C:\\VunScan\\x.pfx"

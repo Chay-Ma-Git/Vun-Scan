@@ -41,7 +41,7 @@ jobs:
       - name: Fresh install as Administrator
         shell: powershell
         run: |
-          $out = & .\scripts\install-windows.ps1 -InstallDir C:\VunScan *>&1 | Tee-Object -Variable log
+          $out = & .\scripts\install-windows.ps1 -InstallDir C:\VunScan -AllowFrom 10.20.0.0/16 *>&1 | Tee-Object -Variable log
           $log | Out-String | Write-Host
           $pw = ([regex]::Match(($log | Out-String), 'FIRST SIGN-IN: name admin, this password: (\S+)')).Groups[1].Value
           if (-not $pw) { throw "the installer did not print the first sign-in" }
@@ -81,6 +81,8 @@ jobs:
           if (-not (Get-ChildItem C:\VunScan\data\backups\vunscan-*.db)) { throw "no pre-upgrade backup" }
           if ((Get-Content C:\VunScan\config.toml -Raw) -notmatch 'port = 8081') { throw "port not updated" }
           if ((Get-NetFirewallRule -DisplayName "VunScan Web" | Get-NetFirewallPortFilter).LocalPort -ne "8081") { throw "firewall not updated" }
+          $addr = @((Get-NetFirewallRule -DisplayName "VunScan Web" | Get-NetFirewallAddressFilter).RemoteAddress)
+          if (($addr -join ",") -notmatch "^10\.20\.0\.0/(16|255\.255\.0\.0)$") { throw "upgrade changed the firewall's allowed addresses: $addr" }
           try { $code = (Invoke-WebRequest -UseBasicParsing http://localhost:8081/healthz).StatusCode } catch { $code = [int]$_.Exception.Response.StatusCode }
           if ($code -ne 503) { throw "healthz on 8081 answered $code" }
       - name: Uninstall

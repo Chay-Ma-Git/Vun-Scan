@@ -77,7 +77,7 @@ foreach ($t in $ScanTimes) {
     throw "-ScanTimes: '$t' is not a time like 06:30."
   }
 }
-$https = $old -match '(?m)^tls_cert\s*=\s*"[^"]+"'
+$https = $old -match '(?m)^tls_cert\s*=\s*["''][^"'']+["'']'   # either TOML quote style
 
 # 2. Python 3.11+, installed for all users (NETWORK SERVICE cannot run a per-user or Microsoft Store Python).
 $py = Get-Command py -ErrorAction SilentlyContinue
@@ -225,12 +225,22 @@ Register-ScheduledTask -TaskName "VunScan Scan" -TaskPath "\VunScan\" -Action $s
 
 # 9. Firewall: only the given network profile(s), and only the -AllowFrom addresses when given.
 if (-not $NoFirewall) {
+  $existing = Get-NetFirewallRule -DisplayName "VunScan Web" -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($existing) {   # an upgrade keeps the earlier limits unless new ones are given: never widen access silently
+    if (-not $PSBoundParameters.ContainsKey("AllowFrom")) {
+      $AllowFrom = @(($existing | Get-NetFirewallAddressFilter).RemoteAddress | Where-Object { $_ -and $_ -ne "Any" })
+    }
+    if (-not $PSBoundParameters.ContainsKey("FirewallProfile")) {
+      $FirewallProfile = @("$($existing.Profile)" -split ',\s*' | Where-Object { $_ -and $_ -ne "Any" })
+      if (-not $FirewallProfile) { $FirewallProfile = @("Any") }
+    }
+  }
   Get-NetFirewallRule -DisplayName "VunScan Web" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   $rule = @{ DisplayName = "VunScan Web"; Direction = "Inbound"; Protocol = "TCP"; LocalPort = $Port; Action = "Allow"; Profile = $FirewallProfile }
   if ($AllowFrom) { $rule.RemoteAddress = $AllowFrom }
   New-NetFirewallRule @rule | Out-Null
   $current = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | ForEach-Object { "$($_.NetworkCategory)" -replace 'DomainAuthenticated', 'Domain' })
-  if ($current.Count -gt 0 -and -not ($current | Where-Object { $FirewallProfile -contains $_ })) {
+  if ($current.Count -gt 0 -and $FirewallProfile -notcontains "Any" -and -not ($current | Where-Object { $FirewallProfile -contains $_ })) {
     Write-Host "Note: this server's network is '$($current -join ', ')', but the firewall rule is for '$($FirewallProfile -join ', ')'. Other computers cannot connect until you re-run with -FirewallProfile $($current[0])." -ForegroundColor Yellow
   }
 }

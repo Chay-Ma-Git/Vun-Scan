@@ -36,7 +36,10 @@ const PAGES = ['/', '/findings', '/findings?status=all', '/assets', '/assets?unc
                '/settings', '/people', '/account'];
 const ONLY = (args.find(a => a.startsWith('--only=')) || '').slice(7);   // e.g. --only=desk13 to run one size
 // 13" laptops: 1280x720 (Windows, 1920x1080 at 150%), 1366x768, 1440x900 (MacBook Air default); big: 1920x1080.
-const VIEWPORTS = { desk13: [1280, 720], desk1366: [1366, 768], desk1440: [1440, 900], desk1920: [1920, 1080], phone: [390, 844] };
+// Browser zoom: Z% on a 1280x800 window lays out like a (1280/Z x 800/Z) window, so zoom200 and zoom400
+// are 200% and 400% (400% is the 320 px reflow width of WCAG 1.4.10: nothing may need sideways scrolling).
+const VIEWPORTS = { desk13: [1280, 720], desk1366: [1366, 768], desk1440: [1440, 900], desk1920: [1920, 1080], phone: [390, 844],
+                    zoom200: [640, 400], zoom400: [320, 200] };
 
 // ---- runs inside the page ----
 function collect() {

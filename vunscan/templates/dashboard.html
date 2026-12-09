@@ -71,7 +71,7 @@
         {% if scans %}
         {% set peak = [scans|map(attribute='open_findings')|max, 1]|max %}
         <div class="spark" aria-label="Open findings after each scan">
-          {% for s in scans %}<a href="/scans#scan-{{ s.id }}" class="{{ 'fail' if s.status == 'failed' else '' }}" data-h="{{ [8, (s.open_findings / peak * 100)|int]|max if s.status != 'failed' else 100 }}" title="#{{ s.id }} · {{ s.started_at|d }} · {{ s.status }} · {{ s.open_findings }} open, {{ s.new_findings }} new"></a>{% endfor %}
+          {% for s in scans %}{% set tip = '#' ~ s.id ~ ' · ' ~ (s.started_at|d) ~ ' · ' ~ s.status ~ ' · ' ~ s.open_findings ~ ' open, ' ~ s.new_findings ~ ' new' %}<a href="/scans#scan-{{ s.id }}" class="{{ 'fail' if s.status == 'failed' else '' }}" title="{{ tip }}" aria-label="Scan {{ tip }}"><i data-h="{{ [8, (s.open_findings / peak * 100)|int]|max if s.status != 'failed' else 100 }}"></i></a>{% endfor %}
         </div>
         <div class="legend"><span>Open findings after each scan</span><span class="fail"><i></i>failed</span></div>
         {% else %}<p class="muted m-0">No scans yet.</p>{% endif %}
