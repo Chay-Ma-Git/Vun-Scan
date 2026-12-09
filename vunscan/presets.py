@@ -26,14 +26,14 @@ PRESETS: list[dict] = [
         "keywords": ["Cisco Integrated Management Controller"],
     },
     {
-        "key": "cisco-ucs-fi", "label": "Cisco UCS Fabric Interconnect (UCS Manager)", "category": "Network",
+        "key": "cisco-ucs-fi", "label": "Cisco UCS Fabric Interconnect (UCS Manager)", "category": "Compute",
         "vendor": "Cisco", "match": r"ucs-fi|fabric interconnect|6454|6536",
         "identifiers": ["a:cisco:unified_computing_system@{v}", "a:cisco:ucs_manager@{v}"],
         "version_hint": "UCS Manager / infrastructure bundle, e.g. 4.3(4c)",
         "keywords": ["UCS Fabric Interconnect"],
     },
     {
-        "key": "cisco-ucsx-fi", "label": "Cisco UCS X-Series Direct FI (S9108)", "category": "Network",
+        "key": "cisco-ucsx-fi", "label": "Cisco UCS X-Series Direct FI (S9108)", "category": "Compute",
         "vendor": "Cisco", "match": r"ucsx-s9108|s9108",
         "identifiers": ["a:cisco:intersight_managed_mode@{v}"],
         "version_hint": "Intersight Managed Mode firmware, e.g. 4.3(5.240191)",

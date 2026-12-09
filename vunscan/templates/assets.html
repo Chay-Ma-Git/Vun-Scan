@@ -6,7 +6,7 @@
   <div class="actions">
     <a class="btn" href="/assets.xlsx" title="Excel workbook: edit it and import it back to update many groups at once">{{ icon('download') }}Export</a>
     {% if can_edit %}<button class="btn" type="button" data-open-dialog="import">{{ icon('upload') }}Import…</button>
-    <a class="btn" href="/assets/new">Advanced Form</a>
+    <a class="btn" href="/assets/new" title="Every field on one page: identifiers, warranty, keywords">{{ icon('sliders') }}Advanced Form</a>
     <button class="btn primary" type="button" data-open-add>{{ icon('plus') }}Add Asset…</button>{% endif %}
   </div>
 </div>
@@ -25,15 +25,15 @@
   {% if rows %}
   <div class="table-wrap">
   <table class="data">
-    <thead><tr><th>Asset Group</th><th class="p1">Model</th><th>Qty</th><th>Version</th><th class="p3">Watching</th><th class="p2">Support</th><th>Open Findings</th><th class="p1"></th></tr></thead>
+    <thead><tr><th>Asset Group</th><th class="p1">Model</th><th class="num">Qty</th><th>Version</th><th class="p3">Watching</th><th class="p2">Support</th><th>Open Findings</th><th class="p1"></th></tr></thead>
     <tbody>
     {% for a in rows %}
       {% set ids = a.identifiers|loads %}
       <tr data-href="/assets/{{ a.id }}/edit" {% if not a.active %}class="is-dim"{% endif %}>
         <td class="col-name"><div><a class="cell-title" href="/assets/{{ a.id }}/edit">{{ a.name }}</a>{% if a.preset == "vunscan-self" %} <span class="badge accent" title="Managed automatically: VunScan checks its own Python, OS and packages">self · auto</span>{% endif %}</div><div class="cell-sub">{{ a.category }}{% if a.location %} · {{ a.location }}{% endif %}{% if a.owner %} · {{ a.owner }}{% endif %}</div></td>
         <td class="p1"><div class="small">{{ a.vendor }}</div><div class="cell-sub narrow" title="{{ a.model }}">{{ a.model }}</div></td>
-        <td><strong>{{ a.quantity }}</strong></td>
-        <td class="mono small">{% if a.version %}{{ a.version }}{% if a.version_update %} {{ a.version_update }}{% endif %}{% else %}<span class="badge warn">missing</span>{% endif %}{% if a.build %}<div class="faint">build {{ a.build }}</div>{% endif %}{% if a.active and a.preset != 'vunscan-self' %}{% if (a.verified_at or '') < cutoff %}<div><span class="badge warn" title="Last checked {{ a.verified_at|d or 'never' }}">check version</span></div>{% else %}<div class="faint" title="Last confirmed {{ a.verified_at|d }}">checked {{ a.verified_at|ago }}</div>{% endif %}{% endif %}</td>
+        <td class="num"><strong>{{ a.quantity }}</strong></td>
+        <td class="mono small">{% if a.version %}{{ a.version }}{% if a.version_update %} {{ a.version_update }}{% endif %}{% else %}<span class="badge warn" title="No version set: matching falls back to keywords and can't rule CVEs out">no version</span>{% endif %}{% if a.build %}<div class="faint">build {{ a.build }}</div>{% endif %}{% if a.active and a.preset != 'vunscan-self' %}{% if (a.verified_at or '') < cutoff %}<div><span class="badge warn" title="Last checked {{ a.verified_at|d or 'never' }}">check version</span></div>{% else %}<div class="faint" title="Last confirmed {{ a.verified_at|d }}">checked {{ a.verified_at|ago }}</div>{% endif %}{% endif %}</td>
         <td class="small p3">{% for i in ids[:2] %}<div class="ident" title="{{ i.split('@')[0] }}">{{ i.split('@')[0] }}</div>{% endfor %}{% if ids|length > 2 %}<span class="faint">+{{ ids|length - 2 }}</span>{% endif %}{% if not ids %}<span class="badge">keywords only</span>{% endif %}</td>
         <td class="p2">{% if a.eol_date and a.eol_date < today %}<span class="badge bad">EOL</span>{% elif a.warranty_end and a.warranty_end < today %}<span class="badge warn">Out of warranty</span>{% elif a.warranty_end %}<span class="badge good">until {{ a.warranty_end }}</span>{% else %}<span class="faint small">—</span>{% endif %}</td>
         <td data-stop class="nowrap">{% if a.open_n %}<a href="/findings?asset={{ a.id }}"><strong>{{ a.open_n }}</strong></a>{% if a.crit_n %} <span class="badge bad">{{ a.crit_n }} critical</span>{% endif %}{% if a.kev_n %} <span class="badge kev">{{ a.kev_n }} KEV</span>{% endif %}{% else %}<span class="faint">0</span>{% endif %}</td>
@@ -43,7 +43,7 @@
     </tbody>
   </table></div>
   {% else %}
-  <div class="empty">{{ icon('server') }}<h3>No asset groups yet</h3>{% if can_edit %}Add a group by hand, or import a CSV (vendor, model, version, quantity is enough).{% else %}An editor adds them.{% endif %}</div>
+  <div class="empty">{{ icon('server') }}<h3>No asset groups yet</h3>{% if can_edit %}Add a group by hand, or import a CSV (vendor, model, version, quantity is enough).{% else %}An operator or admin adds them.{% endif %}</div>
   {% endif %}
 </section>
 

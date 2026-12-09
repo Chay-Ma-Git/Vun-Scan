@@ -22,17 +22,17 @@
   <div class="form-section">
     <h2>Details</h2><p>One row per group of identical devices.</p>
     <div class="grid g3">
-      <div class="field"><label for="name">Name</label><input id="name" name="name" required value="{{ a.name if a else '' }}" placeholder="MDS fabric A – DC1"></div>
+      <div class="field"><label for="name">Name</label><input id="name" name="name" required value="{{ a.name if a else '' }}" placeholder="e.g. MDS fabric A – DC1"></div>
       <div class="field"><label for="category">Category</label><select id="category" name="category">{% for c in CATEGORIES %}<option {% if a and a.category == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></div>
       <div class="field"><label for="quantity">Quantity</label><input id="quantity" type="number" min="1" name="quantity" value="{{ a.quantity if a else 1 }}"></div>
       <div class="field"><label for="vendor">Vendor</label><input id="vendor" name="vendor" value="{{ a.vendor if a else '' }}"></div>
-      <div class="field"><label for="model">Model</label><input id="model" name="model" value="{{ a.model if a else '' }}" placeholder="DS-C9132T-K9"></div>
+      <div class="field"><label for="model">Model</label><input id="model" name="model" value="{{ a.model if a else '' }}" placeholder="e.g. DS-C9132T-K9"></div>
       <div class="field"><label for="location">Location</label><input id="location" name="location" value="{{ a.location if a else '' }}"></div>
     </div>
     <div class="grid g4">
       <div class="field"><label for="version">Firmware / OS version</label><input id="version" name="version" class="mono" value="{{ a.version if a else '' }}"><div class="hint" id="version-hint">The version the vendor uses in advisories.</div></div>
-      <div class="field"><label for="version_update">Update / patch level</label><input id="version_update" name="version_update" class="mono" value="{{ a.version_update if a else '' }}" placeholder="update3e"><div class="hint">VMware-style updates. Leave blank otherwise.</div></div>
-      <div class="field"><label for="build">Build</label><input id="build" name="build" class="mono" value="{{ a.build if a else '' }}" placeholder="24784735"><div class="hint">For reference only.</div></div>
+      <div class="field"><label for="version_update">Update / patch level</label><input id="version_update" name="version_update" class="mono" value="{{ a.version_update if a else '' }}" placeholder="e.g. update3e"><div class="hint">VMware-style updates. Leave blank otherwise.</div></div>
+      <div class="field"><label for="build">Build</label><input id="build" name="build" class="mono" value="{{ a.build if a else '' }}" placeholder="e.g. 24784735"><div class="hint">For reference only.</div></div>
       <div class="field"><label for="owner">Owner / team</label><input id="owner" name="owner" value="{{ a.owner if a else '' }}"></div>
       <div class="field"><label for="warranty_end">Warranty / support ends</label><input id="warranty_end" type="date" name="warranty_end" value="{{ a.warranty_end or '' if a else '' }}"></div>
       <div class="field"><label for="eol_date">Vendor end of life</label><input id="eol_date" type="date" name="eol_date" value="{{ a.eol_date or '' if a else '' }}"></div>

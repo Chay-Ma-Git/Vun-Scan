@@ -44,11 +44,11 @@
   <div class="card-body">
     <p>Only these outbound HTTPS calls are made, and only during a scan. None of them include asset names, hostnames, serial numbers, IPs or locations.</p>
     <div class="table-wrap"><table class="data"><thead><tr><th>Host</th><th>What Is Sent</th><th>Why</th></tr></thead><tbody>
-      <tr><td class="mono">services.nvd.nist.gov</td><td>Product names (e.g. <span class="mono">cisco:nx-os</span>) and keywords</td><td>CVE records with affected version ranges</td></tr>
-      <tr><td class="mono">www.cisa.gov</td><td>Nothing (downloads one public file)</td><td>Known Exploited Vulnerabilities catalog</td></tr>
-      <tr><td class="mono">api.first.org</td><td>CVE IDs</td><td>EPSS exploit-probability scores (can be turned off)</td></tr>
-      {% if cfg.self_monitor %}<tr><td class="mono">api.osv.dev</td><td>VunScan's own Python package names and versions</td><td>Vulnerabilities in this app itself (<span class="mono">self_monitor</span>)</td></tr>{% endif %}
-      {% for f in feeds %}<tr><td class="mono">{{ f.host }}</td><td>Nothing (downloads the feed)</td><td>Advisory feed: {{ f.name }}</td></tr>{% endfor %}
+      <tr><td class="mono nowrap">services.nvd.nist.gov</td><td>Product names (e.g. <span class="mono">cisco:nx-os</span>) and keywords</td><td>CVE records with affected version ranges</td></tr>
+      <tr><td class="mono nowrap">www.cisa.gov</td><td>Nothing (downloads one public file)</td><td>Known Exploited Vulnerabilities catalog</td></tr>
+      <tr><td class="mono nowrap">api.first.org</td><td>CVE IDs</td><td>EPSS exploit-probability scores (can be turned off)</td></tr>
+      {% if cfg.self_monitor %}<tr><td class="mono nowrap">api.osv.dev</td><td>VunScan's own Python package names and versions</td><td>Vulnerabilities in this app itself (<span class="mono">self_monitor</span>)</td></tr>{% endif %}
+      {% for f in feeds %}<tr><td class="mono nowrap">{{ f.host }}</td><td>Nothing (downloads the feed)</td><td>Advisory feed: {{ f.name }}</td></tr>{% endfor %}
     </tbody></table></div>
   </div>
 </section>

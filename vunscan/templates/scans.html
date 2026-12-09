@@ -10,7 +10,7 @@
 <section class="card">
   {% if rows %}
   <div class="table-wrap"><table class="data">
-    <thead><tr><th>#</th><th>Started</th><th class="p2">Trigger</th><th>Result</th><th class="p1">Duration</th><th class="p2">Records</th><th>New</th><th class="p1">Closed</th><th class="p1">Open After</th><th class="p1">Email</th></tr></thead>
+    <thead><tr><th>#</th><th>Started</th><th class="p2">Trigger</th><th>Result</th><th class="p1">Duration</th><th class="p2 num">Records</th><th class="num">New</th><th class="p1 num">Closed</th><th class="p1 num">Open After</th><th class="p1">Email</th></tr></thead>
     <tbody>
     {% for s in rows %}
       <tr id="scan-{{ s.id }}" data-toggle-next>
@@ -19,7 +19,7 @@
         <td class="small p2">{{ s.trigger }}</td>
         <td>{% if s.status == 'ok' and s.warnings %}<span class="badge warn" title="{{ s.warnings }}">Completed · {{ s.warnings.splitlines()|length }} warning{{ 's' if s.warnings.splitlines()|length != 1 }}</span>{% elif s.status == 'ok' %}<span class="badge good">Completed</span>{% elif s.status == 'running' %}<span class="badge accent">Running</span>{% elif s.status == 'ok_email_failed' %}<span class="badge warn">Completed · email failed</span>{% else %}<span class="badge bad">Failed</span>{% endif %}</td>
         <td class="small p1"><span class="dur" data-a="{{ s.started_at }}" data-b="{{ s.finished_at or '' }}"></span></td>
-        <td class="p2">{{ s.cves_fetched }}</td><td>{% if s.new_findings %}<strong>{{ s.new_findings }}</strong>{% else %}0{% endif %}</td><td class="p1">{{ s.closed_findings }}</td><td class="p1">{{ s.open_findings }}</td>
+        <td class="p2 num">{{ s.cves_fetched }}</td><td class="num">{% if s.new_findings %}<strong>{{ s.new_findings }}</strong>{% else %}0{% endif %}</td><td class="p1 num">{{ s.closed_findings }}</td><td class="p1 num">{{ s.open_findings }}</td>
         <td class="p1">{% if s.emailed %}{{ icon('mail', 16) }}{% else %}<span class="faint">—</span>{% endif %}</td>
       </tr>
       <tr hidden><td colspan="10" class="log-cell"><pre class="log">{{ s.log }}</pre></td></tr>

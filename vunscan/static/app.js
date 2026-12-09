@@ -145,7 +145,7 @@
         <input class="mono" aria-label="vendor:product" placeholder="vendor:product  e.g. cisco:nx-os" value="${esc(rest.join(':'))}">
         <input class="mono" aria-label="Version" placeholder="version (inherit)" value="${esc(ver)}">
         <input class="mono" aria-label="Update" placeholder="update" value="${esc(upd)}">
-        <button type="button" class="btn ghost sm" aria-label="Remove identifier">✕</button>`;
+        <button type="button" class="btn ghost icon plain" aria-label="Remove identifier" title="Remove"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
       r.querySelector('button').onclick = () => box.removeChild(r);
       const sel = r.querySelector('select');
       const syncHw = () => { r.children[2].disabled = r.children[3].disabled = sel.value === 'h'; };
@@ -364,6 +364,7 @@
 
   // ---------- chart sizes (the CSP forbids style="" in markup; CSSOM is allowed) ----------
   $$('[data-flex]').forEach(el => { el.style.flex = el.dataset.flex; });
+  $$('[data-w]').forEach(el => { el.style.width = el.dataset.w + '%'; });   // bar length = this count against the largest
   $$('[data-h]').forEach(el => { el.style.height = el.dataset.h + '%'; });
 
   const root = document.documentElement;

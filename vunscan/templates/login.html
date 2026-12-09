@@ -13,7 +13,7 @@
     {% if need_password %}<div class="field"><label for="pw">Password</label><input id="pw" type="password" name="password" autocomplete="current-password" required {% if name %}autofocus{% endif %}></div>{% endif %}
     <input type="hidden" name="next" value="{{ next }}">
     <button class="btn primary lg block mt-1">Continue</button>
-    {% if need_password %}<p class="small muted mt-1 mb-0">Forgot your password? Ask an admin to reset it on the People page, or an administrator of this server to run <span class="mono">vunscan user reset-password</span>.</p>{% endif %}
+    {% if need_password %}<p class="small muted mt-3 mb-0">Forgot your password? Ask an admin to reset it on the People page, or an administrator of this server to run <span class="mono">vunscan user reset-password</span>.</p>{% endif %}
     <p class="foot">internal · v{{ version }}</p>
     <div class="built"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4-3 7.3-7 8-4-.7-7-4-7-8V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg><span>{{ built_by }}</span></div>
   </form>
