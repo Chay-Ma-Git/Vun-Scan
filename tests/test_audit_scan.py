@@ -131,3 +131,19 @@ def test_self_monitor_off_closes_its_findings(aenv):
         print("scan open_findings:", c.execute("SELECT open_findings FROM scans ORDER BY id DESC").fetchone()[0])
         n = c.execute("SELECT COUNT(*) FROM findings f JOIN assets a ON a.id=f.asset_id WHERE a.preset=? AND f.status='new'", (selfcheck.PRESET_KEY,)).fetchone()[0]
     assert n == 0, f"{n} self-monitor findings still open after self_monitor was turned off"
+
+
+def test_end_stopped_scans_unblocks_scan_now(tmp_path):
+    """Repro: the installer stops the tasks mid-scan; the unfinished row blocked Scan Now for hours."""
+    from vunscan import db as dbm
+    d = dbm.Database(tmp_path / "v.db")
+    with d.connect() as c:
+        c.execute("INSERT INTO scans (started_at, trigger) VALUES (?, 'manual')", (dbm.now(),))
+        c.execute("INSERT INTO scans (started_at, finished_at, trigger, status) VALUES (?, ?, 'scheduled', 'ok')",
+                  (dbm.now(), dbm.now()))
+    assert d.end_stopped_scans() == 1
+    with d.connect() as c:
+        rows = c.execute("SELECT status, finished_at IS NOT NULL, log FROM scans ORDER BY id").fetchall()
+    assert rows[0][0] == "failed" and rows[0][1] and "Stopped before it finished" in rows[0][2]
+    assert rows[1][0] == "ok"
+    assert d.end_stopped_scans() == 0

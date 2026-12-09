@@ -210,7 +210,7 @@ If the file has a mistake, the web UI doesn't start and `logs\web.log` says whic
 C:\VunScan\vunscan check
 ```
 
-Every line should say OK. If NVD, KEV or EPSS fails, the proxy or firewall is blocking it. Fix that before going on: a scan that cannot reach NVD or KEV is marked failed and changes nothing. If EPSS or Cisco fails, scans still complete, with a warning. The Cisco line only appears when openVuln credentials are set.
+Each feed line should say `reachable`. If NVD, KEV or EPSS fails, the proxy or firewall is blocking it. Fix that before going on: a scan that cannot reach NVD or KEV is marked failed and changes nothing. If EPSS or Cisco fails, scans still complete, with a warning. The Cisco line only appears when openVuln credentials are set.
 
 ### 4. Sign in and follow "Get started"
 
@@ -247,11 +247,15 @@ The first scan each day writes a checked, consistent copy of the database to `C:
 To restore, as Administrator:
 
 ```powershell
+Disable-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web'; Disable-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Scan'
 Stop-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web'; Stop-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Scan'
 Remove-Item C:\VunScan\data\vunscan.db-wal, C:\VunScan\data\vunscan.db-shm -ErrorAction SilentlyContinue
 Copy-Item C:\VunScan\data\backups\vunscan-20261208-063012.db C:\VunScan\data\vunscan.db -Force
+Enable-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web'; Enable-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Scan'
 Start-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web'
 ```
+
+Disabling the tasks first matters: the web task restarts itself every 5 minutes, and it must not open the database while you replace it.
 
 Deleting the `-wal` and `-shm` files matters: they belong to the database being replaced, and left in place they would be applied to the restored copy.
 

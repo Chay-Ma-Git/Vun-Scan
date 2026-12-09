@@ -39,6 +39,8 @@ def main(argv=None) -> int:
     sub.add_parser("test-email", help="send a sample digest to the configured recipients")
     sub.add_parser("check", help="check config, database and connectivity to the feeds")
     sub.add_parser("backup", help="write a consistent copy of the database to the backup folder now")
+    sub.add_parser("end-stopped-scans", help="mark scans cut off by stopping the tasks as failed, so Scan Now is "
+                                             "not blocked (the installer runs this; only when no scan is running)")
     us = sub.add_parser("user", help="sign-in accounts: list, add, reset-password, role, disable, enable")
     us.add_argument("action", choices=["list", "add", "reset-password", "role", "disable", "enable", "init"],
                     help="init: create the first account 'admin' if there are no accounts (used by the installer)")
@@ -84,6 +86,11 @@ def main(argv=None) -> int:
         except Exception as e:  # noqa: BLE001
             print(f"ERROR: backup failed: {e}", file=sys.stderr)
             return 1
+        return 0
+
+    if args.cmd == "end-stopped-scans":
+        n = database.end_stopped_scans()
+        print(f"Marked {n} unfinished scan(s) as failed." if n else "No unfinished scans.")
         return 0
 
     if args.cmd == "import":

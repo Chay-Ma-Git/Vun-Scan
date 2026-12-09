@@ -249,6 +249,15 @@ class Database:
             old.unlink()
         return target
 
+    def end_stopped_scans(self) -> int:
+        """Marks scans that never finished as failed. Only for when no scan can be running (the installer
+        calls it after stopping both tasks): otherwise Scan Now stays blocked until the stuck-scan timeout."""
+        with self.connect() as c:
+            return c.execute("""UPDATE scans SET finished_at=?, status='failed',
+                                log=log || ? WHERE finished_at IS NULL""",
+                             (now(), "\nStopped before it finished (the scheduled tasks were stopped, "
+                                     "e.g. for an upgrade).")).rowcount
+
     def backed_up_today(self, dest_dir: Path) -> bool:
         return any(Path(dest_dir).glob(f"vunscan-{datetime.now():%Y%m%d}-*.db"))
 

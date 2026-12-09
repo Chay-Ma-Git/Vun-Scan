@@ -78,6 +78,20 @@ foreach ($t in $ScanTimes) {
   }
 }
 $https = $old -match '(?m)^tls_cert\s*=\s*["''][^"'']+["'']'   # either TOML quote style
+# data_dir may point elsewhere in config.toml: back it up and let the service write there too.
+$dataDir = Join-Path $InstallDir "data"
+if ($old -match '(?m)^data_dir\s*=\s*["'']([^"'']+)["'']') {
+  $dataDir = if ([IO.Path]::IsPathRooted($Matches[1])) { $Matches[1] } else { Join-Path $InstallDir $Matches[1] }
+}
+# Firewall addresses: checked now, before anything changes, so a typo cannot leave the server half-upgraded.
+$AllowFrom = @($AllowFrom | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+foreach ($a in $AllowFrom) {
+  $ip = $null
+  $okAddr = $a -in @("LocalSubnet", "Intranet", "Internet", "DNS", "DHCP", "WINS", "DefaultGateway") -or
+    (@($a -split '-') | Where-Object { -not [Net.IPAddress]::TryParse(($_ -replace '/\d{1,3}$', ''), [ref]$ip) }).Count -eq 0
+  if (-not $okAddr -or ($a -split '-').Count -gt 2) { throw "-AllowFrom: '$a' is not an address, a range like 10.20.0.0/16 or 10.20.0.1-10.20.0.9, or LocalSubnet." }
+}
+$hostName = $env:COMPUTERNAME.ToLowerInvariant()   # not ToLower(): the Turkish 'I' would break the URL
 
 # 2. Python 3.11+, installed for all users (NETWORK SERVICE cannot run a per-user or Microsoft Store Python).
 $py = Get-Command py -ErrorAction SilentlyContinue
@@ -98,10 +112,19 @@ Write-Host "Using Python $ver from $pyHome" -ForegroundColor Cyan
 
 # 3. Folder: lock it down BEFORE copying anything in, so nobody else can plant code that the tasks run.
 if (Test-Path $InstallDir) {
-  $owner = (Get-Acl $InstallDir).GetOwner([Security.Principal.SecurityIdentifier]).Value
-  $okOwners = @("S-1-5-32-544", "S-1-5-18", [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
-  if ($okOwners -notcontains $owner) {
-    throw "$InstallDir already exists and is owned by '$owner'. Remove it (or pick another -InstallDir) and re-run."
+  # Every file and folder in it, not only the folder: taking ownership below would otherwise adopt code
+  # that someone else left there. NETWORK SERVICE owns what the app itself wrote, but only in data\ and logs\.
+  $okOwners = @("S-1-5-32-544", "S-1-5-18", [Security.Principal.WindowsIdentity]::GetCurrent().User.Value,
+                "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")   # TrustedInstaller
+  $writable = @((Join-Path $InstallDir "data"), $dataDir, $logs) | ForEach-Object { $_.TrimEnd("\") + "\" }
+  $items = @(Get-Item -Force $InstallDir) + @(Get-ChildItem -Force -Recurse $InstallDir -ErrorAction Stop)
+  foreach ($item in $items) {
+    try { $owner = (Get-Acl -LiteralPath $item.FullName).GetOwner([Security.Principal.SecurityIdentifier]).Value }
+    catch { throw "Cannot read who owns $($item.FullName), so it cannot be trusted. Remove $InstallDir (or pick another -InstallDir) and re-run." }
+    $inWritable = $writable | Where-Object { $item.FullName.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }
+    if ($okOwners -notcontains $owner -and -not ($owner -eq "S-1-5-20" -and $inWritable)) {
+      throw "$($item.FullName) is owned by '$owner', not by an administrator. Someone else may have put it there: remove $InstallDir (or pick another -InstallDir) and re-run."
+    }
   }
 } else {
   New-Item -ItemType Directory -Path $InstallDir | Out-Null
@@ -110,8 +133,7 @@ Invoke-Icacls $InstallDir /setowner $SidAdmins /T /C /Q
 Invoke-Icacls $InstallDir /reset /Q                                    # drop explicit entries on the folder itself
 Invoke-Icacls $InstallDir /inheritance:r /grant:r "${SidSystem}:(OI)(CI)F" "${SidAdmins}:(OI)(CI)F" "${SidNetSvc}:(OI)(CI)RX"
 if (Get-ChildItem $InstallDir -Force) { Invoke-Icacls "$InstallDir\*" /reset /T /C /Q }   # ...and on everything inside
-foreach ($w in "data", "logs") {   # the only folders the service account may write to
-  $d = Join-Path $InstallDir $w
+foreach ($d in @((Join-Path $InstallDir "data"), $dataDir, $logs) | Select-Object -Unique) {   # the only folders the service account may write to
   New-Item -ItemType Directory -Force -Path $d | Out-Null
   Invoke-Icacls $d /grant "${SidNetSvc}:(OI)(CI)M"
 }
@@ -132,13 +154,17 @@ if ($pipExit -ne 0) {
 
 # 5. Upgrade: back up the database, stop the tasks, keep the previous version for a rollback.
 $upgrade = Test-Path $venvPy
-if ($upgrade -and (Test-Path (Join-Path $InstallDir "data\vunscan.db"))) {
+if ($upgrade -and (Test-Path (Join-Path $dataDir "vunscan.db"))) {
   Write-Host "Backing up the database before upgrading..." -ForegroundColor Cyan
   if ((Invoke-VunScan @("backup")) -ne 0) { throw "The pre-upgrade backup failed (see above); nothing was changed." }
 }
+# Disabled first: the web task's 5-minute trigger would otherwise start the old version again mid-upgrade.
+# Registering the tasks again in step 8 turns them back on. (If this script stops before then, re-run it.)
 foreach ($t in "VunScan Web", "VunScan Scan") {
   $task = Get-ScheduledTask -TaskPath "\VunScan\" -TaskName $t -ErrorAction SilentlyContinue
+  if ($task) { Disable-ScheduledTask -TaskPath "\VunScan\" -TaskName $t | Out-Null }
   if ($task -and $task.State -eq "Running") {
+    if ($t -eq "VunScan Scan") { Write-Host "A scheduled scan is running; stopping it. It will show as failed; the next scan picks up from there." -ForegroundColor Yellow }
     Stop-ScheduledTask -TaskPath "\VunScan\" -TaskName $t
     for ($i = 0; $i -lt 30 -and (Get-ScheduledTask -TaskPath "\VunScan\" -TaskName $t).State -eq "Running"; $i++) { Start-Sleep 1 }
   }
@@ -178,7 +204,7 @@ if (-not (Test-Path $cfg)) {
   $text = (Read-Utf8 (Join-Path $InstallDir "config.example.toml")) `
     -replace 'CHANGE-ME-to-a-long-random-string', (New-RandomString 48) `
     -replace '(?m)^port = 8080', "port = $Port" `
-    -replace 'vunscan.corp.local:8080', "$($env:COMPUTERNAME.ToLower()):$Port" `
+    -replace 'vunscan.corp.local:8080', "${hostName}:$Port" `
     -replace 'times = \["06:30", "14:30"\]', ('times = [' + (($ScanTimes | ForEach-Object { '"' + $_ + '"' }) -join ', ') + ']')
   Write-Utf8 $cfg $text
   Write-Host "Created $cfg - edit the [email] section, then restart the 'VunScan Web' task." -ForegroundColor Yellow
@@ -188,13 +214,17 @@ if (-not (Test-Path $cfg)) {
     $text = $text -replace 'CHANGE-ME-to-a-long-random-string', (New-RandomString 48)
     Write-Host "Replaced the placeholder secret_key in $cfg." -ForegroundColor Yellow
   }
-  if ($PSBoundParameters.ContainsKey("Port")) { $text = $text -replace '(?m)^port\s*=\s*\d+', "port = $Port" }
+  if ($PSBoundParameters.ContainsKey("Port")) {   # and the port in the links that emails carry
+    $text = $text -replace '(?m)^port\s*=\s*\d+', "port = $Port"
+    $text = $text -replace '(?m)^(base_url\s*=\s*["'']https?://[^/:"'']+)(:\d+)?', "`${1}:$Port"
+  }
   if ($timesGiven) { $text = $text -replace '(?m)^times\s*=\s*\[[^\]]*\]', ('times = [' + (($ScanTimes | ForEach-Object { '"' + $_ + '"' }) -join ', ') + ']') }
   Write-Utf8 $cfg $text
 }
 
 # 7. The first account, straight into the database (never into a file). Does nothing once accounts exist.
 $script:VsOutput = @()
+if ($upgrade -and (Invoke-VunScan @("end-stopped-scans")) -ne 0) { throw "Could not tidy up scans stopped by the upgrade (see above)." }
 if ($UiPassword) { $env:VUNSCAN_NEW_PASSWORD = $UiPassword }
 try { $initExit = Invoke-VunScan @("user", "init") } finally { Remove-Item Env:\VUNSCAN_NEW_PASSWORD -ErrorAction SilentlyContinue }
 if ($initExit -ne 0) { throw "Could not create the first account (see above)." }
@@ -235,10 +265,12 @@ if (-not $NoFirewall) {
       if (-not $FirewallProfile) { $FirewallProfile = @("Any") }
     }
   }
-  Get-NetFirewallRule -DisplayName "VunScan Web" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-  $rule = @{ DisplayName = "VunScan Web"; Direction = "Inbound"; Protocol = "TCP"; LocalPort = $Port; Action = "Allow"; Profile = $FirewallProfile }
+  # The new rule goes in before the old one comes out, so a failure never leaves the port unreachable.
+  $oldRules = @(Get-NetFirewallRule -DisplayName "VunScan Web" -ErrorAction SilentlyContinue)
+  $rule = @{ Name = "VunScan-Web-" + [guid]::NewGuid().ToString("N"); DisplayName = "VunScan Web"; Direction = "Inbound"; Protocol = "TCP"; LocalPort = $Port; Action = "Allow"; Profile = $FirewallProfile }
   if ($AllowFrom) { $rule.RemoteAddress = $AllowFrom }
   New-NetFirewallRule @rule | Out-Null
+  $oldRules | Remove-NetFirewallRule
   $current = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | ForEach-Object { "$($_.NetworkCategory)" -replace 'DomainAuthenticated', 'Domain' })
   if ($current.Count -gt 0 -and $FirewallProfile -notcontains "Any" -and -not ($current | Where-Object { $FirewallProfile -contains $_ })) {
     Write-Host "Note: this server's network is '$($current -join ', ')', but the firewall rule is for '$($FirewallProfile -join ', ')'. Other computers cannot connect until you re-run with -FirewallProfile $($current[0])." -ForegroundColor Yellow
@@ -269,5 +301,5 @@ Write-Host "  1. Edit $cfg (email relay + recipients, NVD API key, proxy), then 
 Write-Host "       Stop-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web'; Start-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web'"
 Write-Host "  2. Check connectivity:   $cmd check"
 Write-Host "  3. Load inventory:       $cmd import C:\path\to\inventory.xlsx   (or use the web UI)"
-Write-Host "  4. Open $scheme`://$($env:COMPUTERNAME.ToLower()):$Port and click Scan Now for the first run"
+Write-Host "  4. Open $scheme`://${hostName}:$Port and click Scan Now for the first run"
 if ($upgrade -and -not $sameFolder) { Write-Host "  Rollback: README > Upgrade and roll back (the previous version is in $InstallDir\previous)." }

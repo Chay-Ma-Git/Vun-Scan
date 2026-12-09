@@ -72,12 +72,34 @@ jobs:
           C:\VunScan\vunscan.cmd user list
           if ($LASTEXITCODE -ne 0) { throw "vunscan.cmd failed" }
           Pop-Location
+          # ...and a "vunscan" folder in the current folder cannot take its place
+          New-Item -ItemType Directory -Force C:\shadow\vunscan | Out-Null
+          Set-Content C:\shadow\vunscan\__init__.py ""
+          Set-Content C:\shadow\vunscan\__main__.py "print('SHADOWED')"
+          Push-Location C:\shadow
+          $o = C:\VunScan\vunscan.cmd user list | Out-String
+          Pop-Location
+          if ($o -match "SHADOWED") { throw "vunscan.cmd ran code from the current folder" }
           # NETWORK SERVICE may write only data\ and logs\
           (Get-Acl C:\VunScan).Access | Format-Table IdentityReference, FileSystemRights -AutoSize | Out-String | Write-Host
       - name: Upgrade in place on another port
         shell: powershell
         run: |
+          # a scan cut off by the upgrade must not block Scan Now afterwards
+          Set-Content -Encoding ascii C:\scans.py @(
+            "import sqlite3, sys", "c = sqlite3.connect(r'C:\VunScan\data\vunscan.db')",
+            "if sys.argv[1] == 'add': c.execute(""INSERT INTO scans (started_at, trigger) VALUES (datetime('now'), 'manual')""); c.commit()",
+            "else: print(c.execute('SELECT COUNT(*) FROM scans WHERE finished_at IS NULL').fetchone()[0])")
+          & C:\VunScan\.venv\Scripts\python.exe C:\scans.py add
+          if ($LASTEXITCODE -ne 0) { throw "could not add the unfinished scan" }
           & .\scripts\install-windows.ps1 -InstallDir C:\VunScan -Port 8081 -ScanTimes 07:15,15:45
+          $left = & C:\VunScan\.venv\Scripts\python.exe C:\scans.py count
+          if ("$left".Trim() -ne "0") { throw "the upgrade left $left unfinished scan(s)" }
+          if ((Get-Content C:\VunScan\config.toml -Raw) -notmatch '(?m)^base_url\s*=\s*"https?://[^/:"]+:8081"') { throw "base_url not moved to the new port" }
+          if (@(Get-NetFirewallRule -DisplayName "VunScan Web").Count -ne 1) { throw "not exactly one firewall rule" }
+          foreach ($t in "VunScan Web", "VunScan Scan") {
+            if ((Get-ScheduledTask -TaskPath "\VunScan\" -TaskName $t).State -eq "Disabled") { throw "$t was left disabled" }
+          }
           if (-not (Test-Path C:\VunScan\previous\vunscan)) { throw "previous version not kept" }
           if (-not (Get-ChildItem C:\VunScan\data\backups\vunscan-*.db)) { throw "no pre-upgrade backup" }
           if ((Get-Content C:\VunScan\config.toml -Raw) -notmatch 'port = 8081') { throw "port not updated" }
@@ -86,6 +108,23 @@ jobs:
           if (($addr -join ",") -notmatch "^10\.20\.0\.0/(16|255\.255\.0\.0)$") { throw "upgrade changed the firewall's allowed addresses: $addr" }
           try { $code = (Invoke-WebRequest -UseBasicParsing http://localhost:8081/healthz).StatusCode } catch { $code = [int]$_.Exception.Response.StatusCode }
           if ($code -ne 503) { throw "healthz on 8081 answered $code" }
+      - name: Refuses bad input before changing anything
+        shell: powershell
+        run: |
+          # a typo in -AllowFrom
+          $failed = $false
+          try { & .\scripts\install-windows.ps1 -InstallDir C:\VunScan -AllowFrom "10.20.0.0/16,not-an-address" } catch { $failed = "$_" -match "AllowFrom" }
+          if (-not $failed) { throw "a bad -AllowFrom was accepted" }
+          if ((Get-ScheduledTask -TaskPath "\VunScan\" -TaskName "VunScan Web").State -ne "Running") { throw "the web task was stopped" }
+          # a file that someone other than an administrator put in the install folder
+          Set-Content C:\VunScan\vunscan\planted.py "print('planted')"
+          & icacls C:\VunScan\vunscan\planted.py /setowner "*S-1-5-32-545" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "could not set up the planted file" }
+          $failed = $false
+          try { & .\scripts\install-windows.ps1 -InstallDir C:\VunScan } catch { $failed = "$_" -match "planted.py" }
+          if (-not $failed) { throw "the installer adopted a file owned by Users" }
+          Remove-Item C:\VunScan\vunscan\planted.py
+          if ((Get-ScheduledTask -TaskPath "\VunScan\" -TaskName "VunScan Web").State -ne "Running") { throw "the web task was stopped" }
       - name: Uninstall
         shell: powershell
         run: |
