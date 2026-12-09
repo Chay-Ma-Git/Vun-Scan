@@ -154,6 +154,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     def current_user(request: Request) -> tuple[str, str] | None:
         """(name, role) of the signed-in person, or None."""
         raw = request.cookies.get(COOKIE, "")
+        if not raw.isascii():   # "²" passes isdigit() but not int()
+            return None
         parts = raw.rsplit("|", 2)
         if len(parts) != 3 or not parts[0] or not parts[1].isdigit():
             return None
@@ -166,8 +168,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if not uid.isdigit():
             return None
         with database.connect() as c:
-            u = c.execute("SELECT name, role, pw_hash, active FROM users WHERE id=?", (int(uid),)).fetchone()
-        if not u or not u["active"] or not hmac.compare_digest(sign(uid, u["pw_hash"], issued).encode(), raw.encode()):
+            u = c.execute("SELECT name, role, pw_hash, active, logout_at FROM users WHERE id=?", (int(uid),)).fetchone()
+        if not u or not u["active"] or issued <= (u["logout_at"] or 0) \
+                or not hmac.compare_digest(sign(uid, u["pw_hash"], issued).encode(), raw.encode()):
             return None
         return u["name"], u["role"]
 
@@ -181,8 +184,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         days = (cert_until - datetime.now(timezone.utc)).days if cert_until else None
         return healthmod.check(database, backup_dir=cfg.backup_path, cert_days=days)
 
-    def set_session(resp, uid: str, pw_hash: str):
-        resp.set_cookie(COOKIE, sign(uid, pw_hash), httponly=True, samesite="lax", max_age=SESSION_SECONDS,
+    def set_session(resp, uid: str, pw_hash: str, signed_out_at: int = 0):
+        # issued after the last Sign Out, even within the same second, or the new cookie would be refused
+        issued = max(int(time.time()), signed_out_at + 1)
+        resp.set_cookie(COOKIE, sign(uid, pw_hash, issued), httponly=True, samesite="lax", max_age=SESSION_SECONDS,
                         secure=cfg.base_url.startswith("https://") or bool(cfg.tls_cert))
         return resp
 
@@ -297,29 +302,41 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if not u:
             return RedirectResponse("/login?" + urlencode({"error": "wrong", **back}), status_code=303)
         throttle.succeeded(client)
-        return set_session(resp, str(u["id"]), u["pw_hash"])
+        return set_session(resp, str(u["id"]), u["pw_hash"], u["logout_at"] or 0)
 
     @app.get("/api/whoami")
     def whoami(request: Request):
         return {"user": request.state.user, "role": request.state.role}
 
+    @app.exception_handler(OverflowError)
+    async def _too_big(request: Request, exc: OverflowError):
+        # /assets/99999999999999999999/edit and the like: a number SQLite cannot hold matches nothing
+        return JSONResponse({"error": "Not found"}, status_code=404)
+
     @app.post("/logout")
-    def logout():
+    def logout(request: Request):
+        # Sign Out ends this person's sessions on the server too: a copied cookie stops working.
+        if request.state.user and not cfg.open_access:
+            with database.connect() as c:
+                c.execute("UPDATE users SET logout_at=? WHERE name=? COLLATE NOCASE", (int(time.time()), request.state.user))
         resp = RedirectResponse("/login", status_code=303)
         resp.delete_cookie(COOKIE)
         return resp
 
     # ---------- your account ----------
     @app.get("/account", response_class=HTMLResponse)
-    def account_page(request: Request, done: str = "", error: str = ""):
+    def account_page(request: Request, done: str = ""):
+        return _account(request, done=done)
+
+    def _account(request: Request, done: str = "", error: str = ""):
         with database.connect() as c:
             me = accounts.find(c, request.state.user)
         return render(request, "account.html", me=me, done=done, error=error)
 
     @app.post("/account/password")
     def change_password(request: Request, current: str = Form(""), new: str = Form(""), confirm: str = Form("")):
-        def fail(msg):
-            return RedirectResponse("/account?" + urlencode({"error": msg}), status_code=303)
+        def fail(msg):   # shown directly: an error message never travels in the address bar
+            return _account(request, error=msg)
         if cfg.open_access:
             return fail("Demo mode has no passwords")
         key = "pw:" + request.state.user.lower()
@@ -370,7 +387,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 if action == "reset":
                     pw = accounts.generate_password()
                     accounts.set_password(c, u["name"], pw)
-                    return people_page(request, issued={"name": u["name"], "password": pw})
+                    resp = people_page(request, issued={"name": u["name"], "password": pw})
+                    if u["name"].lower() == request.state.user.lower():   # their own: keep this browser signed in
+                        me = accounts.find(c, u["name"])
+                        set_session(resp, str(me["id"]), me["pw_hash"])
+                    return resp
                 if action == "role":
                     accounts.set_role(c, u["name"], role)
                 elif action in ("disable", "enable"):
@@ -520,7 +541,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             ids = [int(i) for i in body.get("ids", [])]
         except (TypeError, ValueError):
             return JSONResponse({"error": "Bad request"}, status_code=400)
+        if any(not 0 < i < 2 ** 63 for i in ids):
+            return JSONResponse({"error": "Bad request"}, status_code=400)
         status = body.get("status")
+        if not isinstance(status, str):
+            return JSONResponse({"error": "pick a status"}, status_code=400)
         note = str(body.get("note") or "").strip()
         owner, ticket = (v if isinstance(v, str) else None for v in (body.get("owner"), body.get("ticket")))
         # The expiry only matters for a risk acceptance (a stale date from an expired one must not block other changes).
@@ -554,6 +579,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 return JSONResponse({"error": "Risk acceptance needs a justification"}, status_code=400)
             if until > (date.today() + timedelta(days=366)).isoformat():
                 return JSONResponse({"error": "Acceptances can last at most one year"}, status_code=400)
+        if request.state.role != "admin":
+            with database.connect() as c:
+                accepted = any(c.execute("SELECT 1 FROM findings WHERE id=? AND status='risk_accepted'", (i,)).fetchone()
+                               for i in ids)
+            if accepted:   # an admin's decision, with their justification: only an admin changes it
+                return JSONResponse({"error": "Only an admin can change an accepted risk. You can still set its owner "
+                                              "and ticket; when the device is upgraded, the scan closes it."}, status_code=403)
         if status in ("not_affected", "mitigated") and not note:
             return JSONResponse({"error": "Add a short note explaining why"}, status_code=400)
         now = dbm.now()
@@ -621,6 +653,15 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 raise HTTPException(404)
         return RedirectResponse(f"/assets/{aid}/edit?checked=1", status_code=303)
 
+    def _quantity(v) -> int:
+        try:
+            q = int(str(v).strip() or 1) if v is not None else 1
+        except ValueError:
+            raise ValueError("Quantity must be a whole number, like 4") from None
+        if not 1 <= q <= 1_000_000:
+            raise ValueError("Quantity must be between 1 and 1,000,000")
+        return q
+
     def _clean_asset(form) -> dict:
         idents = []
         for line in (form.get("identifiers") or "").splitlines():
@@ -632,7 +673,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                  "warranty_end", "eol_date", "notes", "preset")}
         if not data["name"]:
             raise ValueError("Give the asset group a name")
-        data["quantity"] = max(1, int(form.get("quantity") or 1))
+        data["quantity"] = _quantity(form.get("quantity"))
         data["identifiers"] = json.dumps(idents)
         data["keywords"] = json.dumps(kws)
         data["active"] = 1 if form.get("active", "1") in ("1", "on", "true") else 0
@@ -661,8 +702,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         except ValueError as e:
             return asset_form(request, _form_back(form, aid), str(e))
         with database.connect() as c:
-            c.execute(f"UPDATE assets SET {', '.join(k + '=?' for k in data)}, updated_at=? WHERE id=?",
-                      (*data.values(), dbm.now(), aid))
+            cur = c.execute(f"UPDATE assets SET {', '.join(k + '=?' for k in data)}, updated_at=? WHERE id=?",
+                            (*data.values(), dbm.now(), aid))
+        if not cur.rowcount:
+            raise HTTPException(404)   # deleted meanwhile: don't claim it was saved
         return RedirectResponse("/assets?saved=1", status_code=303)
 
     @app.post("/assets/{aid:int}/delete")
@@ -743,9 +786,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         try:
-            qty = max(1, int(b.get("quantity") or 1))
-        except (TypeError, ValueError, OverflowError):
-            return JSONResponse({"error": "Quantity must be a whole number"}, status_code=400)
+            qty = _quantity(b.get("quantity"))
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
         if not idents and not prod["keywords"]:
             return JSONResponse({"error": "This product type has nothing to match on"}, status_code=400)
         now = dbm.now()
@@ -877,7 +920,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return {"running": running, "last": dict(last) if last else None}
 
     @app.get("/settings", response_class=HTMLResponse)
-    def settings(request: Request, sent: str = "", error: str = ""):
+    def settings(request: Request, sent: str = ""):
+        return _settings(request, sent=sent)
+
+    def _settings(request: Request, sent: str = "", error: str = ""):
         with database.connect() as c:
             feeds = [{"name": f["name"], "host": urlsplit(f["url"]).hostname or f["url"]}
                      for f in c.execute("SELECT name, url FROM feeds WHERE enabled=1 ORDER BY name")
@@ -892,7 +938,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             subject, html, text = notifier.render_digest(cfg, database, ids)
             notifier.send(cfg, "[TEST] " + subject, html, text)
         except Exception as e:  # noqa: BLE001
-            return RedirectResponse("/settings?" + urlencode({"error": scrub(e)[:300]}), status_code=303)
+            return _settings(request, error=scrub(e)[:300])
         return RedirectResponse("/settings?sent=1", status_code=303)
 
     @app.get("/email/preview", response_class=HTMLResponse)

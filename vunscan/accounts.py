@@ -2,7 +2,8 @@ r"""Named sign-in accounts.
 
 Passwords are stored as scrypt hashes (Python standard library, no extra package). Three roles:
 - admin: everything, including people, advisory feeds, deleting, and accepting a risk
-- operator: the daily work: scans, inventory, triage (every status except "risk accepted")
+- operator: the daily work: scans, inventory, triage (every status except "risk accepted"; an accepted risk
+  stays as the admin set it, apart from its owner and ticket)
 - viewer: reads everything, changes nothing except their own password
 What each role may do is decided in one place: web.required_role().
 

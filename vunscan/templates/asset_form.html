@@ -50,7 +50,7 @@
     <div id="cpe-results"></div>
     <textarea name="identifiers" id="identifiers" hidden>{{ ids|join('\n') }}</textarea>
     <div class="field mt-5"><label for="keywords">Keyword watch (optional)</label><input id="keywords" name="keywords" value="{{ kws|join(', ') }}" placeholder="Nasuni, PowerStore"><div class="hint">Catches brand-new CVEs NVD has not analysed yet (no version data). Comma-separated. They show as "Keyword watch" for you to judge.</div></div>
-    <label class="chk"><input type="checkbox" name="active" value="1" {% if not a or a.active is not defined or a.active %}checked{% endif %}>Include in scans</label>
+    <input type="hidden" name="active" value="0"><label class="chk"><input type="checkbox" name="active" value="1" {% if not a or a.active is not defined or a.active %}checked{% endif %}>Include in scans</label>
   </div>
   <div class="form-section actions end"><a class="btn ghost" href="/assets">Cancel</a><button class="btn primary">Save Asset Group</button></div>
 </fieldset></form>

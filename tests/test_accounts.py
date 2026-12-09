@@ -106,10 +106,10 @@ def test_change_password_checks(site):
     ed = sign_in(site[0], "admin", "first-admin-pw")
     def change(cur, new, conf):
         return ed.post("/account/password", data={"current": cur, "new": new, "confirm": conf},
-                       headers=O, follow_redirects=False).headers["location"]
-    assert "not+right" in change("wrong", "long-enough-1", "long-enough-1")
+                       headers=O, follow_redirects=False).text   # shown on the page, never in the address
+    assert "not right" in change("wrong", "long-enough-1", "long-enough-1")
     assert "different" in change("first-admin-pw", "long-enough-1", "long-enough-2")
-    assert "at+least+10" in change("first-admin-pw", "short", "short")
+    assert "at least 10" in change("first-admin-pw", "short", "short")
 
 
 def test_server_side_reset_command(tmp_path, capsys):

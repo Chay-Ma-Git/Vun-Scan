@@ -40,8 +40,11 @@ def safe_next(target: str | None) -> str:
 
 def csv_cell(v):
     """Neutralise spreadsheet formulas in exported CSV cells (CSV/formula injection)."""
-    if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r"):
-        return "'" + v
+    if isinstance(v, str):
+        # Excel set to ";" as the list separator splits a cell at ";": neutralise each piece's start too
+        v = re.sub(r";(\s*[=+\-@])", r";'\1", v)
+        if v[:1] in ("=", "+", "-", "@", "\t", "\r"):
+            return "'" + v
     return v
 
 

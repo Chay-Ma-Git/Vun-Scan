@@ -222,10 +222,11 @@ Open `http://<server>:8080` in a browser and sign in as `admin` with the passwor
   |---|---|---|---|
   | See everything, export | ✓ | ✓ | ✓ |
   | Run scans, add/edit/import inventory, triage findings (owner, ticket, every status except *Risk accepted*), dismiss advisories | | ✓ | ✓ |
-  | Accept a risk (hides a finding until a date) | | | ✓ |
+  | Accept a risk (hides a finding until a date), or change or end an acceptance | | | ✓ |
   | People, advisory feeds, deleting asset groups and product types | | | ✓ |
 
   Keep **Admin** for yourself (and a deputy, so you are not the only way back in). Give the team **Operator**. Clients' staff get **Viewer**. Upgrading from a version with "editors": every editor becomes an admin, so nobody loses access; change the others to Operator on the People page.
+- **Sign Out** ends your session on the server as well, on every browser you were signed in on.
 - **Your name** (bottom of the sidebar): change your own password. Rename yourself by adding an account with your real name, signing in with it, and turning `admin` off.
 
 The Overview shows a four-step checklist:
