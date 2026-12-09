@@ -11,7 +11,7 @@
     {% for p in people %}
       <tr{% if not p.active %} class="dim"{% endif %}>
         <td><div class="cell-title">{{ p.name }}{% if p.name|lower == user|lower %} <span class="faint">(you)</span>{% endif %}{% if not p.active %} <span class="badge">off</span>{% endif %}</div><div class="cell-sub">Added {{ p.created_at|d }}{% if p.pw_changed_at %} · password set {{ p.pw_changed_at|d }}{% endif %}</div></td>
-        <td><form method="post" action="/people/{{ p.id }}" class="inline"><input type="hidden" name="action" value="role"><select name="role" aria-label="Role for {{ p.name }}" data-autosubmit>{% for k, v in ROLES.items() %}<option value="{{ k }}" {% if p.role == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select><noscript><button class="btn sm">Save</button></noscript></form></td>
+        <td><form method="post" action="/people/{{ p.id }}" class="inline"><input type="hidden" name="action" value="role"><select name="role" aria-label="Role for {{ p.name }}">{% for k, v in ROLES.items() %}<option value="{{ k }}" {% if p.role == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select><button class="btn sm">Change</button></form></td>
         <td class="nowrap">{{ p.last_login|ago if p.last_login else 'never' }}</td>
         <td class="right nowrap">
           <form method="post" action="/people/{{ p.id }}" class="inline" data-confirm="Give {{ p.name }} a new password? Their old one stops working and they are signed out."><input type="hidden" name="action" value="reset"><button class="btn sm">Reset Password</button></form>

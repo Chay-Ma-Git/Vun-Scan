@@ -2,6 +2,16 @@
 (() => {
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  // Local calendar date (YYYY-MM-DD). toISOString() is UTC: near midnight it is the wrong day.
+  const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const daysFromNow = n => { const d = new Date(); d.setDate(d.getDate() + n); return ymd(d); };
+  // Storage can be switched off by policy; nothing here may stop the rest of the script.
+  const store = {
+    get: k => { try { return sessionStorage.getItem(k); } catch (e) { return null; } },
+    put: (k, v) => { try { sessionStorage.setItem(k, v); } catch (e) { /* not kept: fine */ } },
+    drop: k => { try { sessionStorage.removeItem(k); } catch (e) { /* fine */ } },
+  };
+  const keyOf = e => (e.key || '').toLowerCase();   // autofill sends keydown events without a key
 
   // durations on scan page
   $$('.dur').forEach(el => {
@@ -16,7 +26,7 @@
 
   // ---------- finding page ----------
   // Old links (/findings#f12) used to open a side panel; send them to the finding's own page.
-  const old = location.hash.match(/^#f(\d+)$/);
+  const old = location.pathname === '/findings' && location.hash.match(/^#f(\d+)$/);
   if (old) location.replace(`/findings/${old[1]}`);
 
   // JSON request that always ends in a readable message (also for a plain-text 403, or the server being down).
@@ -25,16 +35,20 @@
     try {
       r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
     } catch (e) { throw new Error('Could not reach VunScan. Check your connection and try again.'); }
-    const j = await r.json().catch(() => ({}));
-    if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname); throw new Error('Signed out'); }
+    const text = await r.text().catch(() => '');
+    let j = {};
+    try { j = text ? JSON.parse(text) : {}; } catch (e) { j = { error: text.slice(0, 300) }; }   // a plain-text 403
+    if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search); throw new Error('Signed out'); }
     if (!r.ok) throw new Error(j.error || j.detail || `Request failed (${r.status})`);
     return j;
   }
-  // Disable a button while its request runs, so a double click cannot submit twice.
+  // Disable a button while its request runs, so a double click cannot submit twice. It stays disabled
+  // on success (the page reloads or moves on); only a failure (fn returns false) gives it back.
   async function busy(btn, fn) {
     if (btn && btn.disabled) return;
     if (btn) btn.disabled = true;
-    try { return await fn(); } finally { if (btn) btn.disabled = false; }
+    let ok = false;
+    try { const out = await fn(); ok = out !== false; return out; } finally { if (btn && !ok) btn.disabled = false; }
   }
   const postStatus = payload => api('/api/findings/status', payload);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -43,13 +57,13 @@
     const f = $('#status-form');
     if (!f) return;
     const ok = $('#status-ok', f);
-    if (sessionStorage.getItem('vunscan-saved') === f.dataset.id) { ok.hidden = false; sessionStorage.removeItem('vunscan-saved'); }
+    if (store.get('vunscan-saved') === f.dataset.id) { ok.hidden = false; store.drop('vunscan-saved'); }
     const until = $('#until-field', f);
     const sync = () => { until.hidden = f.status.value !== 'risk_accepted'; };
     $$('input[name=status]', f).forEach(i => i.addEventListener('change', sync));
     sync();
-    if (!f.accepted_until.value || f.accepted_until.value <= new Date().toISOString().slice(0, 10)) {   // empty, or left over from an expired acceptance
-      const d = new Date(); d.setDate(d.getDate() + 90); f.accepted_until.value = d.toISOString().slice(0, 10);
+    if (!f.accepted_until.value || f.accepted_until.value <= ymd(new Date())) {   // empty, or left over from an expired acceptance
+      f.accepted_until.value = daysFromNow(90);
     }
     f.addEventListener('submit', async e => {
       e.preventDefault();
@@ -63,9 +77,9 @@
           // Owner and ticket belong to this finding only; the other asset groups keep theirs.
           await postStatus({ ...base, ids: [f.dataset.id], owner: f.owner.value, ticket: f.ticket.value });
           if (all && all.checked) await postStatus({ ...base, ids: all.value.split(',') });
-          sessionStorage.setItem('vunscan-saved', f.dataset.id);
+          store.put('vunscan-saved', f.dataset.id);
           location.reload();
-        } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+        } catch (ex) { err.textContent = ex.message; err.hidden = false; return false; }
       });
     });
   })();
@@ -73,15 +87,18 @@
   // ---------- bulk select ----------
   const bulk = $('#bulk');
   if (bulk) {
-    const boxes = $$('.sel');
+    const boxes = $$('.row-check');
     const selAll = $('#sel-all');
     const upd = () => {
       const n = boxes.filter(b => b.checked).length;
       $('#bulk-n').textContent = `${n} selected`;
       bulk.classList.toggle('on', n > 0);
       boxes.forEach(b => b.closest('tr').classList.toggle('sel', b.checked));
+      if (selAll) { selAll.checked = n > 0 && n === boxes.length; selAll.indeterminate = n > 0 && n < boxes.length; }
     };
     boxes.forEach(b => b.addEventListener('change', upd));
+    upd();                                         // the browser may have restored ticks (Back button)
+    window.addEventListener('pageshow', upd);
     if (selAll) selAll.addEventListener('change', e => { boxes.forEach(b => (b.checked = e.target.checked)); upd(); });
     $('#bulk-clear').addEventListener('click', () => { boxes.forEach(b => (b.checked = false)); if (selAll) selAll.checked = false; upd(); });
     $('#bulk-go').addEventListener('click', async () => {
@@ -94,11 +111,12 @@
       }
       if (status === 'risk_accepted') {
         const d = new Date(); d.setDate(d.getDate() + 90);
-        payload.accepted_until = prompt('Accept until (YYYY-MM-DD, max 1 year):', d.toISOString().slice(0, 10));
+        payload.accepted_until = prompt('Accept until (YYYY-MM-DD, max 1 year):', ymd(d));
         if (!payload.accepted_until) return;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(payload.accepted_until)) { alert('Type the date as YYYY-MM-DD, e.g. ' + ymd(d)); return; }
       }
       await busy($('#bulk-go'), async () => {
-        try { await postStatus(payload); location.reload(); } catch (ex) { alert(ex.message); }
+        try { await postStatus(payload); location.reload(); } catch (ex) { alert(ex.message); return false; }
       });
     });
   }
@@ -203,7 +221,7 @@
     }
     $$('[data-open-add]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); open(b.dataset.openAdd || 'asset'); }));
     document.addEventListener('keydown', e => {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); sheet.open ? sheet.close() : open(); }
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && keyOf(e) === 'k') { e.preventDefault(); sheet.open ? sheet.close() : open(); }
     });
 
     // asset: pick product
@@ -249,7 +267,7 @@
         msg(f, 'Added. It will be checked on the next scan.', true);
         $('#qa-save').hidden = true;   // stays done until the page reloads
         setTimeout(() => location.reload(), 700);
-      } catch (ex) { msg(f, ex.message); } });
+      } catch (ex) { msg(f, ex.message); return false; } });
     });
 
     // product type
@@ -285,7 +303,8 @@
         catalog = (await api('/api/catalog', null, 'GET')).products;
         chosen.clear(); chips(); f.reset();
         tab('asset'); pick(j.key);
-      } catch (ex) { msg(f, ex.message); } });
+        return false;                    // the form stays open for the next one: give the button back
+      } catch (ex) { msg(f, ex.message); return false; } });
     });
 
     // feed
@@ -302,7 +321,7 @@
           const j = await api('/api/feeds', { name: $('#nf-name').value, url: $('#nf-url').value, vendor: $('#nf-vendor').value });
           msg(f, `Added — ${j.items} items readable. Latest: ${j.sample[0] || '—'}`, true);
           setTimeout(() => location.reload(), 1200);
-        } catch (ex) { msg(f, ex.message); }
+        } catch (ex) { msg(f, ex.message); return false; }
       });
     });
   }
@@ -313,19 +332,27 @@
     const { action, url } = b.dataset;
     if (action === 'delete' && !confirm('Delete this? Its history goes with it.')) return;
     await busy(b, async () => {
-      try { await api(url, null, action === 'delete' ? 'DELETE' : 'POST'); location.reload(); } catch (ex) { alert(ex.message); }
+      try { await api(url, null, action === 'delete' ? 'DELETE' : 'POST'); location.reload(); } catch (ex) { alert(ex.message); return false; }
     });
   }));
 
   // ---------- scan polling ----------
-  window.pollScan = function () {
+  const POLL_MS = 4000;
+  function pollScan() {
+    let misses = 0;
     const t = setInterval(async () => {
       try {
         const j = await api('/api/scan-status', null, 'GET');
+        misses = 0;
         if (!j.running) { clearInterval(t); location.reload(); }
-      } catch (e) { /* a missed poll is retried on the next tick */ }
-    }, 4000);
-  };
+      } catch (e) {
+        if (++misses < 5) return;          // a missed poll is retried on the next tick...
+        clearInterval(t);                  // ...but not forever
+        const banner = $('#running-banner');
+        if (banner) banner.textContent = 'VunScan stopped answering while the scan ran. Reload this page in a minute to see the result.';
+      }
+    }, POLL_MS);
+  }
   if ($('[data-poll-scan]')) pollScan();
 
   // ---------- chart sizes (the CSP forbids style="" in markup; CSSOM is allowed) ----------
@@ -364,7 +391,7 @@
   const typing = el => el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
   document.addEventListener('keydown', e => {   // Ctrl+Cmd+S on a Mac (the standard shortcut), Ctrl+Alt+S elsewhere
     // Not while typing: on AltGr keyboards Ctrl+Alt+S is a character (e.g. "ś" on Polish layouts).
-    if (e.key.toLowerCase() === 's' && e.ctrlKey && (e.metaKey || e.altKey) && !e.shiftKey && !typing(e.target)) {
+    if (keyOf(e) === 's' && e.ctrlKey && (e.metaKey || e.altKey) && !e.shiftKey && !typing(e.target)) {
       e.preventDefault(); setSidebar(!root.hasAttribute('data-sidebar'), true);
     }
   });
@@ -397,13 +424,28 @@
       return;
     }
     const row = t.closest('[data-href]');
-    if (row && !t.closest('a, button, input, select')) location.href = row.dataset.href;
+    if (row && !t.closest('a, button, input, select')) {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) window.open(row.dataset.href, '_blank', 'noopener');   // like a link
+      else location.href = row.dataset.href;
+    }
+  });
+  document.addEventListener('auxclick', e => {   // middle click on a row: new tab, as on a link
+    const row = e.button === 1 && e.target.closest('[data-href]');
+    if (row && !e.target.closest('a, button, input, select')) window.open(row.dataset.href, '_blank', 'noopener');
   });
   document.addEventListener('change', e => { if (e.target.matches('[data-autosubmit]')) e.target.form.submit(); });
   // a viewer's locked form: example text in empty fields would read as data
   $$('fieldset:disabled [placeholder]').forEach(el => el.removeAttribute('placeholder'));
   document.addEventListener('submit', e => {
     const f = e.target;
-    if (f.dataset.confirm && !confirm(f.dataset.confirm)) e.preventDefault();
+    if (f.dataset.confirm && !confirm(f.dataset.confirm)) { e.preventDefault(); return; }
+    // Plain forms (Scan Now, Import, Add Person, Reset...): one click, one request. Disabled after the
+    // browser has collected the form, so the button's own name/value is still sent.
+    const b = e.submitter;
+    if (!e.defaultPrevented && b && f.method.toLowerCase() === 'post') {
+      setTimeout(() => { b.disabled = true; b.dataset.sent = '1'; }, 0);
+    }
   });
+  // Back to a page kept in the browser's memory: its buttons work again.
+  window.addEventListener('pageshow', () => $$('[data-sent]').forEach(b => { b.disabled = false; delete b.dataset.sent; }));
 })();
