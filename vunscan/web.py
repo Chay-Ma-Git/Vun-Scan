@@ -7,6 +7,8 @@ import hashlib
 import hmac
 import io
 import json
+import secrets
+import time
 
 import httpx
 import threading
@@ -19,7 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import __version__, catalog, cpe, db as dbm, notifier, presets
+from . import __version__, catalog, cpe, db as dbm, importer, notifier, presets
 from .config import Config, load
 from .scanner import Scanner, ScanError, asset_identities
 from .security import SECURITY_HEADERS, WEAK_SECRETS, UnsafeURL, csv_cell, redact_url, safe_next, safe_url
@@ -229,7 +231,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return Response(buf.getvalue(), media_type="text/csv",
                         headers={"Content-Disposition": f"attachment; filename=vunscan-findings-{dbm.today()}.csv"})
 
-    @app.get("/findings/{fid}", response_class=HTMLResponse)
+    @app.get("/findings/{fid:int}", response_class=HTMLResponse)
     def finding_detail(request: Request, fid: int):
         with database.connect() as c:
             f = c.execute("""SELECT f.*, a.name asset, a.model, a.vendor, a.category, a.quantity, a.version, a.version_update,
@@ -306,7 +308,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     def asset_new(request: Request):
         return asset_form(request)
 
-    @app.get("/assets/{aid}/edit", response_class=HTMLResponse)
+    @app.get("/assets/{aid:int}/edit", response_class=HTMLResponse)
     def asset_edit(request: Request, aid: int):
         with database.connect() as c:
             a = c.execute("SELECT * FROM assets WHERE id=?", (aid,)).fetchone()
@@ -346,7 +348,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             c.execute(f"INSERT INTO assets ({','.join(cols)}) VALUES ({','.join('?'*len(cols))})", (*data.values(), now, now))
         return RedirectResponse("/assets?saved=1", status_code=303)
 
-    @app.post("/assets/{aid}")
+    @app.post("/assets/{aid:int}")
     async def asset_update(request: Request, aid: int):
         form = dict(await request.form())
         try:
@@ -358,7 +360,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                       (*data.values(), dbm.now(), aid))
         return RedirectResponse("/assets?saved=1", status_code=303)
 
-    @app.post("/assets/{aid}/delete")
+    @app.post("/assets/{aid:int}/delete")
     def asset_delete(aid: int):
         with database.connect() as c:
             c.execute("DELETE FROM assets WHERE id=?", (aid,))
@@ -368,7 +370,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     def assets_csv():
         buf = io.StringIO()
         w = csv.writer(buf)
-        cols = ["name", "category", "vendor", "model", "quantity", "version", "version_update", "build", "location", "owner",
+        cols = ["id", "name", "category", "vendor", "model", "quantity", "version", "version_update", "build", "location", "owner",
                 "warranty_end", "eol_date", "identifiers", "keywords", "notes"]
         w.writerow(cols)
         with database.connect() as c:
@@ -377,11 +379,44 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return Response(buf.getvalue(), media_type="text/csv",
                         headers={"Content-Disposition": "attachment; filename=vunscan-inventory.csv"})
 
+    # ---------- import: upload -> preview (nothing saved) -> confirm ----------
+    staged: dict[str, tuple[float, importer.Plan]] = {}      # token -> plan, kept 30 minutes in this process
+
+    XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+    @app.get("/assets/template.xlsx")
+    def assets_template():
+        return Response(importer.workbook(importer.EXAMPLES, examples=True), media_type=XLSX,
+                        headers={"Content-Disposition": "attachment; filename=vunscan-inventory-template.xlsx"})
+
+    @app.get("/assets.xlsx")
+    def assets_xlsx():
+        with database.connect() as c:
+            rows = [dict(a) for a in c.execute("SELECT * FROM assets ORDER BY category, name")]
+        return Response(importer.workbook(rows, examples=False), media_type=XLSX,
+                        headers={"Content-Disposition": f"attachment; filename=vunscan-inventory-{dbm.today()}.xlsx"})
+
     @app.post("/assets/import")
     async def assets_import(request: Request, file: UploadFile):
-        text = (await file.read()).decode("utf-8-sig")
-        added, skipped, errors = import_csv(database, text)
-        return RedirectResponse("/assets?" + urlencode({"imported": added, "skipped": skipped, "errors": "; ".join(errors[:5])}), status_code=303)
+        data = await file.read(importer.MAX_BYTES + 1)
+        try:
+            plan = importer.plan(database, file.filename or "", data)
+        except importer.ImportError_ as e:
+            return render(request, "import_preview.html", plan=None, error=str(e), filename=file.filename, token="")
+        now = time.monotonic()
+        for k in [k for k, (t, _) in staged.items() if now - t > 1800]:
+            staged.pop(k, None)
+        token = secrets.token_urlsafe(16)
+        staged[token] = (now, plan)
+        return render(request, "import_preview.html", plan=plan, error=None, filename=file.filename, token=token)
+
+    @app.post("/assets/import/confirm")
+    async def assets_import_confirm(token: str = Form(...)):
+        item = staged.pop(token, None)
+        if not item:
+            return RedirectResponse("/assets?import_expired=1", status_code=303)
+        added, updated = importer.apply(database, item[1])
+        return RedirectResponse("/assets?" + urlencode({"imported": added, "updated": updated}), status_code=303)
 
     # ---------- add-anything (dashboard sheet) ----------
     @app.get("/api/catalog")
@@ -442,7 +477,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                        request.state.user, dbm.now()))
         return {"ok": True, "key": key}
 
-    @app.delete("/api/products/{pid}")
+    @app.delete("/api/products/{pid:int}")
     def api_product_delete(pid: int):
         with database.connect() as c:
             c.execute("DELETE FROM products WHERE id=?", (pid,))
@@ -474,19 +509,19 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             return JSONResponse({"error": "That feed is already added"}, status_code=400)
         return {"ok": True, "items": len(items), "sample": [i["title"] for i in items[:3]]}
 
-    @app.post("/api/feeds/{fid}/toggle")
+    @app.post("/api/feeds/{fid:int}/toggle")
     def api_feed_toggle(fid: int):
         with database.connect() as c:
             c.execute("UPDATE feeds SET enabled = 1 - enabled WHERE id=?", (fid,))
         return {"ok": True}
 
-    @app.delete("/api/feeds/{fid}")
+    @app.delete("/api/feeds/{fid:int}")
     def api_feed_delete(fid: int):
         with database.connect() as c:
             c.execute("DELETE FROM feeds WHERE id=?", (fid,))
         return {"ok": True}
 
-    @app.post("/api/advisories/{aid}/dismiss")
+    @app.post("/api/advisories/{aid:int}/dismiss")
     def api_advisory_dismiss(aid: int):
         with database.connect() as c:
             c.execute("UPDATE advisories SET dismissed=1 WHERE id=?", (aid,))
@@ -570,56 +605,6 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             return JSONResponse({"error": f"NVD lookup failed: {e}"}, status_code=502)
 
     return app
-
-
-def import_csv(database: dbm.Database, text: str) -> tuple[int, int, list[str]]:
-    """Import rows. Columns: name,category,vendor,model,quantity,version,version_update,build,location,owner,
-    warranty_end,eol_date,identifiers,keywords,notes. Only vendor+model are required: identifiers are guessed
-    from presets when blank. Rows with the same vendor/model/version are merged into one group (quantity summed)."""
-    reader = csv.DictReader(io.StringIO(text))
-    added = skipped = 0
-    errors: list[str] = []
-    groups: dict[tuple, dict] = {}
-    for n, row in enumerate(reader, start=2):
-        row = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items()}
-        vendor, model = row.get("vendor", ""), row.get("model", "")
-        if not (vendor or model):
-            skipped += 1
-            continue
-        key = (vendor.lower(), model.lower(), row.get("version", "").lower(), row.get("version_update", "").lower(),
-               row.get("location", "").lower(), row.get("name", "").lower())
-        if key in groups:
-            groups[key]["quantity"] += int(row.get("quantity") or 1)
-            continue
-        groups[key] = dict(row, quantity=int(row.get("quantity") or 1), _line=n)
-    now = dbm.now()
-    with database.connect() as c:
-        for g in groups.values():
-            preset = catalog.guess(database, g.get("vendor", ""), g.get("model", ""))
-            idents = [s.strip() for s in g.get("identifiers", "").split(";") if s.strip()]
-            kws = [s.strip() for s in g.get("keywords", "").split(";") if s.strip()]
-            if not idents and preset:
-                idents = presets.expand(preset, g.get("model", ""), "", "")
-            if not kws and preset:
-                kws = list(preset["keywords"])
-            try:
-                idents = [str(cpe.Identity.parse(i)) for i in idents]
-            except ValueError as e:
-                errors.append(f"line {g['_line']}: {e}")
-                continue
-            if not idents and not kws:
-                errors.append(f"line {g['_line']}: no preset for {g.get('vendor')} {g.get('model')} - add identifiers")
-                continue
-            name = g.get("name") or f"{g.get('vendor', '')} {g.get('model', '')}".strip()
-            c.execute("""INSERT INTO assets (name, category, vendor, model, quantity, version, version_update, build, location,
-                         owner, warranty_end, eol_date, notes, identifiers, keywords, preset, created_at, updated_at)
-                         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                      (name, g.get("category") or (preset or {}).get("category", "Other"), g.get("vendor", ""), g.get("model", ""),
-                       g["quantity"], g.get("version", ""), g.get("version_update", ""), g.get("build", ""), g.get("location", ""),
-                       g.get("owner", ""), g.get("warranty_end") or None, g.get("eol_date") or None, g.get("notes", ""),
-                       json.dumps(idents), json.dumps(kws), (preset or {}).get("key", ""), now, now))
-            added += 1
-    return added, skipped, errors
 
 
 def _advisory_rows(c, limit=6, include_dismissed=False):

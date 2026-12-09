@@ -25,8 +25,13 @@ All licenses are permissive. None is copyleft except MPL-2.0 (certifi), whose fi
 | typing-extensions | 4.16.0 | PSF-2.0 | used by pydantic |
 | typing-inspection, annotated-types, annotated-doc | 0.4.5, 0.8.0, 0.0.7 | MIT | used by pydantic / FastAPI |
 | opentelemetry-api | 1.46.1 | Apache-2.0 | required by FastAPI; see the note below |
+| openpyxl | 3.1.5 | MIT | reads uploaded Excel workbooks (.xlsx) and writes the inventory template / export |
+| et-xmlfile | 2.0.0 | MIT | used by openpyxl to write .xlsx |
+| defusedxml | 0.7.1 | PSF-2.0 | safe XML parsing for uploaded workbooks; openpyxl switches to it automatically, and VunScan refuses .xlsx uploads if it is missing (see below) |
 
 **About opentelemetry-api.** Recent FastAPI releases depend on the OpenTelemetry *API* package. On its own it is a no-op interface: it has no exporter and makes no network calls. VunScan also turns FastAPI's telemetry off explicitly (`vunscan/web.py`), so nothing is collected or sent even if `OTEL_*` / `FASTAPI_OTEL_*` environment variables are set on the server.
+
+**About Excel uploads.** An .xlsx file is zipped XML from someone else's computer. openpyxl alone [does not guard against XML entity-expansion attacks](https://openpyxl.readthedocs.io/en/stable/#security); with defusedxml installed it uses defusedxml's parsers automatically (`openpyxl/xml/__init__.py`, `DEFUSEDXML`). VunScan checks that flag and refuses workbooks if it is off, checks the unzipped size (60 MB) before opening, and limits uploads to 5 MB. `tests/test_import.py` sends an entity-expansion workbook and a zip bomb and expects both to be refused.
 
 Python itself is licensed under the PSF License.
 

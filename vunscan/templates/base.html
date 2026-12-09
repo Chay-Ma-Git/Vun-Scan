@@ -11,9 +11,13 @@
 <link rel="stylesheet" href="/static/app.css?v={{ version }}">
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 <div class="shell">
-  <aside class="side" aria-label="Main">
-    <a class="brand" href="/"><span class="brand-mark">{{ icon('logo') }}</span><span>{{ cfg.app_name }}<small>v{{ version }}</small></span></a>
+  <aside class="side" id="sidebar" aria-label="Main">
+    <div class="brand-row">
+      <a class="brand" href="/"><span class="brand-mark">{{ icon('logo') }}</span><span>{{ cfg.app_name }}<small>v{{ version }}</small></span></a>
+      <button class="btn ghost icon side-toggle" type="button" data-toggle-sidebar aria-controls="sidebar" aria-expanded="true" title="Hide sidebar (⌃⌘S)" aria-label="Hide sidebar">{{ icon('sidebar') }}</button>
+    </div>
     <div class="side-label">Monitor</div>
     <nav class="nav">
       <a href="/" {% if path == '/' %}aria-current="page"{% endif %}>{{ icon('dash') }}Overview</a>
@@ -38,7 +42,8 @@
       <div class="mono tiny">cron {{ cfg.schedule_times|join(' · ') }}</div>
     </div>
   </aside>
-  <main id="main">
+  <main id="main" tabindex="-1">
+    <button class="btn icon side-show" type="button" data-toggle-sidebar aria-controls="sidebar" aria-expanded="false" title="Show sidebar (⌃⌘S)" aria-label="Show sidebar">{{ icon('sidebar') }}</button>
     {% if last_scan and last_scan.status == 'failed' %}
       <div class="banner err" role="alert">{{ icon('alert') }}<div><strong>The last scan failed</strong> {{ last_scan.started_at|ago }}. Results below may be out of date. <a href="/scans">See what went wrong</a></div></div>
     {% elif stale and last_scan %}

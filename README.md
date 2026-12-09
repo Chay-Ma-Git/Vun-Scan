@@ -153,7 +153,7 @@ Then:
 
 1. Edit `C:\VunScan\config.toml`: set the SMTP relay and recipients, and add an NVD API key ([free](https://nvd.nist.gov/developers/request-an-api-key), makes scans ~10× faster) and a proxy if you need one.
 2. `C:\VunScan\.venv\Scripts\python -m vunscan check` tests reachability of NVD, KEV and EPSS.
-3. Load the inventory, either with **Inventory → Import CSV** in the UI or with `python -m vunscan import inventory.csv`.
+3. Load the inventory: **Inventory → Import** takes your Excel workbook (`.xlsx`) or a CSV and shows a row-by-row preview before saving anything. From the command line, run `python -m vunscan import inventory.xlsx`. See [docs/IMPORT.md](docs/IMPORT.md) for the columns and for how Excel quirks are handled.
 4. Restart the `VunScan Web` task, open `http://<server>:8080`, enter your name and the UI password, and click **Scan now**. The first scan downloads full history per product. Without an API key that takes a few minutes; later scans only fetch changes.
 5. **Settings → Send test email** checks delivery.
 
@@ -163,7 +163,7 @@ To uninstall, run `.\scripts\uninstall-windows.ps1`. It removes the tasks and th
 
 ## Inventory
 
-Group identical devices into one row (same model and same firmware), with a quantity. **Import CSV** only needs `vendor, model, version, quantity`. The product identifiers are filled in from presets, and duplicate rows are merged. [`inventory-sample.csv`](inventory-sample.csv) holds the initial device list, grouped, with the versions left blank to fill in.
+Group identical devices into one row (same model and same firmware), with a quantity. **Import** needs only `vendor` or `model` (plus `version` and `quantity`). Product identifiers are filled in from presets, repeated rows are merged, and importing again updates groups instead of duplicating them. **Inventory → Import → Download the Excel template** gives the columns with a help sheet. [`inventory-sample.csv`](inventory-sample.csv) holds the initial device list, grouped, with the versions left blank to fill in. Details: [docs/IMPORT.md](docs/IMPORT.md).
 
 | Preset | Identifiers | Version format |
 |---|---|---|

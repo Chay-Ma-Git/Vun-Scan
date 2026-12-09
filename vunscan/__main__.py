@@ -24,8 +24,9 @@ def main(argv=None) -> int:
     sc = sub.add_parser("scan", help="run one scan now")
     sc.add_argument("--no-email", action="store_true")
     sc.add_argument("--trigger", default="scheduled")
-    im = sub.add_parser("import", help="import inventory CSV")
-    im.add_argument("csv")
+    im = sub.add_parser("import", help="import an inventory .xlsx or .csv (same rules as the web preview)")
+    im.add_argument("csv", metavar="FILE", help=".xlsx or .csv")
+    im.add_argument("--partial", action="store_true", help="import the good rows even if some rows have errors")
     sub.add_parser("test-email", help="send a sample digest to the configured recipients")
     sub.add_parser("check", help="check config, database and connectivity to the feeds")
     args = ap.parse_args(argv)
@@ -54,12 +55,31 @@ def main(argv=None) -> int:
         return 0
 
     if args.cmd == "import":
-        from .web import import_csv
-        added, skipped, errors = import_csv(database, Path(args.csv).read_text(encoding="utf-8-sig"))
-        print(f"Imported {added} asset groups, skipped {skipped} rows")
-        for e in errors:
-            print("  ", e)
-        return 1 if errors else 0
+        from . import importer
+        path = Path(args.csv)
+        try:
+            plan = importer.plan(database, path.name, path.read_bytes())
+        except importer.ImportError_ as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 1
+        for note in plan.file_notes:
+            print("note:", note)
+        if plan.ignored_columns:
+            print("note: columns ignored (not VunScan columns):", ", ".join(plan.ignored_columns))
+        for r in plan.rows:
+            for e in r.errors:
+                print(f"  row {r.line}: ERROR {e}", file=sys.stderr)
+            for n in r.notes:
+                print(f"  row {r.line}: {n}")
+        bad = plan.count("error")
+        if bad and not args.partial:
+            print(f"Nothing imported: {bad} row(s) have errors. Fix them, or pass --partial to import the other rows.",
+                  file=sys.stderr)
+            return 1
+        added, updated = importer.apply(database, plan)
+        print(f"Added {added} asset groups, updated {updated}, merged {plan.count('merge')} duplicate rows, "
+              f"skipped {plan.count('skip')} rows without vendor/model, {bad} rows with errors")
+        return 1 if bad else 0
 
     if args.cmd == "test-email":
         from . import notifier

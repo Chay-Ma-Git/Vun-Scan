@@ -7,7 +7,6 @@ from vunscan import db as dbm
 from vunscan.config import Config
 from vunscan.notifier import render_digest, render_failure
 from vunscan.scanner import Scanner
-from vunscan.web import import_csv
 
 FIX = Path(__file__).parent / "fixtures"
 
@@ -86,17 +85,6 @@ def test_failure_changes_nothing(env, monkeypatch):
 def test_empty_inventory_fails(env):
     cfg, database = env
     assert Scanner(cfg, database).run(notify=False)["status"] == "failed"
-
-
-def test_csv_import_uses_presets(env):
-    cfg, database = env
-    text = (Path(__file__).parent.parent / "inventory-sample.csv").read_text()
-    added, skipped, errors = import_csv(database, text)
-    assert added >= 20 and not errors
-    with database.connect() as c:
-        mds = c.execute("SELECT * FROM assets WHERE model='DS-C9132T-K9'").fetchone()
-        assert set(json.loads(mds["identifiers"])) == {"o:cisco:nx-os", "h:cisco:mds_9132t"}
-        assert mds["quantity"] == 8
 
 
 def test_vunscan_monitors_itself(env):

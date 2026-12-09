@@ -37,7 +37,7 @@
         <td class="nowrap">{{ sevm(f.severity, f.cvss_score) }}</td>
         <td><a class="cve" href="/findings/{{ f.id }}?back={{ here }}">{{ f.cve_id }}</a>{% if f.kev or (f.epss and f.epss >= 0.1) %}<div class="hstack mt-1">{% if f.kev %}<span class="badge kev" title="CISA Known Exploited Vulnerability">KEV</span>{% endif %}{% if f.epss and f.epss >= 0.1 %}<span class="badge bad" title="EPSS: probability of exploitation in the next 30 days">EPSS {{ '%.0f'|format(f.epss*100) }}%</span>{% endif %}</div>{% endif %}</td>
         <td class="col-main"><div class="cell-title">{{ f.asset }}{% if f.quantity > 1 %} <span class="faint">×{{ f.quantity }}</span>{% endif %}{% if f.confidence != 'confirmed' %} <span class="badge warn" title="How sure the match is - open for details">{{ CONF[f.confidence] }}</span>{% endif %}</div><div class="cell-sub">{{ f.description }}</div></td>
-        <td class="mono small nowrap p2"><div>{{ f.version or '?' }}{% if f.version_update %} {{ f.version_update }}{% endif %}</div>{% if f.fixed_in %}<div class="text-ok"><span class="faint">→</span> {{ f.fixed_in }}</div>{% endif %}</td>
+        <td class="mono small p2 ver"><div class="trunc">{{ f.version or '?' }}{% if f.version_update %} {{ f.version_update }}{% endif %}</div>{% if f.fixed_in %}<div class="text-ok trunc"><span class="faint">→</span> {{ f.fixed_in }}</div>{% endif %}</td>
         <td>{{ status(f.status) }}{% if f.status == 'risk_accepted' %}<div class="faint small">until {{ f.accepted_until }}</div>{% elif f.owner %}<div class="faint small">{{ f.owner }}</div>{% endif %}</td>
         <td class="small {{ 'overdue' if f.due_date and f.due_date < today and f.status in ['new','triage','in_progress'] else '' }} nowrap p2">{{ f.due_date or '' }}</td>
       </tr>

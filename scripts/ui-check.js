@@ -11,16 +11,26 @@
 // Thresholds are WCAG 2.2 AA, which the Apple HIG Accessibility page also uses:
 //   4.5:1 for normal text, 3:1 for large text (>= 24px, or >= 18.66px at weight >= 700).
 // Disabled controls are exempt (WCAG 1.4.3).
-// Non-text contrast (WCAG 1.4.11): the edge of every text field, dropdown and checkbox must reach
-// 3:1 against what surrounds it, so controls can be found. Exit code 1 if anything fails.
+// Non-text contrast (WCAG 1.4.11): the edge of every text field, dropdown and checkbox, every icon,
+// and the keyboard focus ring must reach 3:1 against what surrounds them.
+// Geometry, on whatever data is loaded (run it on `scripts/demo.py --stress` too):
+//   spill     text or a child sticking out of its box (not a scroll area, not an ellipsis)
+//   overlap   two pieces of text / controls drawn over each other in the same layer
+//   wrap      a label meant to be one line (button, badge, tab, column header, nav item) breaking
+//   truncated text cut with an ellipsis and no tooltip (title) showing the full value
+//   wide      anything wider than the window
+// Exit code 1 if anything fails.
 const { chromium } = require('playwright');
 
 const args = process.argv.slice(2);
 const BASE = (args.find(a => /^https?:/.test(a)) || 'http://127.0.0.1:8080').replace(/\/$/, '');
 const shotsAt = args.indexOf('--shots');
 const SHOTS = shotsAt >= 0 ? args[shotsAt + 1] : null;
+if (SHOTS) require('fs').mkdirSync(SHOTS, { recursive: true });
 const PAGES = ['/', '/findings', '/findings?status=all', '/assets', '/assets/new', '/scans', '/sources', '/settings'];
-const VIEWPORTS = { desk: [1440, 900], lap: [1180, 800], phone: [390, 844] };
+const ONLY = (args.find(a => a.startsWith('--only=')) || '').slice(7);   // e.g. --only=desk13 to run one size
+// 13" laptops: 1280x720 (Windows, 1920x1080 at 150%), 1366x768, 1440x900 (MacBook Air default); big: 1920x1080.
+const VIEWPORTS = { desk13: [1280, 720], desk1366: [1366, 768], desk1440: [1440, 900], desk1920: [1920, 1080], phone: [390, 844] };
 
 // ---- runs inside the page ----
 function collect() {
@@ -62,6 +72,85 @@ function collect() {
   }
   return out;
 }
+function geometry() {
+  const out = [];
+  const name = el => el.tagName.toLowerCase() + (typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.') : '');
+  const skip = el => el.closest('[hidden],dialog:not([open]),script,style,template,.sr-only');
+  const layerOf = el => { for (let e = el; e; e = e.parentElement) { const p = getComputedStyle(e).position; if (p === 'fixed' || p === 'sticky' || e.tagName === 'DIALOG') return e; } return document.body; };
+  const clipOf = el => {               // the part of el's box that its scrolling / clipping ancestors let through
+    let r = el.getBoundingClientRect(); r = { l: r.left, t: r.top, r: r.right, b: r.bottom };
+    for (let e = el.parentElement; e && e !== document.body; e = e.parentElement) {
+      const cs = getComputedStyle(e);
+      if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') { const c = e.getBoundingClientRect(); r = { l: Math.max(r.l, c.left), t: Math.max(r.t, c.top), r: Math.min(r.r, c.right), b: Math.min(r.b, c.bottom) }; }
+    }
+    return r.r - r.l > 1 && r.b - r.t > 1 ? r : null;
+  };
+  // spill + truncated
+  for (const el of document.querySelectorAll('body *')) {
+    if (skip(el)) continue;
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.display === 'contents' || cs.display.startsWith('inline') && !cs.display.includes('block') && !cs.display.includes('flex') || !el.clientWidth) continue;
+    if (['INPUT', 'SELECT', 'TEXTAREA', 'svg', 'PRE'].includes(el.tagName)) continue;
+    if (cs.textOverflow === 'ellipsis') {
+      if (el.scrollWidth > el.clientWidth + 1 && !el.closest('[title]')) out.push({ kind: 'truncated', where: name(el), detail: `"${el.textContent.trim().slice(0, 40)}" cut, no tooltip` });
+      continue;
+    }
+    if (cs.overflowX !== 'visible') continue;                     // scroll areas and clipped boxes are deliberate
+    if (el.scrollWidth > el.clientWidth + 1) out.push({ kind: 'spill', where: name(el), detail: `content ${el.scrollWidth}px in a ${el.clientWidth}px box` });
+  }
+  // wrap: labels that must stay on one line
+  const ONE_LINE = '.btn, .badge, th, .nav a, .seg a, .seg button, .chip, .st, .sev, .score, kbd, .count, .kpi .label, .eyebrow, .tabs a, .tabs button, .side-label, .back';
+  for (const el of document.querySelectorAll(ONE_LINE)) {
+    if (skip(el) || !el.getClientRects().length) continue;
+    const range = document.createRange(); range.selectNodeContents(el);
+    const tops = new Set([...range.getClientRects()].filter(r => r.width > 1 && r.height > 1).map(r => Math.round(r.top + r.height / 2)));
+    const lines = [...tops].sort((a, b) => a - b).filter((t, i, a) => i === 0 || t - a[i - 1] > 6).length;
+    if (lines > 1) out.push({ kind: 'wrap', where: name(el), detail: `"${el.textContent.trim().slice(0, 40)}" breaks onto ${lines} lines` });
+  }
+  // overlap: text runs and controls in the same layer must not be drawn over each other
+  const atoms = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n; (n = walker.nextNode());) {
+    const el = n.parentElement; if (!n.nodeValue.trim() || !el || skip(el) || el.closest('select,option,svg')) continue;
+    if (getComputedStyle(el).visibility !== 'visible') continue;
+    const clip = clipOf(el); if (!clip) continue;
+    const range = document.createRange(); range.selectNodeContents(n);
+    for (const r of range.getClientRects()) {
+      const b = { l: Math.max(r.left, clip.l), t: Math.max(r.top, clip.t), r: Math.min(r.right, clip.r), b: Math.min(r.bottom, clip.b) };
+      if (b.r - b.l > 1 && b.b - b.t > 1) atoms.push({ el, b, layer: layerOf(el), text: n.nodeValue.trim().slice(0, 30) });
+    }
+  }
+  for (const el of document.querySelectorAll('input:not([type=hidden]),select,textarea,svg,img')) {
+    if (skip(el) || !el.getClientRects().length || getComputedStyle(el).visibility !== 'visible') continue;
+    const b = clipOf(el); if (b) atoms.push({ el, b, layer: layerOf(el), text: '<' + el.tagName.toLowerCase() + '>' });
+  }
+  const seen = new Set();
+  for (let i = 0; i < atoms.length; i++) for (let j = i + 1; j < atoms.length; j++) {
+    const a = atoms[i], c = atoms[j];
+    if (a.layer !== c.layer || a.el === c.el || a.el.contains(c.el) || c.el.contains(a.el)) continue;
+    const w = Math.min(a.b.r, c.b.r) - Math.max(a.b.l, c.b.l), h = Math.min(a.b.b, c.b.b) - Math.max(a.b.t, c.b.t);
+    if (w > 1.5 && h > 1.5) {
+      const k = name(a.el) + '|' + name(c.el); if (seen.has(k)) continue; seen.add(k);
+      out.push({ kind: 'overlap', where: `${name(a.el)} × ${name(c.el)}`, detail: `"${a.text}" over "${c.text}" (${Math.round(w)}×${Math.round(h)}px)` });
+    }
+  }
+  return out;
+}
+
+function icons() {                     // svg icons: colour + box, for a 3:1 check against what is under them
+  const out = [];
+  const opacityOf = el => { let o = 1; for (let e = el; e && e.nodeType === 1; e = e.parentElement) o *= +getComputedStyle(e).opacity; return o; };
+  for (const el of document.querySelectorAll('svg')) {
+    const r = el.getBoundingClientRect();
+    if (r.width < 10 || el.closest('[hidden],dialog:not([open]),button[disabled]') || r.bottom < 0 || r.top > innerHeight) continue;
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!hit || !(el === hit || el.contains(hit) || hit === el.parentElement)) continue;
+    out.push({ x: r.left, y: r.top, w: r.width, h: r.height, color: getComputedStyle(el).color, op: opacityOf(el),
+               where: 'svg icon in ' + (el.parentElement.tagName.toLowerCase() + '.' + String(el.parentElement.className).split(' ')[0]) });
+  }
+  return out;
+}
+
 function fieldEdges() {
   const out = [];
   for (const el of document.querySelectorAll('input:not([type=hidden]):not([type=file]),select,textarea')) {
@@ -117,12 +206,17 @@ async function audit(page, sampler, label, failures, layout) {
       const r = el.getBoundingClientRect();
       if (r.width && r.right > vw + 1) bad.push(el.tagName.toLowerCase() + '.' + String(el.className).split(' ')[0]);
     }
+    // on a desktop window, tables must fit their card: long values wrap or cut (with a tooltip), not scroll sideways
+    if (vw >= 1200) for (const t of document.querySelectorAll('.table-wrap'))
+      if (t.getClientRects().length && t.scrollWidth > t.clientWidth + 1) bad.push(`table scrolls sideways by ${t.scrollWidth - t.clientWidth}px`);
     return { scroll: document.documentElement.scrollWidth > vw, bad: [...new Set(bad)].slice(0, 5) };
   });
-  if (lay.scroll || lay.bad.length) layout.push(`${label}: wider than the window ${lay.bad.join(', ')}`);
+  if (lay.scroll || lay.bad.length) layout.push({ label, kind: 'wide', where: lay.bad.join(', ') || 'page', detail: 'wider than the window' });
 
   const items = await page.evaluate(collect);
   const edges = await page.evaluate(fieldEdges);
+  const icons_ = await page.evaluate(icons);
+  for (const g of await page.evaluate(geometry)) layout.push({ label, ...g });
   const shot = await page.screenshot();
   const style = await page.addStyleTag({ content: HIDE_TEXT });
   await page.waitForTimeout(60);
@@ -137,6 +231,13 @@ async function audit(page, sampler, label, failures, layout) {
     const r = ratio(best, o);
     if (r + 0.005 < 3) failures.push({ label, where: e.where + ' edge', text: '(control boundary)', ratio: r.toFixed(2), need: 3, fg: hex(best), bg: hex(o), size: 0 });
   });
+  // icons: hidden with the text (they draw in currentColor), so 'bare' shows what is under them
+  const ibg = await medianBackground(sampler, bare, icons_, vp.width, vp.height);
+  icons_.forEach((it, i) => {
+    const fg = parse(it.color), r = ratio(over(fg, ibg[i], fg.a * it.op), ibg[i]);
+    if (r + 0.005 < 3) failures.push({ label, where: it.where, text: '(icon)', ratio: r.toFixed(2), need: 3, fg: hex(fg), bg: hex(ibg[i]), size: 0 });
+  });
+  await focusRings(page, sampler, label, failures);
   items.forEach((it, i) => {
     const fg = parse(it.color), bg = bgs[i];
     const text = over(fg, bg, fg.a * it.op);
@@ -145,7 +246,45 @@ async function audit(page, sampler, label, failures, layout) {
     const need = large ? 3 : 4.5;
     if (r + 0.005 < need) failures.push({ label, where: it.where, text: it.text, ratio: r.toFixed(2), need, fg: hex(text), bg: hex(bg), size: it.size });
   });
-  return items.length + edges.length;
+  return items.length + edges.length + icons_.length;
+}
+
+// Keyboard focus must be visible (WCAG 2.4.7, 1.4.11): every control gets a ring at least 2px wide
+// (outline, or an outer box-shadow) whose colour reaches 3:1 against the pixels around the control.
+// Up to 12 controls per page, spread over the page.
+async function focusRings(page, sampler, label, failures) {
+  const still = await page.addStyleTag({ content: '*,*::before,*::after{transition:none!important;animation:none!important}' });
+  await page.keyboard.press('Tab');                      // last input = keyboard (modifier keys don't count)
+  const res = await page.evaluate(() => {
+    const all = [...document.querySelectorAll('a[href],button:not([disabled]),input:not([type=hidden]):not([disabled]),select,textarea,[tabindex="0"]')]
+      .filter(el => { const r = el.getBoundingClientRect(); if (r.width < 4 || r.left < 8 || r.top < 8 || r.bottom > innerHeight - 8 || el.closest('[hidden]')) return false;
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return hit && (hit === el || el.contains(hit)); });
+    const step = Math.max(1, Math.ceil(all.length / 12));
+    return all.filter((_, i) => i % step === 0).map(el => {
+      el.focus({ preventScroll: true });
+      const cs = getComputedStyle(el), r = el.getBoundingClientRect();
+      let color = null, width = 0, off = 0;
+      if (cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) > 0) { color = cs.outlineColor; width = parseFloat(cs.outlineWidth); off = parseFloat(cs.outlineOffset) || 0; }
+      else for (const sh of cs.boxShadow.split(/,(?![^(]*\))/)) {
+        if (sh.includes('inset')) continue;
+        const nums = sh.replace(/rgba?\([^)]*\)/, '').trim().split(/\s+/).map(parseFloat);
+        if (nums.length >= 4 && nums[3] > width) { width = nums[3]; color = sh.match(/rgba?\([^)]*\)/)?.[0]; off = 0; }
+      }
+      el.blur();
+      return { name: el.tagName.toLowerCase() + (el.className && typeof el.className === 'string' ? '.' + el.className.split(' ')[0] : '') + (el.type ? `[${el.type}]` : ''),
+               color, width, x: r.left - off - width / 2, y: r.top + r.height / 2, focused: true };
+    });
+  });
+  if (!res.length) return;
+  const vp = page.viewportSize();
+  const shot = await page.screenshot();                  // nothing focused: what the ring is drawn over
+  await still.evaluate(n => n.remove());
+  const bg = await medianBackground(sampler, shot, res.map(t => ({ x: t.x, y: t.y, w: 0, h: 0 })), vp.width, vp.height);
+  res.forEach((t, i) => {
+    if (!t.color || t.width < 2) { failures.push({ label, where: t.name + ' focus', text: '(no visible focus ring)', ratio: '0.00', need: 3, fg: '-', bg: '-', size: 0 }); return; }
+    const c = parse(t.color), r = ratio(over(c, bg[i], c.a), bg[i]);
+    if (r + 0.005 < 3) failures.push({ label, where: t.name + ' focus ring', text: '(focus)', ratio: r.toFixed(2), need: 3, fg: hex(c), bg: hex(bg[i]), size: 0 });
+  });
 }
 
 (async () => {
@@ -153,6 +292,7 @@ async function audit(page, sampler, label, failures, layout) {
   const sampler = await (await browser.newContext()).newPage();
   const failures = [], layout = []; let checked = 0;
   for (const theme of ['light', 'dark']) for (const [vpName, [w, h]] of Object.entries(VIEWPORTS)) {
+    if (ONLY && !ONLY.split(',').includes(vpName)) continue;
     // bypassCSP: the check injects a style to hide text; the app's own CSP forbids that, correctly
     const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme, bypassCSP: true });
     const page = await ctx.newPage();
@@ -163,14 +303,26 @@ async function audit(page, sampler, label, failures, layout) {
     if (await page.$('input[name=password]')) await page.fill('input[name=password]', process.env.VUNSCAN_PASSWORD || '');
     await page.click('button.primary'); await page.waitForURL(BASE + '/');
     for (const p of PAGES) { await page.goto(BASE + p); checked += await audit(page, sampler, `${tag} ${p}`, failures, layout); }
+    // the same pages with the sidebar hidden (wider content, floating show-sidebar button)
+    await page.evaluate(() => localStorage.setItem('vunscan-sidebar', 'hidden'));
+    for (const p of ['/', '/findings', '/assets']) { await page.goto(BASE + p); checked += await audit(page, sampler, `${tag} ${p} (sidebar hidden)`, failures, layout); }
+    await page.evaluate(() => localStorage.setItem('vunscan-sidebar', 'shown'));
     // a finding page, the bulk bar, and the add sheet
-    await page.goto(BASE + '/findings'); const href = await page.getAttribute('tbody tr[data-href]', 'data-href');
+    const attr = async (sel, a) => { const el = await page.$(sel); return el && el.getAttribute(a); };   // data may be empty
+    await page.goto(BASE + '/findings'); const href = await attr('tbody tr[data-href]', 'data-href');
     if (href) { await page.goto(BASE + href); checked += await audit(page, sampler, `${tag} finding`, failures, layout); }
-    await page.goto(BASE + '/findings'); await page.check('tbody .sel >> nth=0');
-    checked += await audit(page, sampler, `${tag} bulk bar`, failures, layout);
+    await page.goto(BASE + '/assets'); const asset = await attr('tbody tr[data-href]', 'data-href');
+    if (asset) { await page.goto(BASE + asset); checked += await audit(page, sampler, `${tag} asset edit`, failures, layout); }
+    await page.goto(BASE + '/assets'); await page.click('[data-open-dialog=import]').catch(() => {});
+    await page.waitForTimeout(300); checked += await audit(page, sampler, `${tag} import dialog`, failures, layout);
+    await page.goto(BASE + '/findings');
+    if (await page.$('tbody .sel')) { await page.check('tbody .sel >> nth=0'); checked += await audit(page, sampler, `${tag} bulk bar`, failures, layout); }
     await page.goto(BASE + '/'); await page.keyboard.press('Control+k'); await page.waitForTimeout(400);
     checked += await audit(page, sampler, `${tag} add sheet`, failures, layout);
-    if (errors.length) layout.push(`${tag}: console errors: ${errors.join(' | ')}`);
+    for (const tab of ['product', 'feed']) {
+      if (await page.$(`[data-tab=${tab}]`)) { await page.click(`[data-tab=${tab}]`); await page.waitForTimeout(250); checked += await audit(page, sampler, `${tag} add sheet ${tab}`, failures, layout); }
+    }
+    if (errors.length) layout.push({ label: tag, kind: 'console', where: 'page', detail: errors.join(' | ') });
     await ctx.close();
   }
   await browser.close();
@@ -185,7 +337,14 @@ async function audit(page, sampler, label, failures, layout) {
   console.log(`Checked ${checked} text runs and control edges.`);
   for (const g of [...groups.values()].sort((a, b) => a.ratio - b.ratio))
     console.log(`CONTRAST ${g.ratio}:1 < ${g.need}  ${g.fg} on ${g.bg}  ${g.size}px  ${g.where}  "${g.text}"  [${[...g.labels].slice(0, 3).join('; ')}${g.labels.size > 3 ? ` +${g.labels.size - 3}` : ''}]`);
-  for (const l of layout) console.log('LAYOUT ' + l);
-  console.log(groups.size || layout.length ? `FAIL: ${groups.size} contrast, ${layout.length} layout` : 'PASS');
-  process.exit(groups.size || layout.length ? 1 : 0);
+  const lg = new Map();
+  for (const l of layout) {
+    const k = `${l.kind}|${l.where}`;
+    if (!lg.has(k)) lg.set(k, { ...l, labels: new Set() });
+    lg.get(k).labels.add(l.label);
+  }
+  for (const g of lg.values())
+    console.log(`LAYOUT ${g.kind.toUpperCase()}  ${g.where}  ${g.detail}  [${[...g.labels].slice(0, 3).join('; ')}${g.labels.size > 3 ? ` +${g.labels.size - 3}` : ''}]`);
+  console.log(groups.size || lg.size ? `FAIL: ${groups.size} contrast, ${lg.size} layout` : 'PASS');
+  process.exit(groups.size || lg.size ? 1 : 0);
 })();

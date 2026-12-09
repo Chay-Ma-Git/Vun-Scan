@@ -336,6 +336,42 @@
     applyTheme(t);
   }));
 
+  // ---------- show / hide the sidebar (HIG: people can hide it to give content the room); remembered ----------
+  function setSidebar(hidden, fromKey) {
+    const swap = () => {
+      if (hidden) root.setAttribute('data-sidebar', 'hidden'); else root.removeAttribute('data-sidebar');
+      $$('[data-toggle-sidebar]').forEach(b => b.setAttribute('aria-expanded', String(!hidden)));
+      titleTruncated();
+    };
+    try { if (hidden) localStorage.setItem('vunscan-sidebar', 'hidden'); else localStorage.setItem('vunscan-sidebar', 'shown'); } catch (e) { /* ignore */ }
+    // a quick crossfade instead of a jump (a dissolve, so it also suits Reduce Motion)
+    if (document.startViewTransition) document.startViewTransition(swap); else swap();
+    const target = hidden ? $('.side-show') : $('.side-toggle');
+    if (target && (fromKey || document.activeElement?.matches('[data-toggle-sidebar]'))) setTimeout(() => target.focus(), 0);
+  }
+  $$('[data-toggle-sidebar]').forEach(b => {
+    b.setAttribute('aria-expanded', String(!root.hasAttribute('data-sidebar')));
+    b.addEventListener('click', () => setSidebar(!root.hasAttribute('data-sidebar')));
+  });
+  document.addEventListener('keydown', e => {   // Ctrl+Cmd+S on a Mac (the standard shortcut), Ctrl+Alt+S elsewhere
+    if (e.key.toLowerCase() === 's' && e.ctrlKey && (e.metaKey || e.altKey) && !e.shiftKey) {
+      e.preventDefault(); setSidebar(!root.hasAttribute('data-sidebar'), true);
+    }
+  });
+
+  // ---------- truncated text gets its full value as a tooltip (whatever the data length) ----------
+  const TRUNC = '.cell-sub, .ident, .trunc';
+  function titleTruncated() {
+    $$(TRUNC).forEach(el => {
+      const cut = el.scrollWidth > el.clientWidth + 1;
+      if (cut && !el.title) { el.title = el.textContent.trim(); el.dataset.autoTitle = '1'; }
+      else if (!cut && el.dataset.autoTitle) { el.removeAttribute('title'); el.removeAttribute('data-auto-title'); }
+    });
+  }
+  titleTruncated();
+  let resizeTimer;
+  addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(titleTruncated, 150); });
+
   // ---------- small behaviours (no inline handlers: the CSP forbids them) ----------
   document.addEventListener('click', e => {
     const t = e.target;
