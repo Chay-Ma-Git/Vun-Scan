@@ -73,15 +73,18 @@ class Feeds:
         """All CVEs whose configurations mention the product (optionally modified since)."""
         if self.offline:
             return self._offline_cves(lambda v: match_string.lower() in json.dumps(v.get("configurations", [])).lower())
-        params = {"virtualMatchString": match_string, "noRejected": ""}
+        # On an incremental fetch, keep rejected CVEs: that update is how an open finding learns it was rejected.
+        params = {"virtualMatchString": match_string} | ({} if since else {"noRejected": ""})
         return self._paged(params, since)
 
-    def cves_for_keyword(self, keyword: str, since: datetime) -> list[dict]:
+    def cves_for_keyword(self, keyword: str, since: datetime, by: str = "pub") -> list[dict]:
+        """First sync: CVEs published since the lookback (by="pub"). Later: CVEs changed since (by="mod"),
+        so a CVE that NVD analyses or rejects weeks after publication is refreshed too."""
         if self.offline:
             kw = keyword.lower()
             return self._offline_cves(lambda v: any(kw in d.get("value", "").lower() for d in v.get("descriptions", [])))
-        params = {"keywordSearch": keyword, "noRejected": ""}
-        return self._paged(params, since, by="pub")
+        params = {"keywordSearch": keyword} | ({"noRejected": ""} if by == "pub" else {})
+        return self._paged(params, since, by=by)
 
     def _paged(self, base: dict, since: datetime | None, by: str = "mod") -> list[dict]:
         windows: list[tuple[datetime, datetime] | None] = [None]

@@ -30,7 +30,8 @@ def safe_url(url: str | None) -> str:
 def safe_next(target: str | None) -> str:
     """Post-login redirect target: a local path only (blocks //evil.example and /\\evil.example)."""
     t = (target or "").strip()
-    if not t.startswith("/") or t.startswith("//") or t.startswith("/\\") or any(c in t for c in "\r\n"):
+    # Browsers drop tabs/newlines and treat "\\" as "/", so "/\t/evil" or "/\\evil" would become "//evil".
+    if not t.startswith("/") or t.startswith("//") or "\\" in t or any(ord(c) < 0x21 for c in t):
         return "/"
     return t
 

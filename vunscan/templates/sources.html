@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-head">
   <div><div class="eyebrow"><b>$</b> vunscan sources ls</div><h1>Sources</h1><p>Where vulnerability data comes from. Every source is read on each scan; if one can't be read, the scan fails loudly.</p></div>
-  <div class="actions"><button class="btn primary" type="button" data-open-add="feed">{{ icon('plus') }}Add feed</button></div>
+  <div class="actions"><button class="btn primary" type="button" data-open-add="feed">{{ icon('plus') }}Add Feed…</button></div>
 </div>
 
 <div class="section-title"><h3>Built-in</h3></div>
@@ -16,7 +16,7 @@
 
 <div class="section-title"><h3>Advisory feeds</h3><span class="faint small">RSS / Atom</span></div>
 <section class="card">{% if feeds %}<div class="table-wrap"><table class="data">
-  <thead><tr><th>Feed</th><th class="p2">Vendor filter</th><th class="p1">Items</th><th class="p1">Matched</th><th>Last read</th><th></th></tr></thead><tbody>
+  <thead><tr><th>Feed</th><th class="p2">Vendor Filter</th><th class="p1">Items</th><th class="p1">Matched</th><th>Last Read</th><th></th></tr></thead><tbody>
   {% for f in feeds %}<tr{% if not f.enabled %} class="is-dim"{% endif %}>
     <td><div class="cell-title">{{ f.name }}</div><div class="cell-sub mono mid">{{ f.url }}</div></td>
     <td class="mono small p2">{{ f.vendor or 'any' }}</td><td class="mono p1">{{ f.n }}</td><td class="mono p1">{{ f.hits }}</td>
@@ -26,7 +26,7 @@
 </tbody></table></div>{% else %}<div class="empty">{{ icon('rss') }}<h3>No feeds</h3>Add the Cisco feed to start.</div>{% endif %}</section>
 
 <div class="section-title"><h3>Custom product types</h3><span class="faint small">added by your team</span></div>
-<section class="card">{% if products %}<div class="table-wrap"><table class="data"><thead><tr><th>Product type</th><th class="p1">Watching</th><th class="p1">By</th><th></th></tr></thead><tbody>
+<section class="card">{% if products %}<div class="table-wrap"><table class="data"><thead><tr><th>Product Type</th><th class="p1">Watching</th><th class="p1">By</th><th></th></tr></thead><tbody>
   {% for p in products %}<tr><td><div class="cell-title">{{ p.label }}</div><div class="cell-sub">{{ p.category }}{% if p.version_hint %} · {{ p.version_hint }}{% endif %}</div></td>
     <td class="mono small p1">{{ p.identifiers|join('  ') }}{% if p.keywords %}<div class="faint">kw: {{ p.keywords|join(', ') }}</div>{% endif %}</td>
     <td class="small p1">{{ p.created_by }}</td>
@@ -36,7 +36,7 @@
 <div class="section-title"><h3>Recent matched advisories</h3></div>
 <section class="card"><div class="card-body tight">
   {% for a in advisories %}<div class="adv{% if a.dismissed %} is-dim{% endif %}"><a href="{{ a.link|safe_url }}" target="_blank" rel="noopener noreferrer"><div class="t">{{ a.title }}</div>
-    <div class="s">{{ a.feed }} · {{ a.published or a.first_seen|d }} · {{ a.assets|join(', ') }}{% if a.cve_list %} · {{ a.cve_list[:4]|join(' ') }}{% endif %}</div></a>
+    <div class="s">{{ [a.feed, a.published or a.first_seen|d, a.assets|join(', '), a.cve_list[:4]|join(' ')]|select|join(' · ') }}</div></a>
     {% if not a.dismissed %}<button class="btn sm ghost" data-action="dismiss" data-url="/api/advisories/{{ a.id }}/dismiss">Dismiss</button>{% endif %}</div>
   {% else %}<p class="muted mt-3 mb-0">Nothing yet.</p>{% endfor %}
 </div></section>

@@ -1,9 +1,8 @@
-/* Runs in <head> before first paint: applies the saved appearance (Light / Dark, else the system's)
-   and whether the sidebar was hidden, so neither flashes on load. */
+/* Runs in <head> before first paint: restores whether the sidebar was hidden, so it doesn't flash on load.
+   Appearance always follows the system (HIG Dark Mode); an old saved Light/Dark choice is cleared. */
 (function () {
   try {
-    var t = localStorage.getItem('vunscan-theme');
-    if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+    localStorage.removeItem('vunscan-theme');
     if (localStorage.getItem('vunscan-sidebar') === 'hidden') document.documentElement.setAttribute('data-sidebar', 'hidden');
-  } catch (e) { /* storage disabled: follow the system, sidebar shown */ }
+  } catch (e) { /* storage disabled: sidebar shown */ }
 })();

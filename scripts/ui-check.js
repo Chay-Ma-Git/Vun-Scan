@@ -27,6 +27,11 @@ const BASE = (args.find(a => /^https?:/.test(a)) || 'http://127.0.0.1:8080').rep
 const shotsAt = args.indexOf('--shots');
 const SHOTS = shotsAt >= 0 ? args[shotsAt + 1] : null;
 if (SHOTS) require('fs').mkdirSync(SHOTS, { recursive: true });
+const IMPORT_CSV = 'Asset Group,Vendor,Model,Quantity,Version,Location\n' +
+  'Fabric A,Cisco,MDS 9132T,2,9.4(2),DC1\n' +
+  'Storage Zürich — Rack 22,Dell,PowerStore 1200T,1,,Building 7 / Floor 3\n' +
+  'Bad row,Dell,PowerStore 500T,many,3.6,DC2\n' +
+  'Fabric A,Cisco,MDS 9132T,3,9.4(2),DC1\n';
 const PAGES = ['/', '/findings', '/findings?status=all', '/assets', '/assets/new', '/scans', '/sources', '/settings'];
 const ONLY = (args.find(a => a.startsWith('--only=')) || '').slice(7);   // e.g. --only=desk13 to run one size
 // 13" laptops: 1280x720 (Windows, 1920x1080 at 150%), 1366x768, 1440x900 (MacBook Air default); big: 1920x1080.
@@ -315,6 +320,19 @@ async function focusRings(page, sampler, label, failures) {
     if (asset) { await page.goto(BASE + asset); checked += await audit(page, sampler, `${tag} asset edit`, failures, layout); }
     await page.goto(BASE + '/assets'); await page.click('[data-open-dialog=import]').catch(() => {});
     await page.waitForTimeout(300); checked += await audit(page, sampler, `${tag} import dialog`, failures, layout);
+    // the import preview: one row each of add, update-by-name, a warning and an error
+    const file = await page.$('#import input[type=file]');
+    if (file) {
+      await file.setInputFiles({ name: 'inventory.csv', mimeType: 'text/csv', buffer: Buffer.from(IMPORT_CSV) });
+      await Promise.all([page.waitForURL(/\/assets\/import/), page.click('#import button.primary')]);
+      checked += await audit(page, sampler, `${tag} import preview`, failures, layout);
+    }
+    // a scan's log, opened from the keyboard-reachable button in its row
+    await page.goto(BASE + '/scans');
+    if (await page.$('tbody tr[data-toggle-next] button')) {
+      await page.click('tbody tr[data-toggle-next] button >> nth=0');
+      checked += await audit(page, sampler, `${tag} scan log`, failures, layout);
+    }
     await page.goto(BASE + '/findings');
     if (await page.$('tbody .sel')) { await page.check('tbody .sel >> nth=0'); checked += await audit(page, sampler, `${tag} bulk bar`, failures, layout); }
     await page.goto(BASE + '/'); await page.keyboard.press('Control+k'); await page.waitForTimeout(400);

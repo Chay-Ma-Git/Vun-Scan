@@ -16,12 +16,12 @@
   <aside class="side" id="sidebar" aria-label="Main">
     <div class="brand-row">
       <a class="brand" href="/"><span class="brand-mark">{{ icon('logo') }}</span><span>{{ cfg.app_name }}<small>v{{ version }}</small></span></a>
-      <button class="btn ghost icon side-toggle" type="button" data-toggle-sidebar aria-controls="sidebar" aria-expanded="true" title="Hide sidebar (⌃⌘S)" aria-label="Hide sidebar">{{ icon('sidebar') }}</button>
+      <button class="btn ghost icon side-toggle" type="button" data-toggle-sidebar aria-controls="sidebar" aria-expanded="true" title="Hide sidebar (Ctrl+Alt+S)" data-shortcut aria-label="Hide sidebar">{{ icon('sidebar') }}</button>
     </div>
     <div class="side-label">Monitor</div>
     <nav class="nav">
       <a href="/" {% if path == '/' %}aria-current="page"{% endif %}>{{ icon('dash') }}Overview</a>
-      <a href="/findings" {% if path.startswith('/findings') %}aria-current="page"{% endif %}>{{ icon('bug') }}Findings{% if nav_new %}<span class="count hot" title="New, not yet triaged">{{ nav_new }}</span>{% endif %}</a>
+      <a href="/findings" {% if path.startswith('/findings') %}aria-current="page"{% endif %}>{{ icon('bug') }}Findings{% if nav_new %}<span class="count" title="New, not yet triaged">{{ nav_new }}</span>{% endif %}</a>
       <a href="/scans" {% if path.startswith('/scans') %}aria-current="page"{% endif %}>{{ icon('clock') }}Scans</a>
     </nav>
     <div class="side-label">Configure</div>
@@ -30,21 +30,16 @@
       <a href="/sources" {% if path.startswith('/sources') %}aria-current="page"{% endif %}>{{ icon('rss') }}Sources</a>
       <a href="/settings" {% if path.startswith('/settings') %}aria-current="page"{% endif %}>{{ icon('gear') }}Settings</a>
     </nav>
-    <button class="btn primary side-add" type="button" data-open-add>{{ icon('plus') }}Add <kbd>⌘K</kbd></button>
+    <button class="btn side-add" type="button" data-open-add title="Add an asset, product type or advisory feed">{{ icon('plus') }}Add… <kbd data-shortcut>Ctrl K</kbd></button>
     <div class="side-foot">
-      <div class="seg" role="group" aria-label="Appearance">
-        <button type="button" data-theme-set="auto" aria-pressed="false">Auto</button>
-        <button type="button" data-theme-set="light" aria-pressed="false">Light</button>
-        <button type="button" data-theme-set="dark" aria-pressed="false">Dark</button>
-      </div>
-      <div class="who"><span class="avatar">{{ (user or '?')[:1]|upper }}</span><span>{{ user }}</span><form method="post" action="/logout"><button class="linkbtn small">Sign out</button></form></div>
+      <div class="who"><span class="avatar">{{ (user or '?')[:1]|upper }}</span><span>{{ user }}</span><form method="post" action="/logout"><button class="linkbtn small">Sign Out</button></form></div>
       {% set SHORT = {'database_unavailable': ('bad', 'Database error'), 'last_scan_failed': ('bad', 'Last scan failed'), 'scan_stuck': ('bad', 'Scan stuck'), 'email_failing': ('bad', 'Email failing'), 'scan_overdue': ('warn', 'Scan overdue'), 'never_scanned': ('warn', 'No scan yet')} %}
       <div title="{{ health.messages|join(' ') if health.problems else 'Scans and email are working. Monitors can check /healthz.' }}">{% if health.problems %}{% set s = SHORT[health.problems[0]] %}<span class="status-dot {{ s[0] }}"></span>{{ s[1] }}{% else %}<span class="status-dot"></span>Healthy{% endif %}{% if last_scan %} · <a href="/scans">{{ last_scan.started_at|ago }}</a>{% endif %}</div>
       <div class="mono tiny">cron {{ cfg.schedule_times|join(' · ') }}</div>
     </div>
   </aside>
   <main id="main" tabindex="-1">
-    <button class="btn icon side-show" type="button" data-toggle-sidebar aria-controls="sidebar" aria-expanded="false" title="Show sidebar (⌃⌘S)" aria-label="Show sidebar">{{ icon('sidebar') }}</button>
+    <button class="btn icon side-show" type="button" data-toggle-sidebar aria-controls="sidebar" aria-expanded="false" title="Show sidebar (Ctrl+Alt+S)" data-shortcut aria-label="Show sidebar">{{ icon('sidebar') }}</button>
     {% if last_scan and last_scan.status == 'failed' %}
       <div class="banner err" role="alert">{{ icon('alert') }}<div><strong>The last scan failed</strong> {{ last_scan.started_at|ago }}. Results below may be out of date. <a href="/scans">See what went wrong</a></div></div>
     {% elif 'email_failing' in health.problems %}
@@ -58,7 +53,7 @@
   </main>
 </div>
 {% include "_add_sheet.html" %}
-<script src="/static/app.js?v={{ version }}"></script>
+<script src="/static/app.js?v={{ version }}" defer></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

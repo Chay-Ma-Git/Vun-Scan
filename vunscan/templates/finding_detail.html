@@ -7,9 +7,9 @@
     <a href="{{ back }}" class="back">← {{ back_label }}</a>
     <div class="hstack wrap mb-2">{{ sevm(f.severity, f.cvss_score) }}{% if f.kev %}<span class="badge kev">KNOWN EXPLOITED</span>{% endif %}{{ status(f.status) }}</div>
     <h1 class="mono">{{ f.cve_id }}</h1>
-    <p>{{ f.asset }}{% if f.quantity > 1 %} · {{ f.quantity }} units{% endif %} · {{ f.vendor }} {{ f.model }}</p>
+    <p>{{ [f.asset, ('%d units' % f.quantity) if f.quantity > 1 else '', (f.vendor ~ ' ' ~ f.model)|trim]|select|join(' · ') }}</p>
   </div>
-  <div class="actions"><a class="btn" href="/assets/{{ f.asset_id }}">{{ icon('server', 16) }}Asset group</a></div>
+  <div class="actions"><a class="btn" href="/assets/{{ f.asset_id }}/edit">{{ icon('server', 16) }}Asset Group</a></div>
 </div>
 
 <div class="detail">

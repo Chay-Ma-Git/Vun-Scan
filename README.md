@@ -117,7 +117,7 @@ The results are normal findings, with SLA, triage, history and the e-mail digest
 
 ### Design
 
-The UI follows Apple's Human Interface Guidelines in **light and dark** appearance. It follows the OS by default; the Auto / Light / Dark switch at the bottom of the sidebar overrides that per browser. It uses Apple's system colour hues, a translucent sidebar, large titles, inset grouped lists, segmented controls and sheets. A finding opens on its own page; there are no side panels. Versions, CVE IDs and identifiers are set in a monospace face, so they read like command-line output.
+The UI follows Apple's Human Interface Guidelines in **light and dark** appearance. It follows the operating system's appearance setting; there is no separate switch in the app, as the HIG recommends. It uses Apple's system colour hues, a translucent sidebar, large titles, inset grouped lists, segmented controls and sheets. A finding opens on its own page; there are no side panels. Versions, CVE IDs and identifiers are set in a monospace face, so they read like command-line output.
 
 Glass is used only where the HIG puts it, on navigation and controls: the sidebar, the floating bulk bar and sheets, over a soft ambient light. Content stays on solid cards so it reads cleanly. It's all plain CSS, so nothing is loaded from outside. If the OS is set to *Reduce transparency* or *Increase contrast*, every surface turns solid.
 
@@ -131,37 +131,91 @@ It uses SF Pro and SF Mono where available (macOS). Everywhere else it uses the 
 
 ## Install on Windows Server
 
-Requirements: Windows Server 2016+ and **Python 3.11+** (from python.org, installed for all users). The server needs outbound HTTPS to the three hosts above, directly or through your proxy.
+Plan about 30 minutes. You need:
+
+- Windows Server 2016 or newer, and an administrator account on it.
+- **Python 3.11 or newer**, from python.org, installed *for all users* with *Add to PATH* ticked.
+- Outbound HTTPS from the server to `services.nvd.nist.gov`, `www.cisa.gov` and `api.first.org` (directly or through your proxy). For the installer, also `pypi.org` and `files.pythonhosted.org`, or use the offline wheels below.
+- An SMTP relay that accepts mail from the server, and the address(es) the team reads.
+
+### 1. Run the installer
+
+Copy the repository folder to the server, open **PowerShell as Administrator** in it and run:
 
 ```powershell
-# elevated PowerShell, in the unpacked repository folder
 .\scripts\install-windows.ps1 -InstallDir C:\VunScan -Port 8080 -ScanTimes 06:30,14:30
 ```
 
-The installer:
+It prints a **UI password** once at the end: copy it now (it is also in `config.toml`). Or choose your own with `-UiPassword`.
 
-- creates a Python virtual environment in `C:\VunScan\.venv` and generates `config.toml`
-- locks the folder down **before** copying files in: owner Administrators, full control for SYSTEM and Administrators, read-only for the service account, write access only to `data\` and `logs\`
-- generates a random cookie-signing key and a **UI password**, which it prints once (or pass `-UiPassword`)
-- installs Python packages with `pip --require-hashes`, so every package is checked against the SHA-256 in `requirements.txt`
-- registers two **Scheduled Tasks** under `\VunScan\` that run as the built-in low-privilege **NETWORK SERVICE** account (not SYSTEM):
-  - `VunScan Web`: the dashboard. It starts at boot and restarts if it stops.
-  - `VunScan Scan`: `python -m vunscan scan`, run daily at each `-ScanTimes` entry. Exit code 0 = ok, 1 = scan failed, 3 = scan ok but email failed.
-- adds a firewall rule for the port on the **Domain** profile only
+What the installer does:
 
-If the server has no internet access for pip, run `pip download --require-hashes -r requirements.txt -d wheels --platform win_amd64 --python-version 3.11 --only-binary=:all:` on a connected machine (use the server's Python version), copy the `wheels` folder over, and add `-WheelDir .\wheels`.
+- creates `C:\VunScan` and locks it down **before** copying files in: owner Administrators, full control for SYSTEM and Administrators, read-only for the service account, write access only to `data\` and `logs\`
+- creates a Python virtual environment in `C:\VunScan\.venv` and installs the packages with `pip --require-hashes`, so every package is checked against the SHA-256 in `requirements.txt`
+- writes `config.toml` with a random cookie-signing key and the UI password (it never overwrites an existing one)
+- registers two **Scheduled Tasks** under `\VunScan\`, run as the built-in low-privilege **NETWORK SERVICE** account (not SYSTEM):
+  - `VunScan Web`: the dashboard. It starts at boot and restarts within a minute if it stops.
+  - `VunScan Scan`: `python -m vunscan scan`, daily at each `-ScanTimes` entry. *Last Run Result* 0 = ok, 1 = scan failed, 2 = another scan was already running, 3 = scan ok but email failed.
+- opens the port in Windows Firewall for the **Domain** profile only
 
-Then:
+No internet for pip on the server? On a connected machine with the same Python version, run `pip download --require-hashes -r requirements.txt -d wheels --platform win_amd64 --python-version 3.11 --only-binary=:all:` (use the server's version), copy the `wheels` folder over, and add `-WheelDir .\wheels` to the command above.
 
-1. Edit `C:\VunScan\config.toml`: set the SMTP relay and recipients, and add an NVD API key ([free](https://nvd.nist.gov/developers/request-an-api-key), makes scans ~10× faster) and a proxy if you need one.
-2. `C:\VunScan\.venv\Scripts\python -m vunscan check` tests reachability of NVD, KEV and EPSS.
-3. Load the inventory: **Inventory → Import** takes your Excel workbook (`.xlsx`) or a CSV and shows a row-by-row preview before saving anything. From the command line, run `python -m vunscan import inventory.xlsx`. See [docs/IMPORT.md](docs/IMPORT.md) for the columns and for how Excel quirks are handled.
-4. Restart the `VunScan Web` task, open `http://<server>:8080`, enter your name and the UI password, and click **Scan now**. The first scan downloads full history per product. Without an API key that takes a few minutes; later scans only fetch changes.
-5. **Settings → Send test email** checks delivery.
+### 2. Set up email (and a proxy, if you have one)
 
-To back up, copy `C:\VunScan\data\` (one SQLite file).
+Open `C:\VunScan\config.toml` in Notepad. Each setting is explained in the file. At least set, under `[email]`:
 
-To uninstall, run `.\scripts\uninstall-windows.ps1`. It removes the tasks and the firewall rule and keeps your data.
+```toml
+smtp_host = "smtp.corp.example"     # your relay
+smtp_port = 25
+from = "vunscan@corp.example"
+to = ["infra-team@corp.example"]
+```
+
+Also worth setting:
+
+- `nvd_api_key` under `[scan]`: [free from NVD](https://nvd.nist.gov/developers/request-an-api-key), makes scans about 10× faster.
+- `proxy` (and `ca_bundle` if the proxy inspects TLS), if the server reaches the internet through one.
+- `base_url`: the address people type, for example `http://vunscan.corp.example:8080`. Links in emails use it.
+
+Save it as UTF-8 (Notepad's default), then in **Task Scheduler › Task Scheduler Library › VunScan** right-click **VunScan Web › End**, then **Run**, so it reads the new settings.
+
+### 3. Check the connections
+
+```powershell
+C:\VunScan\.venv\Scripts\python -m vunscan --config C:\VunScan\config.toml check
+```
+
+Every line should say OK. If NVD, KEV or EPSS fails, the proxy or firewall is blocking it. Fix that before going on: a scan that cannot reach a source is marked failed and changes nothing.
+
+### 4. Sign in and follow "Get started"
+
+Open `http://<server>:8080` in a browser, enter your name (it goes in the audit trail) and the UI password. The Overview shows a four-step checklist:
+
+1. **Add your inventory.** **Inventory › Import…** takes your Excel workbook (`.xlsx`) or a CSV and shows what will happen to every row before anything is saved. **Download the Excel template** there gives the columns and a help sheet. Details, including how Excel's number and date quirks are handled: [docs/IMPORT.md](docs/IMPORT.md).
+2. **Fill in firmware versions.** Without a version, matches stay "version unknown". Fill the version column in Excel and import again: rows update in place, nothing is duplicated.
+3. **Run the first scan.** **Scans › Scan Now**. The first one downloads the full history for each product: a few minutes without an API key. Later scans only fetch changes, and run on their own at the scheduled times.
+4. **Set up email.** **Settings › Send Test Email** checks delivery to the team.
+
+### 5. Monitor it
+
+VunScan cannot email you if the server itself is off, so let your monitoring watch `http://<server>:8080/healthz`: it answers 200 when all is well and 503 with the reason when not. Step-by-step setup for Site24x7: [docs/MONITORING.md](docs/MONITORING.md).
+
+### Backup, upgrade, uninstall
+
+- **Backup:** copy `C:\VunScan\data\` (one SQLite file) and `config.toml`. The database is safe to copy while VunScan runs if no scan is in progress.
+- **Upgrade:** copy the new version's folder to the server and run the same installer command again. It stops the running tasks, replaces the program files, keeps `config.toml` and `data\`, and starts the web task again.
+- **Uninstall:** `.\scripts\uninstall-windows.ps1` (as Administrator) removes the tasks and the firewall rule and keeps your data.
+
+### If something is wrong
+
+| What you see | What to do |
+|---|---|
+| The page doesn't load | Task Scheduler › VunScan › **VunScan Web**: is it *Running*? If not, run it and look at *Last Run Result*. From the server itself, try `http://localhost:8080/healthz`. From another machine, check the firewall rule (Domain profile only). |
+| A red "The last scan failed" message | Click **See what went wrong**: the scan log names the source that could not be reached. Usually proxy or firewall; run `check` from step 3. |
+| "Email is not being sent" message | Settings › **Send Test Email** shows the SMTP error. Check `smtp_host`, port, and whether the relay accepts mail from this server. |
+| Findings say "version unknown" | Add the version for that asset group (Inventory, or import again). |
+| Scans don't run on schedule | Task Scheduler › **VunScan Scan** › *Last Run Result* and *History*. The server must be on at the scan times; missed runs start when it comes back. |
+| Forgot the UI password | It is `password` under `[app]` in `config.toml`. Changing it signs everyone out. |
 
 ## Inventory
 
@@ -213,9 +267,9 @@ This product uses the NVD API but is not endorsed or certified by the NVD.
 
 ```bash
 pip install --require-hashes -r requirements.txt && pip install pytest
-python -m pytest -q                                    # matcher + end-to-end scan tests (offline fixtures)
-python scripts/demo.py && python -m vunscan --config demo.toml serve   # demo UI on :8080
-node scripts/ui-check.js                               # contrast + layout check (needs Node + Playwright)
+python -m pytest -q                                    # matcher, scan, import, security, health and CSS-token tests (offline)
+python scripts/demo.py --stress && python -m vunscan --config demo.toml serve   # demo UI on :8080, with extreme data
+node scripts/ui-check.js --shots shots/                # contrast + layout on every page, light and dark, 5 sizes (Node + Playwright)
 ```
 
 Code layout: `vunscan/cpe.py` (applicability evaluation), `versions.py` (version comparison), `scanner.py` (scan job), `sources/feeds.py` (NVD/KEV/EPSS), `sources/advisories.py` (RSS/Atom feeds), `catalog.py` (presets + custom product types), `notifier.py` + `templates/email*.html` (email), `web.py` + `templates/` + `static/` (UI).

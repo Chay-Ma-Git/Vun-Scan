@@ -14,11 +14,11 @@ VunScan can't report its own death: if the server is off, nothing on it can send
 
 | Problem code | What it means | Where to look |
 |---|---|---|
-| `never_scanned` | Installed, but no scan has run yet. | Choose **Scan now** on the Scans page. |
+| `never_scanned` | Installed, but no scan has run yet. | Choose **Scan Now** on the Scans page. |
 | `last_scan_failed` | The last scan failed (a source unreachable, an empty inventory, a bad feed). You also get a failure email, if email works. | **Scans** page: the log says why. |
 | `scan_overdue` | No successful scan in 26 hours. Usually the **VunScan Scan** scheduled task is disabled, failing to start, or the server was off at scan time. | Task Scheduler > `\VunScan\` > *Last Run Result*. |
 | `scan_stuck` | A scan has been "running" for over 3 hours (the task is killed after 2, so the process died mid-scan). | Task Scheduler and `logs\`. |
-| `email_failing` | The scan worked but its email could not be sent, so digests are silently not arriving. | **Scans** page log, then **Settings > Send test email**. |
+| `email_failing` | The scan worked but its email could not be sent, so digests are silently not arriving. | **Scans** page log, then **Settings > Send Test Email**. |
 | `database_unavailable` | The database file cannot be read (disk full, permissions, or a deleted file). | The server's disk and `data\` folder. |
 
 Example:
@@ -60,5 +60,5 @@ Site24x7 also has a [Windows scheduled tasks plugin](https://www.site24x7.com/pl
 
 You can make VunScan report a problem on purpose. Simple safe tests:
 
-- **Email failing:** in `config.toml`, set `smtp_port` to a closed port, restart the **VunScan Web** task, and choose **Scan now**. Within one check interval, Site24x7 should alert on `email_failing`. Put the port back and run a scan: the alert clears.
+- **Email failing:** in `config.toml`, set `smtp_port` to a closed port, restart the **VunScan Web** task, and choose **Scan Now**. Within one check interval, Site24x7 should alert on `email_failing`. Put the port back and run a scan: the alert clears.
 - **Service down:** end the **VunScan Web** task in Task Scheduler. Site24x7 should alert that the URL is unreachable. Run the task again.

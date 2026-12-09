@@ -1,0 +1,66 @@
+"""The design system stays central: app.css components use tokens, not raw values.
+
+Rules (see the header of vunscan/static/app.css):
+  * colours (#hex, rgb(), rgba()) appear only in the :root token block;
+  * spacing, radius, font size and durations in components come from tokens
+    (hairlines of 0-2px are allowed; layout widths/heights are geometry, not tokens);
+  * every var() used is defined, and every token defined is used;
+  * every class the stylesheet styles is used by a template, the JS or the Python code.
+"""
+import pathlib
+import re
+
+ROOT = pathlib.Path(__file__).resolve().parents[1] / "vunscan"
+CSS = (ROOT / "static" / "app.css").read_text(encoding="utf-8")
+NO_COMMENTS = re.sub(r"/\*.*?\*/", "", CSS, flags=re.S)
+SPLIT = NO_COMMENTS.index("*{box-sizing:border-box}")
+TOKENS, COMPONENTS = NO_COMMENTS[:SPLIT], NO_COMMENTS[SPLIT:]
+
+# Complete sets kept whole on purpose (the system palette and the HIG type ramp).
+PALETTE_OK = {"--indigo-ink", "--purple-ink", "--teal-ink", "--fs-title2", "--fs-title3", "--pink", "--pink-ink"}
+# Custom properties set per element (e.g. by a modifier class), not global tokens.
+LOCAL = {"--c", "--ci", "--k", "--callout-bg"}
+SCALED = ("padding", "margin", "gap", "row-gap", "column-gap", "border-radius", "font-size", "font")
+
+
+def _declarations(css):
+    for m in re.finditer(r"(?<![\w-])([a-z-]+)\s*:\s*([^;{}]+)", css):
+        yield m.group(1), m.group(2)
+
+
+def test_no_raw_colours_outside_tokens():
+    bad = re.findall(r"#[0-9a-fA-F]{3,8}\b|rgba?\(", re.sub(r"url\([^)]*\)", "", COMPONENTS))
+    assert not bad, f"raw colours in components: {bad}"
+
+
+def test_spacing_radius_type_come_from_tokens():
+    bad = []
+    for prop, val in _declarations(COMPONENTS):
+        if prop not in SCALED and not prop.startswith(("padding-", "margin-")):
+            continue
+        for px in re.findall(r"(?<![\w.-])(\d+(?:\.\d+)?)px", val):
+            if float(px) > 2:
+                bad.append(f"{prop}:{val}")
+    assert not bad, "use a --sp-/--r-/--fs- token:\n" + "\n".join(bad)
+
+
+def test_durations_come_from_tokens():
+    for prop, val in _declarations(COMPONENTS):
+        if prop.startswith(("transition", "animation")):
+            assert not re.search(r"(?<![\w.-])\d*\.?\d+m?s\b", val), f"{prop}:{val}"
+
+
+def test_every_var_is_defined_and_every_token_used():
+    defined = set(re.findall(r"(--[\w-]+)\s*:", NO_COMMENTS))
+    used = set(re.findall(r"var\((--[\w-]+)", NO_COMMENTS))
+    assert not (used - defined - LOCAL), f"undefined: {sorted(used - defined - LOCAL)}"
+    assert not (defined - used - PALETTE_OK - LOCAL), f"unused tokens: {sorted(defined - used - PALETTE_OK - LOCAL)}"
+
+
+def test_every_styled_class_is_used():
+    selectors = re.sub(r"\{[^{}]*\}", "{}", re.sub(r"\{[^{}]*\}", "{}", re.sub(r"url\([^)]*\)", "", NO_COMMENTS)))
+    classes = set(re.findall(r"\.([a-zA-Z][\w-]*)", selectors))
+    source = "".join(p.read_text(encoding="utf-8") for ext in ("*.html", "*.js", "*.py") for p in ROOT.rglob(ext))
+    dynamic = ("sev-", "st-")  # built as sev-{{ severity }} / st-{{ status }}
+    unused = sorted(c for c in classes if c not in source and not c.startswith(dynamic))
+    assert not unused, f"styled but never used: {unused}"

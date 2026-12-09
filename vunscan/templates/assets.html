@@ -5,9 +5,9 @@
   <div><div class="eyebrow"><b>$</b> vunscan inventory ls</div><h1>Inventory</h1><p>Group identical devices (same model and firmware) into one row with a quantity. Versions drive the matching — keep them current.</p></div>
   <div class="actions">
     <a class="btn" href="/assets.xlsx" title="Excel workbook: edit it and import it back to update many groups at once">{{ icon('download') }}Export</a>
-    <button class="btn" type="button" data-open-dialog="import">{{ icon('upload') }}Import</button>
-    <a class="btn" href="/assets/new">Advanced form</a>
-    <button class="btn primary" type="button" data-open-add>{{ icon('plus') }}Add asset</button>
+    <button class="btn" type="button" data-open-dialog="import">{{ icon('upload') }}Import…</button>
+    <a class="btn" href="/assets/new">Advanced Form</a>
+    <button class="btn primary" type="button" data-open-add>{{ icon('plus') }}Add Asset…</button>
   </div>
 </div>
 {% if request.query_params.get('saved') %}<div class="banner ok">{{ icon('check') }}Saved. The next scan will use the new details.</div>{% endif %}
@@ -23,12 +23,12 @@
   {% if rows %}
   <div class="table-wrap">
   <table class="data">
-    <thead><tr><th>Asset group</th><th class="p1">Model</th><th>Qty</th><th>Version</th><th class="p3">Watching</th><th class="p2">Support</th><th>Open findings</th><th class="p1"></th></tr></thead>
+    <thead><tr><th>Asset Group</th><th class="p1">Model</th><th>Qty</th><th>Version</th><th class="p3">Watching</th><th class="p2">Support</th><th>Open Findings</th><th class="p1"></th></tr></thead>
     <tbody>
     {% for a in rows %}
       {% set ids = a.identifiers|loads %}
       <tr data-href="/assets/{{ a.id }}/edit" {% if not a.active %}class="is-dim"{% endif %}>
-        <td class="col-name"><div class="cell-title">{{ a.name }}{% if a.preset == "vunscan-self" %} <span class="badge accent" title="Managed automatically: VunScan checks its own Python, OS and packages">self · auto</span>{% endif %}</div><div class="cell-sub">{{ a.category }}{% if a.location %} · {{ a.location }}{% endif %}{% if a.owner %} · {{ a.owner }}{% endif %}</div></td>
+        <td class="col-name"><div><a class="cell-title" href="/assets/{{ a.id }}/edit">{{ a.name }}</a>{% if a.preset == "vunscan-self" %} <span class="badge accent" title="Managed automatically: VunScan checks its own Python, OS and packages">self · auto</span>{% endif %}</div><div class="cell-sub">{{ a.category }}{% if a.location %} · {{ a.location }}{% endif %}{% if a.owner %} · {{ a.owner }}{% endif %}</div></td>
         <td class="p1"><div class="small">{{ a.vendor }}</div><div class="cell-sub narrow" title="{{ a.model }}">{{ a.model }}</div></td>
         <td><strong>{{ a.quantity }}</strong></td>
         <td class="mono small">{% if a.version %}{{ a.version }}{% if a.version_update %} {{ a.version_update }}{% endif %}{% else %}<span class="badge warn">missing</span>{% endif %}{% if a.build %}<div class="faint">build {{ a.build }}</div>{% endif %}</td>
@@ -56,7 +56,7 @@
       <input type="file" name="file" accept=".xlsx,.csv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" required aria-label="Inventory file">
       <p class="small mt-3 mb-0">Excel workbooks (.xlsx) work as they are. CSV works too, including Excel's semicolon and Windows-encoded variants. Rows exported from VunScan keep their <span class="mono">id</span>, so importing them again updates those groups instead of adding copies.</p>
     </div>
-    <div class="form-section actions end"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button class="btn primary">Check file</button></div>
+    <div class="form-section actions end"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button class="btn primary">Check File</button></div>
   </form>
 </dialog>
 {% endblock %}

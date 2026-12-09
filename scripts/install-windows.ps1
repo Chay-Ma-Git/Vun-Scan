@@ -37,6 +37,8 @@ Write-Host "Using Python $ver" -ForegroundColor Cyan
 
 # Well-known SIDs, so this works on non-English Windows too.
 $SidSystem = "*S-1-5-18"; $SidAdmins = "*S-1-5-32-544"; $SidNetSvc = "*S-1-5-20"
+# Windows PowerShell 5.1's UTF8 encoding adds a byte-order mark; write plain UTF-8 instead.
+function Write-Utf8([string]$Path, [string]$Text) { [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding $false)) }
 function New-RandomString([int]$Bytes) {
   $buf = New-Object byte[] $Bytes
   $rng = [Security.Cryptography.RandomNumberGenerator]::Create(); $rng.GetBytes($buf); $rng.Dispose()
@@ -57,12 +59,24 @@ icacls $InstallDir /setowner $SidAdmins /T /C /Q | Out-Null
 icacls $InstallDir /inheritance:r /grant:r "${SidSystem}:(OI)(CI)F" "${SidAdmins}:(OI)(CI)F" "${SidNetSvc}:(OI)(CI)RX" | Out-Null
 if (Get-ChildItem $InstallDir -Force) { icacls "$InstallDir\*" /reset /T /C /Q | Out-Null }   # drop any planted explicit ACEs
 if ($LASTEXITCODE -ne 0) { throw "Could not set permissions on $InstallDir" }
-foreach ($dir in "vunscan", "scripts") {   # copy contents so re-running upgrades in place
+# Upgrade: stop the running tasks first, so python.exe releases its files before they are replaced.
+foreach ($t in "VunScan Web", "VunScan Scan") {
+  $task = Get-ScheduledTask -TaskPath "\VunScan\" -TaskName $t -ErrorAction SilentlyContinue
+  if ($task -and $task.State -eq "Running") {
+    Stop-ScheduledTask -TaskPath "\VunScan\" -TaskName $t
+    for ($i = 0; $i -lt 30 -and (Get-ScheduledTask -TaskPath "\VunScan\" -TaskName $t).State -eq "Running"; $i++) { Start-Sleep 1 }
+  }
+}
+# Copy contents so re-running upgrades in place (skipped when run from the install folder itself).
+$sameFolder = (Resolve-Path $src).Path.TrimEnd("\") -ieq (Resolve-Path $InstallDir).Path.TrimEnd("\")
+if (-not $sameFolder) {
+foreach ($dir in "vunscan", "scripts") {
   New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir $dir) | Out-Null
   Copy-Item -Recurse -Force (Join-Path $src "$dir\*") (Join-Path $InstallDir $dir)
 }
 foreach ($file in "requirements.txt", "config.example.toml", "inventory-sample.csv", "README.md") {
   Copy-Item -Force (Join-Path $src $file) $InstallDir
+}
 }
 foreach ($w in "data", "logs") {   # the only folders the service account may write to
   $d = Join-Path $InstallDir $w
@@ -90,23 +104,23 @@ if (-not (Test-Path $cfg)) {
     -replace 'port = 8080', "port = $Port" `
     -replace 'vunscan.corp.local:8080', "$($env:COMPUTERNAME.ToLower()):$Port" `
     -replace 'times = \["06:30", "14:30"\]', ('times = [' + (($ScanTimes | ForEach-Object { '"' + $_ + '"' }) -join ', ') + ']') |
-    Set-Content -Encoding UTF8 $cfg
+    ForEach-Object { Write-Utf8 $cfg $_ }
   Write-Host "Created $cfg - edit the [email] section, then restart the 'VunScan Web' task." -ForegroundColor Yellow
-} elseif ((Get-Content $cfg -Raw) -match 'CHANGE-ME-to-a-long-random-string') {
-  (Get-Content $cfg -Raw) -replace 'CHANGE-ME-to-a-long-random-string', (New-RandomString 48) | Set-Content -Encoding UTF8 $cfg
+} elseif ((Get-Content $cfg -Raw -Encoding UTF8) -match 'CHANGE-ME-to-a-long-random-string') {
+  Write-Utf8 $cfg ((Get-Content $cfg -Raw -Encoding UTF8) -replace 'CHANGE-ME-to-a-long-random-string', (New-RandomString 48))
   Write-Host "Replaced the placeholder secret_key in $cfg." -ForegroundColor Yellow
 }
 # Upgrades from older versions: the app now refuses to start without a UI password.
-$raw = Get-Content $cfg -Raw
+$raw = Get-Content $cfg -Raw -Encoding UTF8
 if ($raw -match '(?m)^password = ""(\s+# (optional )?shared team password)') {
   $newPassword = if ($UiPassword) { $UiPassword } else { New-RandomString 15 }
-  $raw -replace '(?m)^password = ""(\s+# (optional )?shared team password)', ('password = "' + $newPassword.Replace('$', '$$') + '"$1') |
-    Set-Content -Encoding UTF8 $cfg
+  Write-Utf8 $cfg ($raw -replace '(?m)^password = ""(\s+# (optional )?shared team password)', ('password = "' + $newPassword.Replace('$', '$$') + '"$1'))
 }
 
 # 5. Scheduled tasks
 # NETWORK SERVICE: built-in, no password, no admin rights; uses the computer account for an authenticating proxy.
-$principal = New-ScheduledTaskPrincipal -UserId "NT AUTHORITY\NETWORK SERVICE" -LogonType ServiceAccount -RunLevel Limited
+$netSvcName = ([Security.Principal.SecurityIdentifier]"S-1-5-20").Translate([Security.Principal.NTAccount]).Value   # localized name
+$principal = New-ScheduledTaskPrincipal -UserId $netSvcName -LogonType ServiceAccount -RunLevel Limited
 $webAction = New-ScheduledTaskAction -Execute $venvPy -Argument "-m vunscan serve" -WorkingDirectory $InstallDir
 $webTrigger = New-ScheduledTaskTrigger -AtStartup
 $webSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 `
@@ -120,7 +134,7 @@ $scanSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -
   -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName "VunScan Scan" -TaskPath "\VunScan\" -Action $scanAction -Trigger $scanTriggers `
   -Principal $principal -Settings $scanSettings `
-  -Description "Vulnerability scan. Last Run Result 0x1 = scan failed (see web UI > Scans); 0x3 = email failed." -Force | Out-Null
+  -Description "Vulnerability scan. Last Run Result 0x1 = scan failed (see web UI > Scans); 0x2 = another scan was running; 0x3 = email failed." -Force | Out-Null
 
 # 6. Firewall (domain profile only)
 if (-not $NoFirewall) {

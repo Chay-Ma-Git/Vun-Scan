@@ -18,9 +18,9 @@
       </dl>
       <p class="small muted">Failed scans always send an alert.</p>
       <div class="actions">
-        <form method="post" action="/settings/test-email"><button class="btn primary">{{ icon('mail') }}Send test email</button></form>
-        <a class="btn" href="/email/preview" target="_blank">Preview digest</a>
-        <a class="btn" href="/email/preview?kind=failure" target="_blank">Preview failure alert</a>
+        <form method="post" action="/settings/test-email"><button class="btn primary">{{ icon('mail') }}Send Test Email</button></form>
+        <a class="btn" href="/email/preview" target="_blank">Preview Digest</a>
+        <a class="btn" href="/email/preview?kind=failure" target="_blank">Preview Failure Alert</a>
       </div>
     </div>
   </section>
@@ -43,7 +43,7 @@
   <div class="card-head"><h2>What leaves this server</h2></div>
   <div class="card-body">
     <p>Only these outbound HTTPS calls are made, and only during a scan. None of them include asset names, hostnames, serial numbers, IPs or locations.</p>
-    <div class="table-wrap"><table class="data"><thead><tr><th>Host</th><th>What is sent</th><th>Why</th></tr></thead><tbody>
+    <div class="table-wrap"><table class="data"><thead><tr><th>Host</th><th>What Is Sent</th><th>Why</th></tr></thead><tbody>
       <tr><td class="mono">services.nvd.nist.gov</td><td>Product names (e.g. <span class="mono">cisco:nx-os</span>) and keywords</td><td>CVE records with affected version ranges</td></tr>
       <tr><td class="mono">www.cisa.gov</td><td>Nothing (downloads one public file)</td><td>Known Exploited Vulnerabilities catalog</td></tr>
       <tr><td class="mono">api.first.org</td><td>CVE IDs</td><td>EPSS exploit-probability scores (can be turned off)</td></tr>
@@ -58,7 +58,7 @@
 </section>
 <section class="card">
   <div class="card-head"><h2>Product presets</h2></div>
-  <div class="card-body"><div class="table-wrap"><table class="data"><thead><tr><th>Preset</th><th>Identifiers</th><th>Version format</th></tr></thead><tbody>
+  <div class="card-body"><div class="table-wrap"><table class="data"><thead><tr><th>Preset</th><th>Identifiers</th><th>Version Format</th></tr></thead><tbody>
     {% for p in presets %}<tr><td class="cell-title">{{ p.label }}</td><td class="mono small">{{ p.identifiers|join(' + ') or '—' }}{% if p.keywords %}<div class="faint">keywords: {{ p.keywords|join(', ') }}</div>{% endif %}</td><td class="small muted">{{ p.version_hint }}</td></tr>{% endfor %}
   </tbody></table></div></div>
 </section>

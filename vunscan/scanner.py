@@ -11,13 +11,14 @@ import traceback
 from datetime import date, datetime, timedelta, timezone
 
 from . import cpe, db as dbm
-from . import selfcheck
+from . import health, selfcheck
 from .config import Config
 from .security import redact_url
 from .sources.feeds import Feeds
 from .statuses import OPEN, SEV_RANK
 
 _lock = threading.Lock()
+STUCK_AFTER = timedelta(hours=health.STUCK_HOURS)   # a scan "running" longer than this crashed
 
 
 class ScanError(RuntimeError):
@@ -103,8 +104,16 @@ class Scanner:
             _lock.release()
 
     def _run(self, trigger: str, notify: bool) -> dict:
+        # One statement, so it is atomic across processes ("Scan Now" in the web task vs the scheduled task).
+        # A scan row left unfinished by a crash stops blocking after STUCK_AFTER.
+        stale = (datetime.now(timezone.utc) - STUCK_AFTER).replace(microsecond=0).isoformat()
         with self.db.connect() as c:
-            scan_id = c.execute("INSERT INTO scans (started_at, trigger) VALUES (?,?)", (dbm.now(), trigger)).lastrowid
+            cur = c.execute("""INSERT INTO scans (started_at, trigger) SELECT ?, ?
+                               WHERE NOT EXISTS (SELECT 1 FROM scans WHERE finished_at IS NULL AND started_at > ?)""",
+                            (dbm.now(), trigger, stale))
+            if not cur.rowcount:
+                raise ScanError("A scan is already running")
+            scan_id = cur.lastrowid
         result = {"scan_id": scan_id, "status": "failed", "new": [], "closed": 0, "fetched": 0, "kev_new": [],
                   "advisories_new": []}
         try:
@@ -118,10 +127,12 @@ class Scanner:
                           if self.cfg.self_monitor or a["preset"] != selfcheck.PRESET_KEY]
             result["fetched"] = self._sync(assets)
             extra = self._self_packages(assets)
-            result["kev_new"] = self._enrich()
+            self._enrich()
             result["advisories_new"] = self._advisories(assets)
             new, closed = self._match(assets, extra)
             result["new"], result["closed"] = new, closed
+            with self.db.connect() as c:
+                result["kev_new"] = [r[0] for r in c.execute("SELECT cve_id FROM kev_pending ORDER BY cve_id")]
             result["status"] = "ok"
             self.log(f"Done: {len(new)} new, {closed} closed, {result['fetched']} CVE records refreshed")
         except Exception as e:  # noqa: BLE001 - every failure must be recorded
@@ -148,6 +159,9 @@ class Scanner:
             with self.db.connect() as c:
                 c.execute("UPDATE scans SET emailed=?, status=?, log=? WHERE id=?",
                           (int(bool(sent)), result["status"], "\n".join(self.lines), scan_id))
+        if result["status"] == "ok" and result["kev_new"]:   # reported (or no email configured): done with them
+            with self.db.connect() as c:
+                c.executemany("DELETE FROM kev_pending WHERE cve_id=?", [(k,) for k in result["kev_new"]])
         return result
 
     # ------------------------------------------------------------------
@@ -162,7 +176,7 @@ class Scanner:
             fetched += self._sync_query(f"cpe:{key}", lambda since, k=key: self.feeds.cves_for_product(f"cpe:2.3:{k}", since), key)
         lookback = datetime.now(timezone.utc) - timedelta(days=self.cfg.keyword_lookback_days)
         for kw in sorted(keywords):
-            fetched += self._sync_query(f"kw:{kw.lower()}", lambda since, k=kw: self.feeds.cves_for_keyword(k, max(since or lookback, lookback)), f"kw:{kw.lower()}")
+            fetched += self._sync_query(f"kw:{kw.lower()}", lambda since, k=kw: self.feeds.cves_for_keyword(k, since, "mod") if since else self.feeds.cves_for_keyword(k, lookback), f"kw:{kw.lower()}")
         return fetched
 
     def _sync_query(self, query_key: str, fetch, product_key: str) -> int:
@@ -226,6 +240,12 @@ class Scanner:
                                                     k.get("knownRansomwareCampaignUse"), k.get("requiredAction"), cid))
                         if cid not in was:
                             kev_new.append(cid)
+                            c.execute("INSERT OR IGNORE INTO kev_pending VALUES (?)", (cid,))
+                            # CISA's due date wins over the SLA date for findings that already exist
+                            if (k.get("dueDate") or "") > date.today().isoformat():
+                                c.execute("""UPDATE findings SET due_date=MIN(COALESCE(due_date, ?), ?)
+                                             WHERE cve_id=? AND status NOT IN ('resolved','not_affected')""",
+                                          (k["dueDate"], k["dueDate"], cid))
             self.log(f"CISA KEV: {len(kev)} known-exploited CVEs in catalog, {len(kev_new)} newly flagged")
         if self.cfg.use_epss:
             with self.db.connect() as c:
@@ -321,19 +341,22 @@ class Scanner:
             # risk acceptances that expired go back to review
             for f in c.execute("SELECT id FROM findings WHERE status='risk_accepted' AND accepted_until < ?",
                                (dbm.today(),)).fetchall():
-                c.execute("UPDATE findings SET status='triage', status_at=?, status_by='scanner' WHERE id=?", (now, f["id"]))
+                c.execute("UPDATE findings SET status='triage', status_at=?, status_by='scanner', accepted_until=NULL WHERE id=?",
+                          (now, f["id"]))
                 c.execute("INSERT INTO history (finding_id, at, actor, action) VALUES (?,?,?,?)",
                           (f["id"], now, "scanner", "Risk acceptance expired - back to review"))
         # EPSS for brand-new CVEs
         if self.cfg.use_epss and new_ids:
             with self.db.connect() as c:
                 ids = [r[0] for r in c.execute(f"SELECT DISTINCT cve_id FROM findings WHERE id IN ({','.join('?'*len(new_ids))})", new_ids)]
-            try:
-                for cid, (e, p) in self.feeds.epss(ids).items():
-                    with self.db.connect() as c:
-                        c.execute("UPDATE cves SET epss=?, epss_percentile=? WHERE id=?", (e, p, cid))
-            except Exception as e:
-                raise ScanError(f"Could not fetch EPSS scores: {e}") from e
+            try:   # findings are already committed: a missing score is a warning, not a failed scan
+                scores = self.feeds.epss(ids)
+            except Exception as e:  # noqa: BLE001
+                self.log(f"Warning: no EPSS scores for the new CVEs this time ({e}); the next scan fills them in.")
+                scores = {}
+            with self.db.connect() as c:
+                for cid, (e, p) in scores.items():
+                    c.execute("UPDATE cves SET epss=?, epss_percentile=? WHERE id=?", (e, p, cid))
         return new_ids, closed
 
 

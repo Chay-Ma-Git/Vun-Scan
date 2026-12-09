@@ -257,9 +257,11 @@ def _date(v) -> tuple[str | None, str | None]:
                 return date(y, a, b).isoformat(), None                        # month first
             if a == b:
                 return date(y, a, b).isoformat(), None
+            if a > 12 or b > 12 or not a or not b:                            # 13/14/2024, 0/5/2024
+                raise ValueError
+            return None, f"\"{s}\" could be {date(y, b, a):%d %b} or {date(y, a, b):%d %b}: write it as YYYY-MM-DD"
         except ValueError:
             return None, f"\"{s}\" is not a real date"
-        return None, f"\"{s}\" could be {date(y, b, a):%d %b} or {date(y, a, b):%d %b}: write it as YYYY-MM-DD"
     return None, f"\"{s}\" is not a date VunScan recognises: write it as YYYY-MM-DD"
 
 
@@ -373,7 +375,7 @@ def plan(database: dbm.Database, filename: str, data: bytes) -> Plan:
         elif v["id"]:
             try:
                 aid = int(float(v["id"]))
-            except ValueError:
+            except (ValueError, OverflowError):
                 aid = None
             if aid in existing:
                 r.action, r.target = "update", aid

@@ -265,7 +265,7 @@ def client(tmp_path):
 def test_web_preview_saves_nothing_until_confirmed(client):
     data = b"Vendor,Model,Version,Qty\nCisco,DS-C9132T-K9,9.4(2),8\nAcme,Widget,1,1\n"
     r = client.post("/assets/import", files={"file": ("inv.csv", data, "text/csv")}, headers=O)
-    assert r.status_code == 200 and "Check the import" in r.text and "Fix needed" in r.text and "Add 1 asset group" in r.text
+    assert r.status_code == 200 and "Check the import" in r.text and "Fix needed" in r.text and "Add 1 Asset Group" in r.text
     assert "DS-C9132T-K9" not in client.get("/assets.csv").text                       # nothing saved yet
     token = re.search(r'name="token" value="([^"]+)"', r.text)[1]
     r = client.post("/assets/import/confirm", data={"token": token}, headers=O, follow_redirects=False)
@@ -285,4 +285,4 @@ def test_web_template_and_export_download(client):
         r = client.get(url)
         assert r.status_code == 200 and r.content[:2] == b"PK"
         openpyxl.load_workbook(io.BytesIO(r.content))
-    assert client.get("/assets.csv").text.startswith("id,name,")
+    assert client.get("/assets.csv").text.lstrip("\ufeff").startswith("id,name,")

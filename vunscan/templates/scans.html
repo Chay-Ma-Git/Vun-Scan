@@ -3,17 +3,17 @@
 {% block content %}
 <div class="page-head">
   <div><div class="eyebrow"><b>$</b> vunscan scan --history</div><h1>Scans</h1><p>Scheduled jobs run at {{ cfg.schedule_times|join(' and ') }}. A scan that cannot reach a feed is marked failed and changes nothing.</p></div>
-  <form method="post" action="/scans/run"><button class="btn primary" id="scan-btn" {% if running %}disabled{% endif %}>{% if running %}<svg class="spin" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 1 0 9 9"/></svg>Scanning…{% else %}{{ icon('play') }}Scan now{% endif %}</button></form>
+  <form method="post" action="/scans/run"><button class="btn primary" id="scan-btn" {% if running %}disabled{% endif %}>{% if running %}<svg class="spin" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 1 0 9 9"/></svg>Scanning…{% else %}{{ icon('play') }}Scan Now{% endif %}</button></form>
 </div>
 {% if running %}<div class="banner info" id="running-banner">A scan is running. The first scan downloads full history for every product and can take several minutes without an NVD API key. This page refreshes when it finishes.</div>{% endif %}
 <section class="card">
   {% if rows %}
   <div class="table-wrap"><table class="data">
-    <thead><tr><th>#</th><th>Started</th><th class="p2">Trigger</th><th>Result</th><th class="p1">Duration</th><th class="p2">Records</th><th>New</th><th class="p1">Closed</th><th class="p1">Open after</th><th class="p1">Email</th></tr></thead>
+    <thead><tr><th>#</th><th>Started</th><th class="p2">Trigger</th><th>Result</th><th class="p1">Duration</th><th class="p2">Records</th><th>New</th><th class="p1">Closed</th><th class="p1">Open After</th><th class="p1">Email</th></tr></thead>
     <tbody>
     {% for s in rows %}
       <tr id="scan-{{ s.id }}" data-toggle-next>
-        <td class="mono">{{ s.id }}</td>
+        <td class="mono"><button class="btn ghost plain sm" type="button" aria-expanded="false" aria-label="Show the log of scan {{ s.id }}">{{ s.id }}</button></td>
         <td>{{ s.started_at|replace('T',' ')|truncate(16, True, '') }} <span class="faint small">{{ s.started_at|ago }}</span></td>
         <td class="small p2">{{ s.trigger }}</td>
         <td>{% if s.status == 'ok' %}<span class="badge good">Completed</span>{% elif s.status == 'running' %}<span class="badge accent">Running</span>{% elif s.status == 'ok_email_failed' %}<span class="badge warn">Completed · email failed</span>{% else %}<span class="badge bad">Failed</span>{% endif %}</td>

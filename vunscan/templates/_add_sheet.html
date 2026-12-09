@@ -12,7 +12,7 @@
     <div class="sheet-body">
       <div id="asset-step1">
         <label for="prod-q">What is it?</label>
-        <input id="prod-q" placeholder="Search products — e.g. mds, powerstore, esxi, vcenter" autofocus>
+        <input id="prod-q" role="combobox" aria-controls="prod-list" aria-expanded="true" aria-autocomplete="list" placeholder="Search products — e.g. mds, powerstore, esxi, vcenter" autofocus>
         <div class="list mt-3" id="prod-list" role="listbox"></div>
         <p class="hint">Not listed? <a href="#" data-goto="product">Create a product type</a> — it finds the identifiers in NVD for you.</p>
       </div>
@@ -34,7 +34,7 @@
       </div>
       <div class="err-msg" data-msg></div>
     </div>
-    <div class="sheet-foot"><button class="btn" type="button" data-close-sheet>Cancel</button><button class="btn primary" id="qa-save" disabled>Add asset</button></div>
+    <div class="sheet-foot"><button class="btn" type="button" data-close-sheet>Cancel</button><button class="btn primary" id="qa-save" disabled>Add Asset</button></div>
   </form>
 
   <!-- PRODUCT TYPE -->
@@ -57,7 +57,7 @@
       <div class="field"><label for="np-hint">Version format hint</label><input id="np-hint" placeholder="e.g. 17.4 (nvidia-smi)"></div>
       <div class="err-msg" data-msg></div>
     </div>
-    <div class="sheet-foot"><button class="btn" type="button" data-close-sheet>Cancel</button><button class="btn primary">Create product type</button></div>
+    <div class="sheet-foot"><button class="btn" type="button" data-close-sheet>Cancel</button><button class="btn primary">Create Product Type</button></div>
   </form>
 
   <!-- FEED -->
@@ -77,6 +77,6 @@
       <p class="hint">Dell, Broadcom (VMware) and NVIDIA don't publish RSS feeds; their advisories arrive through NVD. NVIDIA publishes machine-readable bulletins on GitHub, which may become a source later.</p>
       <div class="err-msg" data-msg></div>
     </div>
-    <div class="sheet-foot"><button class="btn" type="button" data-close-sheet>Cancel</button><button class="btn primary">Test &amp; add feed</button></div>
+    <div class="sheet-foot"><button class="btn" type="button" data-close-sheet>Cancel</button><button class="btn primary">Test &amp; Add Feed</button></div>
   </form>
 </dialog>

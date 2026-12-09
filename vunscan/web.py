@@ -32,6 +32,27 @@ HERE = Path(__file__).parent
 COOKIE = "vunscan_user"
 
 
+
+async def _json(request: Request) -> dict:
+    """A JSON object from the request body, or a 400 (never a 500 on malformed input)."""
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Expected a JSON object")
+    return body
+
+
+def _text(body: dict, key: str) -> str:
+    v = body.get(key)
+    return v.strip() if isinstance(v, str) else ""
+
+
+def _texts(body: dict, key: str) -> list[str]:
+    v = body.get(key)
+    return [x.strip() for x in v if isinstance(x, str) and x.strip()] if isinstance(v, list) else []
+
 def create_app(cfg: Config | None = None) -> FastAPI:
     cfg = cfg or load()
     # Refuse to start insecurely: a guessable cookie key lets anyone forge a sign-in, and an
@@ -70,11 +91,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     def current_user(request: Request) -> str | None:
         raw = request.cookies.get(COOKIE, "")
         name, _, sig = raw.rpartition("|")
-        if name and hmac.compare_digest(sign(name), raw):
+        if name and hmac.compare_digest(sign(name).encode(), raw.encode()):   # bytes: str compare rejects non-ASCII
             return name
         return None
 
-    trusted = {urlsplit(o).netloc.lower() for o in [cfg.base_url, *cfg.trusted_origins] if o}
+    # "https://host:8443" or a bare "host:8443"; never the empty string (that would trust requests with no Origin).
+    trusted = {(urlsplit(o).netloc or o.split("/")[0]).lower() for o in [cfg.base_url, *cfg.trusted_origins] if o}
+    trusted.discard("")
 
     @app.middleware("http")
     async def require_login(request: Request, call_next):
@@ -132,7 +155,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         name = name.strip()[:60].replace("|", "")
         if not name:
             return RedirectResponse("/login?error=Enter+your+name", status_code=303)
-        if cfg.password and not hmac.compare_digest(password, cfg.password):
+        if cfg.password and not hmac.compare_digest(password.encode(), cfg.password.encode()):
             return RedirectResponse("/login?error=Wrong+password&" + urlencode({"next": next}), status_code=303)
         resp = RedirectResponse(safe_next(next), status_code=303)
         resp.set_cookie(COOKIE, sign(name), httponly=True, samesite="lax", max_age=60 * 60 * 24 * 7,
@@ -172,16 +195,23 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                                     ORDER BY f.accepted_until LIMIT 5""").fetchall()
             scans = c.execute("SELECT * FROM scans ORDER BY id DESC LIMIT 14").fetchall()
             advisories = _advisory_rows(c, limit=6)
+            # first-run checklist (HIG Writing: clear next steps on blank screens); VunScan's own row doesn't count
+            mine = c.execute("SELECT COUNT(*), COALESCE(SUM(version=''),0) FROM assets WHERE active=1 AND preset!='vunscan-self'").fetchone()
+            ok_scans = c.execute("SELECT COUNT(*) FROM scans WHERE status LIKE 'ok%'").fetchone()[0]
+        setup = {"assets": mine[0], "no_version": mine[1], "scanned": ok_scans > 0, "email": bool(cfg.smtp_host and cfg.mail_to)}
+        setup["done"] = setup["assets"] and not setup["no_version"] and setup["scanned"] and setup["email"]
         cats: dict[str, dict] = {}
         for r in by_cat:
             cats.setdefault(r["category"], {s: 0 for s in SEVERITIES})[r["severity"] or "NONE"] = r["n"]
         cats = dict(sorted(cats.items(), key=lambda kv: -sum(kv[1].values())))
         return render(request, "dashboard.html", sev=sev, kev=kev, overdue=overdue, status_counts=status_counts,
                       assets_total=assets_total, affected=affected, oow=oow, attention=attention, cats=cats,
-                      expiring=expiring, scans=list(reversed(scans)), advisories=advisories)
+                      expiring=expiring, scans=list(reversed(scans)), advisories=advisories, setup=setup)
 
     # ---------- findings ----------
-    def query_findings(params: dict):
+    PAGE_ROWS = 1000   # a browser table stays quick up to about this; the CSV export has no limit
+
+    def query_findings(params: dict, limit: int | None = None):
         where, args = [], []
         status = params.get("status") or "open"
         if status == "open":
@@ -209,21 +239,27 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                   FROM findings f JOIN assets a ON a.id=f.asset_id JOIN cves ON cves.id=f.cve_id
                   {'WHERE ' + ' AND '.join(where) if where else ''}
                   ORDER BY cves.kev DESC, CASE cves.severity WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END,
-                           cves.cvss_score DESC, f.first_seen DESC LIMIT 2000"""
+                           cves.cvss_score DESC, f.first_seen DESC"""
         with database.connect() as c:
-            return c.execute(sql, args).fetchall()
+            if limit is None:
+                return c.execute(sql, args).fetchall(), None
+            rows = c.execute(sql + " LIMIT ?", [*args, limit + 1]).fetchall()
+            if len(rows) <= limit:
+                return rows, len(rows)
+            total = c.execute(f"SELECT COUNT(*) FROM ({sql})", args).fetchone()[0]
+            return rows[:limit], total
 
     @app.get("/findings", response_class=HTMLResponse)
     def findings(request: Request):
         params = dict(request.query_params)
-        rows = query_findings(params)
+        rows, total = query_findings(params, PAGE_ROWS)
         with database.connect() as c:
             assets = c.execute("SELECT id, name FROM assets ORDER BY name").fetchall()
-        return render(request, "findings.html", rows=rows, params=params, assets=assets)
+        return render(request, "findings.html", rows=rows, total=total, params=params, assets=assets)
 
     @app.get("/findings.csv")
     def findings_csv(request: Request):
-        rows = query_findings(dict(request.query_params))
+        rows, _ = query_findings(dict(request.query_params))
         buf = io.StringIO()
         w = csv.writer(buf)
         w.writerow(["cve", "severity", "cvss", "kev", "epss", "asset", "model", "category", "quantity", "version", "status",
@@ -233,7 +269,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                         r["category"], r["quantity"], r["version"], STATUSES[r["status"]]["label"], r["owner"], r["ticket"],
                         r["status_note"], r["accepted_until"], r["due_date"], r["fixed_in"],
                         cpe.CONFIDENCE_LABELS.get(r["confidence"]), r["first_seen"][:10], r["last_seen"][:10]]])
-        return Response(buf.getvalue(), media_type="text/csv",
+        return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",   # BOM: Excel reads UTF-8
                         headers={"Content-Disposition": f"attachment; filename=vunscan-findings-{dbm.today()}.csv"})
 
     @app.get("/findings/{fid:int}", response_class=HTMLResponse)
@@ -247,18 +283,26 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 raise HTTPException(404)
             hist = c.execute("SELECT * FROM history WHERE finding_id=? ORDER BY id DESC", (fid,)).fetchall()
             siblings = c.execute("""SELECT f.id, f.status, a.name, a.quantity FROM findings f JOIN assets a ON a.id=f.asset_id
-                                    WHERE f.cve_id=? AND f.id != ?""", (f["cve_id"], fid)).fetchall()
+                                    WHERE f.cve_id=? AND f.id != ? AND f.status NOT IN ('resolved','not_affected')""",
+                                 (f["cve_id"], fid)).fetchall()
         back = safe_next(request.query_params.get("back") or "/findings")
         back_label = {"/": "Overview", "/findings": "Findings"}.get(back.split("?")[0], "Back")
         return render(request, "finding_detail.html", f=f, hist=hist, siblings=siblings, back=back, back_label=back_label)
 
     @app.post("/api/findings/status")
     async def set_status(request: Request):
-        body = await request.json()
-        ids = [int(i) for i in body.get("ids", [])]
+        body = await _json(request)
+        if not isinstance(body.get("ids", []), list):
+            return JSONResponse({"error": "Bad request"}, status_code=400)
+        try:
+            ids = [int(i) for i in body.get("ids", [])]
+        except (TypeError, ValueError):
+            return JSONResponse({"error": "Bad request"}, status_code=400)
         status = body.get("status")
-        note = (body.get("note") or "").strip()
-        until = body.get("accepted_until") or None
+        note = str(body.get("note") or "").strip()
+        owner, ticket = (v if isinstance(v, str) else None for v in (body.get("owner"), body.get("ticket")))
+        # The expiry only matters for a risk acceptance (a stale date from an expired one must not block other changes).
+        until = (body.get("accepted_until") or None) if status == "risk_accepted" else None
         if until:
             try:
                 until = date.fromisoformat(str(until)).isoformat()
@@ -278,16 +322,19 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if status in ("not_affected", "mitigated") and not note:
             return JSONResponse({"error": "Add a short note explaining why"}, status_code=400)
         now = dbm.now()
+        updated = 0
         with database.connect() as c:
             for fid in ids:
-                c.execute("""UPDATE findings SET status=?, status_note=?, status_by=?, status_at=?, accepted_until=?,
+                cur = c.execute("""UPDATE findings SET status=?, status_note=?, status_by=?, status_at=?, accepted_until=?,
                              owner=COALESCE(?, owner), ticket=COALESCE(?, ticket) WHERE id=?""",
-                          (status, note, request.state.user, now, until if status == "risk_accepted" else None,
-                           body.get("owner"), body.get("ticket"), fid))
+                                (status, note, request.state.user, now, until, owner, ticket, fid))
+                if not cur.rowcount:   # deleted meanwhile (e.g. its asset was removed)
+                    continue
+                updated += 1
                 label = STATUSES[status]["label"] + (f" until {until}" if status == "risk_accepted" else "")
                 c.execute("INSERT INTO history (finding_id, at, actor, action, note) VALUES (?,?,?,?,?)",
                           (fid, now, request.state.user, label, note))
-        return {"ok": True, "updated": len(ids)}
+        return {"ok": True, "updated": updated}
 
     # ---------- inventory ----------
     @app.get("/assets", response_class=HTMLResponse)
@@ -381,7 +428,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         with database.connect() as c:
             for a in c.execute("SELECT * FROM assets ORDER BY category, name"):
                 w.writerow([csv_cell("; ".join(dbm.loads(a[k])) if k in ("identifiers", "keywords") else a[k]) for k in cols])
-        return Response(buf.getvalue(), media_type="text/csv",
+        return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",   # BOM: Excel reads UTF-8
                         headers={"Content-Disposition": "attachment; filename=vunscan-inventory.csv"})
 
     # ---------- import: upload -> preview (nothing saved) -> confirm ----------
@@ -431,18 +478,21 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.post("/api/assets/quick")
     async def api_asset_quick(request: Request):
-        b = await request.json()
-        prod = catalog.find(database, b.get("product") or "")
+        b = await _json(request)
+        prod = catalog.find(database, _text(b, "product"))
         if not prod:
             return JSONResponse({"error": "Pick a product type first"}, status_code=400)
-        name = (b.get("name") or "").strip() or prod["label"]
-        model = (b.get("model") or "").strip()
+        name = _text(b, "name") or prod["label"]
+        model = _text(b, "model")
         idents = presets.expand(prod, model, "", "")
         try:
             idents = [str(cpe.Identity.parse(i)) for i in idents]
-            qty = max(1, int(b.get("quantity") or 1))
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
+        try:
+            qty = max(1, int(b.get("quantity") or 1))
+        except (TypeError, ValueError, OverflowError):
+            return JSONResponse({"error": "Quantity must be a whole number"}, status_code=400)
         if not idents and not prod["keywords"]:
             return JSONResponse({"error": "This product type has nothing to match on"}, status_code=400)
         now = dbm.now()
@@ -450,35 +500,35 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             aid = c.execute("""INSERT INTO assets (name, category, vendor, model, quantity, version, version_update, build,
                                location, identifiers, keywords, preset, created_at, updated_at)
                                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                            (name, prod["category"], prod["vendor"], model, qty, (b.get("version") or "").strip(),
-                             (b.get("version_update") or "").strip(), (b.get("build") or "").strip(),
-                             (b.get("location") or "").strip(), json.dumps(idents), json.dumps(prod["keywords"]),
+                            (name, prod["category"], prod["vendor"], model, qty, _text(b, "version"),
+                             _text(b, "version_update"), _text(b, "build"),
+                             _text(b, "location"), json.dumps(idents), json.dumps(prod["keywords"]),
                              prod["key"], now, now)).lastrowid
         return {"ok": True, "id": aid, "identifiers": idents}
 
     @app.post("/api/products")
     async def api_product_create(request: Request):
-        b = await request.json()
-        label = (b.get("label") or "").strip()
+        b = await _json(request)
+        label = _text(b, "label")
         if not label:
             return JSONResponse({"error": "Give the product a name"}, status_code=400)
         try:
-            idents = [str(cpe.Identity.parse(i)).split("@")[0] for i in b.get("identifiers", []) if i.strip()]
+            idents = [str(cpe.Identity.parse(i)).split("@")[0] for i in _texts(b, "identifiers")]
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
-        kws = [k.strip() for k in b.get("keywords", []) if k.strip()]
+        kws = _texts(b, "keywords")
         if not idents and not kws:
             return JSONResponse({"error": "Add at least one identifier or keyword"}, status_code=400)
         # "Matches model text": plain words separated by |, never a user regex (ReDoS).
-        match = "|".join(re.escape(m.strip().lower()) for m in (b.get("match") or "").split("|") if m.strip())[:300]
+        match = "|".join(re.escape(m.strip().lower()) for m in _text(b, "match").split("|") if m.strip())[:300]
         key = catalog.slug(label)
         with database.connect() as c:
             if c.execute("SELECT 1 FROM products WHERE key=?", (key,)).fetchone() or catalog.find(database, key):
                 return JSONResponse({"error": "A product with that name already exists"}, status_code=400)
             c.execute("""INSERT INTO products (key, label, category, vendor, match, identifiers, keywords, version_hint,
                          created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                      (key, label, b.get("category") or "Other", (b.get("vendor") or "").strip(), match,
-                       json.dumps(idents), json.dumps(kws), (b.get("version_hint") or "").strip(),
+                      (key, label, _text(b, "category") or "Other", _text(b, "vendor"), match,
+                       json.dumps(idents), json.dumps(kws), _text(b, "version_hint"),
                        request.state.user, dbm.now()))
         return {"ok": True, "key": key}
 
@@ -491,8 +541,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.post("/api/feeds")
     async def api_feed_create(request: Request):
         from .sources import advisories as adv
-        b = await request.json()
-        url = (b.get("url") or "").strip()[:1000]
+        b = await _json(request)
+        url = _text(b, "url")[:1000]
         if not url.startswith("https://"):
             return JSONResponse({"error": "Feed URL must start with https://"}, status_code=400)
         try:
@@ -505,11 +555,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             return JSONResponse({"error": "Could not connect to that address"}, status_code=400)
         except Exception:  # noqa: BLE001 - parse errors etc.; details are not echoed back
             return JSONResponse({"error": "That address did not return a valid RSS or Atom feed"}, status_code=400)
-        name = (b.get("name") or "").strip()[:80] or (urlsplit(url).hostname or "feed")
+        name = _text(b, "name")[:80] or (urlsplit(url).hostname or "feed")
         try:
             with database.connect() as c:
                 c.execute("INSERT INTO feeds (name, url, vendor, created_by, created_at) VALUES (?,?,?,?,?)",
-                          (name, url, (b.get("vendor") or "").strip().lower(), request.state.user, dbm.now()))
+                          (name, url, _text(b, "vendor").lower(), request.state.user, dbm.now()))
         except Exception:  # noqa: BLE001
             return JSONResponse({"error": "That feed is already added"}, status_code=400)
         return {"ok": True, "items": len(items), "sample": [i["title"] for i in items[:3]]}

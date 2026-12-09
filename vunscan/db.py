@@ -140,6 +140,10 @@ CREATE TABLE IF NOT EXISTS advisories (
     UNIQUE (feed_id, guid)
 );
 CREATE INDEX IF NOT EXISTS idx_findings_status ON findings(status);
+CREATE INDEX IF NOT EXISTS idx_findings_cve ON findings(cve_id);
+CREATE INDEX IF NOT EXISTS idx_history_finding ON history(finding_id);
+-- CVEs newly added to CISA KEV that nobody has been emailed about yet (survives a scan that fails later)
+CREATE TABLE IF NOT EXISTS kev_pending (cve_id TEXT PRIMARY KEY);
 CREATE INDEX IF NOT EXISTS idx_cve_products_cve ON cve_products(cve_id);
 """
 

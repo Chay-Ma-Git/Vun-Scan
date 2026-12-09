@@ -9,7 +9,7 @@
 </div>
 <section class="card">
   <form class="filters" method="get" id="filter-form">
-    <div class="seg" role="tablist">
+    <div class="seg" aria-label="Show">
       {% for k, label in [('open','Open'),('new','New'),('handled','Handled'),('resolved','Resolved'),('all','All')] %}
         <a href="?{{ qs(params, status=k) }}" aria-current="{{ 'true' if st == k else 'false' }}">{{ label }}</a>
       {% endfor %}
@@ -21,14 +21,14 @@
     <select name="asset" aria-label="Asset"><option value="">All assets</option>{% for a in assets %}<option value="{{ a.id }}" {% if params.get('asset')|string == a.id|string %}selected{% endif %}>{{ a.name }}</option>{% endfor %}</select>
     <label class="chk"><input type="checkbox" name="kev" value="1" {% if params.get('kev') %}checked{% endif %}>Exploited only</label>
     <label class="chk"><input type="checkbox" name="overdue" value="1" {% if params.get('overdue') %}checked{% endif %}>Overdue</label>
-    <span class="muted small push">{{ rows|length }} result{{ '' if rows|length == 1 else 's' }}</span>
+    <span class="muted small push">{% if total > rows|length %}Showing the first {{ "{:,}".format(rows|length) }} of {{ "{:,}".format(total) }}: narrow the filters, or Export CSV for all{% else %}{{ total }} result{{ '' if total == 1 else 's' }}{% endif %}</span>
   </form>
   {% if rows %}
   <div class="table-wrap scroll">
   <table class="data" id="findings-table">
     <thead><tr>
       <th class="check"><input type="checkbox" id="sel-all" aria-label="Select all"></th>
-      <th>Severity</th><th>CVE</th><th>Asset group</th><th class="p2">Running → fixed in</th><th>Status</th><th class="p2">Due</th>
+      <th>Severity</th><th>CVE</th><th>Asset Group</th><th class="p2">Running → Fixed In</th><th>Status</th><th class="p2">Due</th>
     </tr></thead>
     <tbody>
     {% for f in rows %}

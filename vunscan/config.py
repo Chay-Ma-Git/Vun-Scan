@@ -54,7 +54,7 @@ def load(path: str | os.PathLike | None = None) -> Config:
     cfg = Config()
     if not path.exists():
         return cfg
-    raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))   # utf-8-sig: PowerShell 5.1 writes a BOM
     app = raw.get("app", {})
     scan = raw.get("scan", {})
     mail = raw.get("email", {})
@@ -86,7 +86,8 @@ def load(path: str | os.PathLike | None = None) -> Config:
     cfg.smtp_user = mail.get("username", "")
     cfg.smtp_password = mail.get("password", "") or os.environ.get("VUNSCAN_SMTP_PASSWORD", "")
     cfg.mail_from = mail.get("from", cfg.mail_from)
-    cfg.mail_to = mail.get("to", [])
+    to = mail.get("to", [])
+    cfg.mail_to = [to] if isinstance(to, str) else list(to)   # a single address written as a string
     cfg.send_when = mail.get("send_when", "new")
     cfg.min_severity = mail.get("min_severity", "LOW").upper()
     return cfg

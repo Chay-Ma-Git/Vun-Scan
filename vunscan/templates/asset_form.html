@@ -42,7 +42,7 @@
     <p>Product identifiers use NVD's CPE naming (<span class="mono">type:vendor:product</span>). Software rows inherit the version above unless you set one. Add the <strong>hardware</strong> row when you can: many Cisco CVEs only apply to some models, and the hardware row lets the scanner rule those out.</p>
     <div id="idents"></div>
     <div class="actions mt-1">
-      <button type="button" class="btn sm" id="add-ident">{{ icon('plus') }}Add identifier</button>
+      <button type="button" class="btn sm" id="add-ident">{{ icon('plus') }}Add Identifier</button>
       <div class="cpe-find"><input id="cpe-q" class="sm" placeholder="Find a CPE in NVD, e.g. powerstore"><button type="button" class="btn sm" id="cpe-go">{{ icon('search') }}Find</button></div>
     </div>
     <div id="cpe-results"></div>
@@ -50,7 +50,7 @@
     <div class="field mt-5"><label for="keywords">Keyword watch (optional)</label><input id="keywords" name="keywords" value="{{ kws|join(', ') }}" placeholder="Nasuni, PowerStore"><div class="hint">Catches brand-new CVEs NVD has not analysed yet (no version data). Comma-separated. They show as "Keyword watch" for you to judge.</div></div>
     <label class="chk"><input type="checkbox" name="active" value="1" {% if not a or a.active is not defined or a.active %}checked{% endif %}>Include in scans</label>
   </div>
-  <div class="form-section actions end"><a class="btn ghost" href="/assets">Cancel</a><button class="btn primary">Save asset group</button></div>
+  <div class="form-section actions end"><a class="btn ghost" href="/assets">Cancel</a><button class="btn primary">Save Asset Group</button></div>
 </form>
 <script type="application/json" id="presets-data">{{ presets_map|tojson }}</script>
 {% endblock %}

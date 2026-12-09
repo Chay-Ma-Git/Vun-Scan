@@ -6,8 +6,8 @@
   // durations on scan page
   $$('.dur').forEach(el => {
     if (!el.dataset.b) { el.textContent = '…'; return; }
-    const s = (new Date(el.dataset.b) - new Date(el.dataset.a)) / 1000;
-    el.textContent = s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
+    const s = Math.round((new Date(el.dataset.b) - new Date(el.dataset.a)) / 1000);   // round first: never "1 min 60 s"
+    el.textContent = s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
   });
 
   // filters auto-submit
@@ -19,14 +19,25 @@
   const old = location.hash.match(/^#f(\d+)$/);
   if (old) location.replace(`/findings/${old[1]}`);
 
-  async function postStatus(payload) {
-    const r = await fetch('/api/findings/status', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
-    });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.error || 'Could not save');
+  // JSON request that always ends in a readable message (also for a plain-text 403, or the server being down).
+  async function api(url, body, method = 'POST') {
+    let r;
+    try {
+      r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+    } catch (e) { throw new Error('Could not reach VunScan. Check your connection and try again.'); }
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname); throw new Error('Signed out'); }
+    if (!r.ok) throw new Error(j.error || j.detail || `Request failed (${r.status})`);
     return j;
   }
+  // Disable a button while its request runs, so a double click cannot submit twice.
+  async function busy(btn, fn) {
+    if (btn && btn.disabled) return;
+    if (btn) btn.disabled = true;
+    try { return await fn(); } finally { if (btn) btn.disabled = false; }
+  }
+  const postStatus = payload => api('/api/findings/status', payload);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   (function wireStatusForm() {
     const f = $('#status-form');
@@ -37,22 +48,25 @@
     const sync = () => { until.hidden = f.status.value !== 'risk_accepted'; };
     $$('input[name=status]', f).forEach(i => i.addEventListener('change', sync));
     sync();
-    if (!f.accepted_until.value) {
+    if (!f.accepted_until.value || f.accepted_until.value <= new Date().toISOString().slice(0, 10)) {   // empty, or left over from an expired acceptance
       const d = new Date(); d.setDate(d.getDate() + 90); f.accepted_until.value = d.toISOString().slice(0, 10);
     }
     f.addEventListener('submit', async e => {
       e.preventDefault();
       const err = $('#status-error', f);
       err.hidden = true;
-      const ids = [f.dataset.id];
       const all = f.apply_all;
-      if (all && all.checked) ids.push(...all.value.split(','));
-      try {
-        await postStatus({ ids, status: f.status.value, note: f.note.value, accepted_until: f.accepted_until.value,
-                           owner: f.owner.value, ticket: f.ticket.value });
-        sessionStorage.setItem('vunscan-saved', f.dataset.id);
-        location.reload();
-      } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+      const base = { status: f.status.value, note: f.note.value };
+      if (f.status.value === 'risk_accepted') base.accepted_until = f.accepted_until.value;
+      await busy($('button[type=submit], button:not([type])', f), async () => {
+        try {
+          // Owner and ticket belong to this finding only; the other asset groups keep theirs.
+          await postStatus({ ...base, ids: [f.dataset.id], owner: f.owner.value, ticket: f.ticket.value });
+          if (all && all.checked) await postStatus({ ...base, ids: all.value.split(',') });
+          sessionStorage.setItem('vunscan-saved', f.dataset.id);
+          location.reload();
+        } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+      });
     });
   })();
 
@@ -83,7 +97,9 @@
         payload.accepted_until = prompt('Accept until (YYYY-MM-DD, max 1 year):', d.toISOString().slice(0, 10));
         if (!payload.accepted_until) return;
       }
-      try { await postStatus(payload); location.reload(); } catch (ex) { alert(ex.message); }
+      await busy($('#bulk-go'), async () => {
+        try { await postStatus(payload); location.reload(); } catch (ex) { alert(ex.message); }
+      });
     });
   }
 
@@ -94,7 +110,6 @@
   if (af) {
     const box = $('#idents'), hidden = $('#identifiers');
     const parts = { o: 'OS / firmware', a: 'Application', h: 'Hardware' };
-    const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     function addRow(val = '') {
       const [main, upd = ''] = val.split('#');
       const [key, ver = ''] = main.split('@');
@@ -151,9 +166,9 @@
       const out = $('#cpe-results');
       if (!q) return;
       out.innerHTML = '<p class="muted small">Searching NVD…</p>';
-      const r = await fetch(`/api/cpe-search?q=${encodeURIComponent(q)}`);
-      const j = await r.json();
-      if (!r.ok) { out.innerHTML = `<div class="banner err">${esc(j.error)}</div>`; return; }
+      let j;
+      try { j = await api(`/api/cpe-search?q=${encodeURIComponent(q)}`, null, 'GET'); }
+      catch (ex) { out.innerHTML = `<div class="banner err">${esc(ex.message)}</div>`; return; }
       if (!j.results.length) { out.innerHTML = '<p class="muted small">No matches in the NVD dictionary.</p>'; return; }
       out.innerHTML = '<div class="cpe-results">' + j.results.map(x =>
         `<button type="button" data-k="${esc(x.key)}"><span class="mono">${esc(x.key)}</span><div class="small muted">${esc(x.title)}</div></button>`).join('') + '</div>';
@@ -166,14 +181,7 @@
   // ---------- Add sheet (asset / product type / feed) ----------
   const sheet = $('#add-sheet');
   if (sheet) {
-    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const msg = (form, text, ok) => { const m = $('[data-msg]', form); m.className = ok ? 'ok-msg' : 'err-msg'; m.textContent = text || ''; };
-    async function api(url, body, method = 'POST') {
-      const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || `Request failed (${r.status})`);
-      return j;
-    }
     function tab(name) {
       $$('[data-tab]', sheet).forEach(b => b.setAttribute('aria-selected', b.dataset.tab === name));
       $$('.tab-pane', sheet).forEach(p => (p.hidden = p.dataset.pane !== name));
@@ -189,13 +197,13 @@
     async function open(which = 'asset') {
       if (!sheet.open) sheet.showModal();
       tab(which);
-      const j = await fetch('/api/catalog').then(r => r.json());
-      catalog = j.products;
+      try { catalog = (await api('/api/catalog', null, 'GET')).products; }
+      catch (ex) { list.innerHTML = `<div class="empty compact">${esc(ex.message)}</div>`; return; }
       renderProducts();
     }
-    $$('[data-open-add]').forEach(b => b.addEventListener('click', () => open(b.dataset.openAdd || 'asset')));
+    $$('[data-open-add]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); open(b.dataset.openAdd || 'asset'); }));
     document.addEventListener('keydown', e => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); sheet.open ? sheet.close() : open(); }
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); sheet.open ? sheet.close() : open(); }
     });
 
     // asset: pick product
@@ -205,11 +213,13 @@
       const t = q.value.trim().toLowerCase();
       const rows = catalog.filter(p => !t || (p.label + ' ' + p.vendor + ' ' + p.category + ' ' + p.identifiers.join(' ')).toLowerCase().includes(t));
       cursor = Math.min(cursor, Math.max(rows.length - 1, 0));
-      list.innerHTML = rows.map((p, i) => `<button type="button" role="option" data-key="${esc(p.key)}" class="${i === cursor ? 'active' : ''}">
+      list.innerHTML = rows.map((p, i) => `<button type="button" role="option" id="prod-opt-${i}" aria-selected="${i === cursor}" data-key="${esc(p.key)}" class="${i === cursor ? 'active' : ''}">
           <div><div class="t">${esc(p.label)}${p.builtin ? '' : ' <span class="badge accent">custom</span>'}</div>
           <div class="s">${esc(p.category)} · ${esc(p.identifiers.map(x => x.split('@')[0]).join('  ') || 'keywords: ' + p.keywords.join(', '))}</div></div>
           <span class="chev">›</span></button>`).join('') || '<div class="empty compact">No match. <a href="#" data-goto2>Create a product type</a></div>';
       $$('button', list).forEach(b => b.addEventListener('click', () => pick(b.dataset.key)));
+      if (rows.length) q.setAttribute('aria-activedescendant', `prod-opt-${cursor}`); else q.removeAttribute('aria-activedescendant');
+      const active = $('.active', list); if (active) active.scrollIntoView({ block: 'nearest' });
       const g = $('[data-goto2]', list); if (g) g.onclick = e => { e.preventDefault(); $('#np-label').value = q.value; $('#np-q').value = q.value; tab('product'); };
     }
     q.addEventListener('input', () => { cursor = 0; renderProducts(); });
@@ -233,12 +243,13 @@
     $('#add-asset').addEventListener('submit', async e => {
       e.preventDefault();
       const f = e.target;
-      try {
+      await busy($('#qa-save'), async () => { try {
         await api('/api/assets/quick', { product: picked.key, name: f.name.value, model: f.model.value, version: f.version.value,
           version_update: f.version_update.value, quantity: f.quantity.value, build: f.build.value, location: f.location.value });
         msg(f, 'Added. It will be checked on the next scan.', true);
+        $('#qa-save').hidden = true;   // stays done until the page reloads
         setTimeout(() => location.reload(), 700);
-      } catch (ex) { msg(f, ex.message); }
+      } catch (ex) { msg(f, ex.message); } });
     });
 
     // product type
@@ -256,9 +267,7 @@
       if (!term) return;
       box.hidden = false; box.innerHTML = '<div class="empty compact">Searching NVD…</div>';
       try {
-        const r = await fetch(`/api/cpe-search?q=${encodeURIComponent(term)}`);
-        const j = await r.json();
-        if (!r.ok) throw new Error(j.error);
+        const j = await api(`/api/cpe-search?q=${encodeURIComponent(term)}`, null, 'GET');
         box.innerHTML = j.results.map(x => `<button type="button" data-k="${esc(x.key)}"><div><div class="t">${esc(x.title)}</div><div class="s">${esc(x.key)}</div></div><span class="chev">＋</span></button>`).join('')
           || '<div class="empty compact">Nothing in NVD under that name — try fewer words, or use keywords.</div>';
         $$('[data-k]', box).forEach(b => b.onclick = () => { chosen.add(b.dataset.k); chips(); b.classList.add('active'); });
@@ -269,14 +278,14 @@
     $('#add-product').addEventListener('submit', async e => {
       e.preventDefault();
       const f = e.target;
-      try {
+      await busy($('button.primary', f), async () => { try {
         const j = await api('/api/products', { label: $('#np-label').value, category: $('#np-cat').value, identifiers: [...chosen],
           keywords: $('#np-kw').value.split(','), match: $('#np-match').value, version_hint: $('#np-hint').value,
           vendor: ([...chosen][0] || '').split(':')[1] || '' });
-        const r = await fetch('/api/catalog').then(r => r.json()); catalog = r.products;
+        catalog = (await api('/api/catalog', null, 'GET')).products;
         chosen.clear(); chips(); f.reset();
         tab('asset'); pick(j.key);
-      } catch (ex) { msg(f, ex.message); }
+      } catch (ex) { msg(f, ex.message); } });
     });
 
     // feed
@@ -286,14 +295,15 @@
     }));
     $('#add-feed').addEventListener('submit', async e => {
       e.preventDefault();
-      const f = e.target, btn = $('button.primary', f);
-      btn.disabled = true; msg(f, 'Testing feed…', true);
-      try {
-        const j = await api('/api/feeds', { name: $('#nf-name').value, url: $('#nf-url').value, vendor: $('#nf-vendor').value });
-        msg(f, `Added — ${j.items} items readable. Latest: ${j.sample[0] || '—'}`, true);
-        setTimeout(() => location.reload(), 1200);
-      } catch (ex) { msg(f, ex.message); }
-      btn.disabled = false;
+      const f = e.target;
+      await busy($('button.primary', f), async () => {
+        msg(f, 'Testing feed…', true);
+        try {
+          const j = await api('/api/feeds', { name: $('#nf-name').value, url: $('#nf-url').value, vendor: $('#nf-vendor').value });
+          msg(f, `Added — ${j.items} items readable. Latest: ${j.sample[0] || '—'}`, true);
+          setTimeout(() => location.reload(), 1200);
+        } catch (ex) { msg(f, ex.message); }
+      });
     });
   }
 
@@ -302,16 +312,18 @@
     e.stopPropagation();
     const { action, url } = b.dataset;
     if (action === 'delete' && !confirm('Delete this? Its history goes with it.')) return;
-    const r = await fetch(url, { method: action === 'delete' ? 'DELETE' : 'POST' });
-    if (r.ok) location.reload(); else alert((await r.json()).error || 'Failed');
+    await busy(b, async () => {
+      try { await api(url, null, action === 'delete' ? 'DELETE' : 'POST'); location.reload(); } catch (ex) { alert(ex.message); }
+    });
   }));
 
   // ---------- scan polling ----------
   window.pollScan = function () {
     const t = setInterval(async () => {
-      const r = await fetch('/api/scan-status');
-      const j = await r.json();
-      if (!j.running) { clearInterval(t); location.reload(); }
+      try {
+        const j = await api('/api/scan-status', null, 'GET');
+        if (!j.running) { clearInterval(t); location.reload(); }
+      } catch (e) { /* a missed poll is retried on the next tick */ }
     }, 4000);
   };
   if ($('[data-poll-scan]')) pollScan();
@@ -320,21 +332,18 @@
   $$('[data-flex]').forEach(el => { el.style.flex = el.dataset.flex; });
   $$('[data-h]').forEach(el => { el.style.height = el.dataset.h + '%'; });
 
-  // ---------- appearance: Auto / Light / Dark ----------
   const root = document.documentElement;
-  const themeBtns = $$('[data-theme-set]');
-  function applyTheme(t) {
-    if (t === 'light' || t === 'dark') root.setAttribute('data-theme', t); else root.removeAttribute('data-theme');
-    themeBtns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.themeSet === (t || 'auto'))));
+
+  // ---------- shortcut hints: written for Windows in the markup, shown with Mac symbols on a Mac ----------
+  if (/Mac|iPhone|iPad/.test(navigator.platform)) {
+    $$('[data-shortcut]').forEach(el => {
+      if (el.title) el.title = el.title.replace('Ctrl+Alt+S', '⌃⌘S');
+      else el.textContent = el.textContent.replace('Ctrl K', '⌘K');
+    });
   }
-  let saved = null;
-  try { saved = localStorage.getItem('vunscan-theme'); } catch (e) { /* ignore */ }
-  applyTheme(saved);
-  themeBtns.forEach(b => b.addEventListener('click', () => {
-    const t = b.dataset.themeSet;
-    try { t === 'auto' ? localStorage.removeItem('vunscan-theme') : localStorage.setItem('vunscan-theme', t); } catch (e) { /* ignore */ }
-    applyTheme(t);
-  }));
+
+  // ---------- /assets?import=1 (from the Overview's first-run steps) opens the import dialog ----------
+  if (new URLSearchParams(location.search).has('import')) { const d = document.getElementById('import'); if (d) d.showModal(); }
 
   // ---------- show / hide the sidebar (HIG: people can hide it to give content the room); remembered ----------
   function setSidebar(hidden, fromKey) {
@@ -352,8 +361,10 @@
     b.setAttribute('aria-expanded', String(!root.hasAttribute('data-sidebar')));
     b.addEventListener('click', () => setSidebar(!root.hasAttribute('data-sidebar')));
   });
+  const typing = el => el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
   document.addEventListener('keydown', e => {   // Ctrl+Cmd+S on a Mac (the standard shortcut), Ctrl+Alt+S elsewhere
-    if (e.key.toLowerCase() === 's' && e.ctrlKey && (e.metaKey || e.altKey) && !e.shiftKey) {
+    // Not while typing: on AltGr keyboards Ctrl+Alt+S is a character (e.g. "ś" on Polish layouts).
+    if (e.key.toLowerCase() === 's' && e.ctrlKey && (e.metaKey || e.altKey) && !e.shiftKey && !typing(e.target)) {
       e.preventDefault(); setSidebar(!root.hasAttribute('data-sidebar'), true);
     }
   });
@@ -379,7 +390,12 @@
     if (t.closest('[data-close-dialog]')) return t.closest('dialog').close();
     if (t.closest('[data-stop]')) return;
     const tog = t.closest('[data-toggle-next]');
-    if (tog) { tog.nextElementSibling.hidden = !tog.nextElementSibling.hidden; return; }
+    if (tog) {
+      const next = tog.nextElementSibling;
+      next.hidden = !next.hidden;
+      $$('[aria-expanded]', tog).forEach(b => b.setAttribute('aria-expanded', String(!next.hidden)));
+      return;
+    }
     const row = t.closest('[data-href]');
     if (row && !t.closest('a, button, input, select')) location.href = row.dataset.href;
   });

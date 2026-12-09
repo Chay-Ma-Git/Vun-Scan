@@ -21,7 +21,7 @@
 <div class="banner err" role="alert">{{ icon('alert') }}<div><strong>Nothing was imported.</strong> {{ error }}</div></div>
 <section class="card"><div class="card-body vstack">
   <h2>Try again</h2>
-  {{ upload_again('Upload and check') }}
+  {{ upload_again('Upload and Check') }}
   <p class="small mb-0">Not sure about the layout? <a href="/assets/template.xlsx">Download the Excel template</a>: it has the right columns, a drop-down for category, and a sheet that explains each column.</p>
 </div></section>
 {% else %}
@@ -45,7 +45,7 @@
   <div class="card-head"><h2>Row by row</h2><span class="small">Row numbers are the ones your spreadsheet shows.</span></div>
   <div class="table-wrap scroll">
   <table class="data import-rows">
-    <thead><tr><th class="num">Row</th><th>Asset group</th><th>Version</th><th class="num">Qty</th><th>Result</th></tr></thead>
+    <thead><tr><th class="num">Row</th><th>Asset Group</th><th>Version</th><th class="num">Qty</th><th>Result</th></tr></thead>
     <tbody>
     {% for r in plan.rows %}
       <tr class="{{ 'row-error' if r.action == 'error' }}">
@@ -55,7 +55,7 @@
         <td class="num mono">{{ r.values.quantity }}</td>
         <td class="result">
           {% if r.action == 'add' %}<span class="badge good">New</span>
-          {% elif r.action == 'update' %}<span class="badge accent">Update</span> <a class="small" href="/assets/{{ r.target }}">current group</a>
+          {% elif r.action == 'update' %}<span class="badge accent">Update</span> <a class="small" href="/assets/{{ r.target }}/edit">current group</a>
           {% elif r.action == 'merge' %}<span class="badge">Merged</span> <span class="small">into row {{ r.target }}</span>
           {% elif r.action == 'error' %}<span class="badge bad">Fix needed</span>
           {% else %}<span class="badge">Skipped</span>{% endif %}
@@ -73,14 +73,14 @@
   {% if n_add or n_upd %}
   <form method="post" action="/assets/import/confirm" class="hstack wrap">
     <input type="hidden" name="token" value="{{ token }}">
-    <button class="btn primary">{{ icon('check') }}{% if n_add %}Add {{ n_add }}{% endif %}{% if n_add and n_upd %} and {% endif %}{% if n_upd %}{{ 'update' if n_add else 'Update' }} {{ n_upd }}{% endif %} asset group{{ 's' if (n_add + n_upd) != 1 }}</button>
+    <button class="btn primary">{{ icon('check') }}{% if n_add %}Add {{ n_add }}{% endif %}{% if n_add and n_upd %} and {% endif %}{% if n_upd %}Update {{ n_upd }}{% endif %} Asset Group{{ 's' if (n_add + n_upd) != 1 }}</button>
     <a class="btn ghost" href="/assets">Cancel</a>
   </form>
   {% if n_err %}<p class="small mb-0">The {{ n_err }} row{{ 's' if n_err != 1 }} marked <strong>Fix needed</strong> {{ 'are' if n_err != 1 else 'is' }} left out. You can import the rest now and those later, or fix the file and upload it again:</p>{% endif %}
   {% else %}
   <p class="mb-0"><strong>There is nothing to import yet.</strong> Fix the rows marked <strong>Fix needed</strong> in your file and upload it again.</p>
   {% endif %}
-  {% if n_err or not (n_add or n_upd) %}{{ upload_again('Upload the fixed file') }}{% endif %}
+  {% if n_err or not (n_add or n_upd) %}{{ upload_again('Upload Fixed File') }}{% endif %}
 </div></section>
 {% endif %}
 {% endblock %}
