@@ -34,7 +34,7 @@ Every visual decision in VunScan, the guideline it comes from, and how conflicts
 | 16 | Spacing on a 4 px grid (`--sp-1`…`--sp-9`); radii 5 / 8 / 12 / 16 px | HIG Layout | |
 | 17 | Hit targets: buttons and fields at least 28 px on desktop, 44 px on phones, sidebar links included; checkboxes 22 px on phones | HIG Layout / Accessibility (44 × 44 pt touch, 28 × 28 pt macOS) | |
 | 18 | Focus is always visible: a 3 px accent ring, and fields get an accent edge | HIG Accessibility, WCAG 2.4.7 | |
-| 19 | Reduce motion turns off transitions and animations | HIG Accessibility (Reduce Motion) | |
+| 19 | Motion is minimal: 100 ms colour changes on hover, sheets and the bulk bar fade in over 150 ms with a 4 px rise, no page transitions and no button bounce. Reduce Motion removes the rise and leaves only the fade | HIG Motion ("brief", "don't make people wait"), HIG Accessibility (Reduce Motion) | Kept short at the user's request: fast and easy to look at |
 | 20 | No decoration without meaning: no glow on buttons or dots, no lifting tiles | HIG (clarity, deference) | Removed in this pass. |
 | 21 | Tables drop secondary columns as the window narrows (`.p1`/`.p2`/`.p3`); on phones they become list rows | HIG Layout (adapt to size) | The full record is always on the detail page. |
 

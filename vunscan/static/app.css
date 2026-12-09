@@ -146,8 +146,8 @@
      and colours animate (cheap, no layout); nothing runs longer than --dur. --rise/--shrink are the
      distances things travel; Reduce Motion sets them to 0 so the same transitions become plain dissolves. */
   --ease:cubic-bezier(.32,.72,0,1); --ease-exit:cubic-bezier(.4,0,1,1);
-  --dur-fast:.15s; --dur:.3s;
-  --rise:12px; --shrink:.97;
+  --dur-fast:.1s; --dur:.15s;   /* kept short on purpose: things should appear, not perform */
+  --rise:4px; --shrink:1;
   --z-sticky:1; --z-hud:30;
 }
 :root[data-theme=light]{color-scheme:light}
@@ -197,14 +197,6 @@ kbd{font:500 var(--fs-caption2) var(--mono);padding:1px 6px;border-radius:var(--
 /* =========================================================================================
    3. COMPONENTS
    ========================================================================================= */
-
-/* ---------- page changes: a short crossfade between pages (cross-document View Transitions;
-   browsers without it just navigate). The sidebar is its own layer so it does not flash. ---------- */
-@view-transition{navigation:auto}
-::view-transition-old(root),::view-transition-new(root){animation-duration:var(--dur-fast)}
-.side{view-transition-name:sidebar}
-::view-transition-group(sidebar){animation-duration:0s}
-::view-transition-old(sidebar),::view-transition-new(sidebar){animation-duration:var(--dur-fast)}
 
 /* ---------- window shell: translucent sidebar + content ---------- */
 .shell{display:grid;grid-template-columns:var(--sidebar-w) minmax(0,1fr);min-height:100vh}
@@ -276,9 +268,8 @@ main{min-width:0;padding:var(--sp-6) var(--sp-8) 80px;max-width:var(--content-ma
 /* ---------- buttons ---------- */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:var(--control-h);padding:0 14px;border-radius:var(--r-sm);border:0;
   background:var(--fill-3);color:var(--label);font:500 var(--fs-subhead) var(--font);letter-spacing:-.01em;cursor:pointer;white-space:nowrap;
-  transition:background var(--dur-fast),filter var(--dur-fast),transform var(--dur-fast) var(--ease)}
+  transition:background var(--dur-fast),filter var(--dur-fast)}
 .btn:hover{background:var(--fill-2);opacity:1}
-.btn:active{transform:scale(.97)}
 .btn svg{width:16px;height:16px;flex:none}
 .btn.primary{background:var(--accent-fill);color:var(--on-color);box-shadow:inset 0 0 0 .5px var(--on-fill-rim),var(--shadow-1)}
 .btn.primary:hover{background:var(--accent-fill);filter:brightness(.92)}   /* darken on hover: brightening would drop white text below 4.5:1 */
@@ -631,7 +622,6 @@ details summary{cursor:pointer;font-weight:500}
 /* Reduce Motion (HIG): nothing travels, scales or spins; changes dissolve instead, so state changes stay readable */
 @media (prefers-reduced-motion:reduce){
   :root{--rise:0px;--shrink:1}
-  .btn:active{transform:none}
   .spin{animation:pulse 1.2s ease-in-out infinite alternate}
 }
 @keyframes pulse{to{opacity:.35}}

@@ -344,8 +344,7 @@
       titleTruncated();
     };
     try { if (hidden) localStorage.setItem('vunscan-sidebar', 'hidden'); else localStorage.setItem('vunscan-sidebar', 'shown'); } catch (e) { /* ignore */ }
-    // a quick crossfade instead of a jump (a dissolve, so it also suits Reduce Motion)
-    if (document.startViewTransition) document.startViewTransition(swap); else swap();
+    swap();
     const target = hidden ? $('.side-show') : $('.side-toggle');
     if (target && (fromKey || document.activeElement?.matches('[data-toggle-sidebar]'))) setTimeout(() => target.focus(), 0);
   }
