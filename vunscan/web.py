@@ -30,6 +30,42 @@ from .statuses import CATEGORIES, HANDLED, OPEN, SEV_RANK, SEVERITIES, STATUSES
 
 HERE = Path(__file__).parent
 COOKIE = "vunscan_user"
+SESSION_SECONDS = 7 * 24 * 3600      # a sign-in lasts 7 days, enforced on the server (not just the cookie's max-age)
+LOGIN_WINDOW = 15 * 60               # wrong passwords are counted over 15 minutes...
+LOGIN_MAX_PER_CLIENT = 5             # ...5 per client address...
+LOGIN_MAX_TOTAL = 30                 # ...and 30 from everywhere together (a shared password is one secret)
+
+
+class LoginThrottle:
+    """Slows down password guessing. In memory: a restart clears it, which is fine for a web task
+    that restarts rarely; what matters is that guessing is limited to a few tries per quarter hour."""
+
+    def __init__(self, now=time.monotonic):
+        self.now = now
+        self.fails: dict[str, list[float]] = {}
+
+    def _recent(self, key: str) -> list[float]:
+        cutoff = self.now() - LOGIN_WINDOW
+        self.fails[key] = [t for t in self.fails.get(key, []) if t > cutoff]
+        return self.fails[key]
+
+    def wait(self, client: str) -> int:
+        """Seconds until this client may try again (0 = now). When many addresses are guessing at once
+        (the total limit), only addresses that have failed themselves are held back, so nobody can lock
+        the whole team out just by failing on purpose."""
+        mine, everyone = self._recent(client), self._recent("*")
+        if len(mine) >= LOGIN_MAX_PER_CLIENT:
+            return int(mine[0] + LOGIN_WINDOW - self.now()) + 1
+        if mine and len(everyone) >= LOGIN_MAX_TOTAL:
+            return int(everyone[0] + LOGIN_WINDOW - self.now()) + 1
+        return 0
+
+    def failed(self, client: str) -> None:
+        for key in (client, "*"):
+            self._recent(key).append(self.now())
+
+    def succeeded(self, client: str) -> None:
+        self.fails.pop(client, None)
 
 
 
@@ -60,7 +96,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     if cfg.secret_key in WEAK_SECRETS or len(cfg.secret_key) < 32:
         raise SystemExit("config.toml: [app] secret_key must be a random string of 32+ characters "
                          "(the Windows installer generates one).")
-    if not cfg.password and not cfg.open_access:
+    header_mode = bool(cfg.trusted_user_header)
+    if header_mode and cfg.host not in ("127.0.0.1", "::1", "localhost"):
+        # Anyone who could reach the app directly could type any name into that header.
+        raise SystemExit(f"config.toml: trusted_user_header is set, so [app] host must be \"127.0.0.1\" (now \"{cfg.host}\"): "
+                         "only IIS on this server may talk to VunScan, or anyone could claim any name.")
+    if not cfg.password and not cfg.open_access and not header_mode:
         raise SystemExit("config.toml: set [app] password (shared UI password), or set open_access = true "
                          "if the server is protected some other way (e.g. IIS Windows Authentication).")
     database = dbm.Database(cfg.db_path)
@@ -82,18 +123,34 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     state = {"scan_thread": None}
 
     # ---------- auth: optional shared password, always a name for the audit trail ----------
-    def sign(name: str) -> str:
-        # The password is part of the key, so changing it signs everyone out.
+    def sign(name: str, issued: int | None = None) -> str:
+        # The password is part of the key, so changing it signs everyone out. The issue time is signed
+        # too, so a copied cookie stops working after SESSION_SECONDS whatever the browser does.
+        issued = int(time.time()) if issued is None else issued
         key = hashlib.sha256(f"{cfg.secret_key}\0{cfg.password}".encode()).digest()
-        sig = hmac.new(key, name.encode(), hashlib.sha256).hexdigest()
-        return f"{name}|{sig}"
+        sig = hmac.new(key, f"{name}|{issued}".encode(), hashlib.sha256).hexdigest()
+        return f"{name}|{issued}|{sig}"
 
     def current_user(request: Request) -> str | None:
         raw = request.cookies.get(COOKIE, "")
-        name, _, sig = raw.rpartition("|")
-        if name and hmac.compare_digest(sign(name).encode(), raw.encode()):   # bytes: str compare rejects non-ASCII
-            return name
-        return None
+        parts = raw.rsplit("|", 2)
+        if len(parts) != 3 or not parts[0] or not parts[1].isdigit():
+            return None
+        name, issued = parts[0], int(parts[1])
+        if not hmac.compare_digest(sign(name, issued).encode(), raw.encode()):   # bytes: str compare rejects non-ASCII
+            return None
+        age = time.time() - issued
+        return name if -300 < age < SESSION_SECONDS else None   # 5 min of clock skew allowed
+
+    throttle = LoginThrottle()
+
+    def windows_user(request: Request) -> str | None:
+        """The Windows account IIS signed in (e.g. CORP\\jdoe). Trusted only because the app then listens on
+        127.0.0.1, so every request comes through IIS, which overwrites whatever the browser sent."""
+        v = (request.headers.get(cfg.trusted_user_header) or "").strip()
+        if not v or len(v) > 120 or any(ord(ch) < 0x20 or ch == "|" for ch in v):
+            return None
+        return v
 
     # "https://host:8443" or a bare "host:8443"; never the empty string (that would trust requests with no Origin).
     trusted = {(urlsplit(o).netloc or o.split("/")[0]).lower() for o in [cfg.base_url, *cfg.trusted_origins] if o}
@@ -107,7 +164,16 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             src = request.headers.get("origin") or request.headers.get("referer") or ""
             if urlsplit(src).netloc.lower() not in trusted | {request.url.netloc.lower()}:
                 return PlainTextResponse("Cross-site request refused", status_code=403)
-        if path.startswith("/static") or path in ("/login", "/healthz"):
+        if path.startswith("/static") or path == "/healthz" or (path == "/login" and not header_mode):
+            return await call_next(request)
+        if header_mode:
+            user = windows_user(request)
+            if not user:
+                return PlainTextResponse(
+                    f"Windows sign-in did not reach {cfg.app_name}: the {cfg.trusted_user_header} header is missing or empty.\n"
+                    "Open VunScan through its IIS address, not the server's port directly. If you did, the IIS rewrite rule "
+                    "is not passing the user on: see docs/WINDOWS-SIGN-IN.md.", status_code=401)
+            request.state.user = user
             return await call_next(request)
         user = current_user(request)
         if not user:
@@ -148,19 +214,37 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.get("/login", response_class=HTMLResponse)
     def login_page(request: Request, next: str = "/", error: str = ""):
+        if header_mode:   # Windows signs people in; there is nothing to type
+            return RedirectResponse(safe_next(next), status_code=303)
         return tpl.TemplateResponse(request, "login.html", {"next": safe_next(next), "error": error, "need_password": bool(cfg.password)})
 
     @app.post("/login")
-    def login(name: str = Form(...), password: str = Form(""), next: str = Form("/")):
+    def login(request: Request, name: str = Form(...), password: str = Form(""), next: str = Form("/")):
+        if header_mode:
+            return RedirectResponse(safe_next(next), status_code=303)
         name = name.strip()[:60].replace("|", "")
         if not name:
             return RedirectResponse("/login?error=Enter+your+name", status_code=303)
-        if cfg.password and not hmac.compare_digest(password.encode(), cfg.password.encode()):
-            return RedirectResponse("/login?error=Wrong+password&" + urlencode({"next": next}), status_code=303)
+        client = request.client.host if request.client else "?"
+        if cfg.password:
+            wait = throttle.wait(client)
+            if wait:
+                minutes = max(1, round(wait / 60))
+                return RedirectResponse("/login?" + urlencode({"error": f"Too many wrong passwords. Try again in {minutes} "
+                                                               f"minute{'s' if minutes != 1 else ''}.", "next": next}), status_code=303)
+            if not hmac.compare_digest(password.encode(), cfg.password.encode()):
+                throttle.failed(client)
+                return RedirectResponse("/login?error=Wrong+password&" + urlencode({"next": next}), status_code=303)
+            throttle.succeeded(client)
         resp = RedirectResponse(safe_next(next), status_code=303)
-        resp.set_cookie(COOKIE, sign(name), httponly=True, samesite="lax", max_age=60 * 60 * 24 * 7,
+        resp.set_cookie(COOKIE, sign(name), httponly=True, samesite="lax", max_age=SESSION_SECONDS,
                         secure=cfg.base_url.startswith("https://"))
         return resp
+
+    @app.get("/api/whoami")
+    def whoami(request: Request):
+        """Who the app thinks you are: used to verify Windows sign-in (docs/WINDOWS-SIGN-IN.md)."""
+        return {"user": request.state.user, "via": "windows" if header_mode else "password"}
 
     @app.post("/logout")
     def logout():
@@ -222,6 +306,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             where.append("f.status = ?"); args.append(status)
         if params.get("severity"):
             where.append("cves.severity = ?"); args.append(params["severity"])
+        if params.get("match") == "check":   # every match short of a confirmed version
+            where.append("f.confidence != ?"); args.append(cpe.CONFIRMED)
+        elif params.get("match") in cpe.CONFIDENCE_LABELS:
+            where.append("f.confidence = ?"); args.append(params["match"])
         if params.get("category"):
             where.append("a.category = ?"); args.append(params["category"])
         if params.get("asset"):
@@ -255,7 +343,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         rows, total = query_findings(params, PAGE_ROWS)
         with database.connect() as c:
             assets = c.execute("SELECT id, name FROM assets ORDER BY name").fetchall()
-        return render(request, "findings.html", rows=rows, total=total, params=params, assets=assets)
+            # how sure the open findings are: confirmed by version, or to be checked by a person
+            sure = dict(c.execute(f"""SELECT confidence, COUNT(*) FROM findings WHERE status IN ({','.join('?'*len(OPEN))})
+                                      GROUP BY confidence""", OPEN).fetchall())
+        return render(request, "findings.html", rows=rows, total=total, params=params, assets=assets, sure=sure)
 
     @app.get("/findings.csv")
     def findings_csv(request: Request):

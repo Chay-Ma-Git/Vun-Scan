@@ -32,7 +32,7 @@
     </nav>
     <button class="btn side-add" type="button" data-open-add title="Add an asset, product type or advisory feed">{{ icon('plus') }}Add… <kbd data-shortcut>Ctrl K</kbd></button>
     <div class="side-foot">
-      <div class="who"><span class="avatar">{{ (user or '?')[:1]|upper }}</span><span>{{ user }}</span><form method="post" action="/logout"><button class="linkbtn small">Sign Out</button></form></div>
+      {% set shown = (user or '?').split('\\')[-1] %}<div class="who"><span class="avatar">{{ shown[:1]|upper }}</span><span title="{{ user }}">{{ shown }}</span>{% if not cfg.trusted_user_header %}<form method="post" action="/logout"><button class="linkbtn small">Sign Out</button></form>{% endif %}</div>
       {% set SHORT = {'database_unavailable': ('bad', 'Database error'), 'last_scan_failed': ('bad', 'Last scan failed'), 'scan_stuck': ('bad', 'Scan stuck'), 'email_failing': ('bad', 'Email failing'), 'scan_overdue': ('warn', 'Scan overdue'), 'never_scanned': ('warn', 'No scan yet')} %}
       <div title="{{ health.messages|join(' ') if health.problems else 'Scans and email are working. Monitors can check /healthz.' }}">{% if health.problems %}{% set s = SHORT[health.problems[0]] %}<span class="status-dot {{ s[0] }}"></span>{{ s[1] }}{% else %}<span class="status-dot"></span>Healthy{% endif %}{% if last_scan %} · <a href="/scans">{{ last_scan.started_at|ago }}</a>{% endif %}</div>
       <div class="mono tiny">cron {{ cfg.schedule_times|join(' · ') }}</div>

@@ -45,8 +45,9 @@ It does **not** connect to your devices. No agents, no credentials and no networ
    - **Platform unverified**: the software version matches, but the CVE only applies to some hardware models, and this asset has no hardware identifier. Add one and the scanner decides automatically.
    - **Version unknown**: no version is recorded, so the scanner can't check the range. These are flagged, never silently dropped.
    - **Keyword watch**: NVD hasn't analysed the CVE yet (common in 2024–2026). It mentions a product you watch, so a person needs to read it.
-5. **Enrichment.** CISA KEV marks vulnerabilities that are actually being exploited. EPSS gives the probability of exploitation in the next 30 days. Each finding also gets a **"fixed in"** hint taken from the affected range, and a **due date** from a per-severity SLA. A CISA KEV due date wins when it is sooner.
-6. **Email.** After each scan, if anything is new or newly exploited, one digest goes out, grouped by CVE and sorted with exploited and critical first. **A failed scan always sends an alert.**
+5. **Cisco's own answer (optional).** With free openVuln API credentials, each Cisco NX-OS, IOS, IOS XE, ASA, FTD, FMC or FXOS version is also checked against Cisco's PSIRT data. Cisco tests each release train itself, so this catches CVEs whose NVD ranges are missing or incomplete. A version Cisco lists as affected becomes a **Version match** that names the Cisco advisory, and Cisco's first fixed release becomes the "fixed in" hint. Cisco never removes a finding NVD made. If Cisco cannot be reached the scan still completes with a warning, and nothing Cisco reported earlier is closed. UCS Manager, CIMC and Intersight firmware are not covered by this API, so those stay with NVD and the Cisco advisory feed.
+6. **Enrichment.** CISA KEV marks vulnerabilities that are actually being exploited. EPSS gives the probability of exploitation in the next 30 days. Each finding also gets a **"fixed in"** hint taken from the affected range, and a **due date** from a per-severity SLA. A CISA KEV due date wins when it is sooner.
+7. **Email.** After each scan, if anything is new or newly exploited, one digest goes out, grouped by CVE and sorted with exploited and critical first. **A failed scan always sends an alert.**
 
 ### Adding things from the dashboard
 
@@ -68,11 +69,11 @@ NVD is the core source: every vendor's CVEs end up there, with machine-readable 
 | NVIDIA | publishes on its product-security page and as CSAF on GitHub, with no RSS | NVD + keywords |
 | Dell (PowerStore, Unity, Avamar), HPE, Nasuni | no public feed | NVD + keywords |
 
-The first fetch of a new feed is treated as a **baseline**: old items are stored but not emailed, so adding a feed doesn't flood the inbox. A feed that can't be fetched or parsed **fails the scan**, like any other source.
+The first fetch of a new feed is treated as a **baseline**: old items are stored but not emailed, so adding a feed doesn't flood the inbox. A feed that can't be fetched or parsed is a **warning**: the scan still completes (vendor feeds add information; NVD and KEV decide the findings), and the problem is shown on the feed, on the Scans page and in that scan's email.
 
 ### Failing loudly
 
-A scan either completes or is marked **FAILED**, for example when NVD/CISA/EPSS can't be reached, the API is rate-limited, or the inventory is empty. A failed scan opens and closes nothing, so partial data can never hide a finding. You get a failure email. The scheduled task's *Last Run Result* shows `0x1`, and the dashboard shows a red banner. The dashboard also shows a warning when no scan has succeeded for 26 hours, which catches a stopped scheduled task.
+A scan either completes or is marked **FAILED**, for example when NVD or CISA KEV can't be reached, the API is rate-limited, or the inventory is empty. Optional sources (EPSS scores and vendor advisory feeds) are different: if one fails, the scan completes with a **warning** shown on the Scans page and in the email. A failed scan opens and closes nothing, so partial data can never hide a finding. You get a failure email. The scheduled task's *Last Run Result* shows `0x1`, and the dashboard shows a red banner. The dashboard also shows a warning when no scan has succeeded for 26 hours, which catches a stopped scheduled task.
 
 To be told when VunScan itself is down, point Site24x7 (or any monitor) at **`/healthz`**. It answers 200 only when scans and email are working, and 503 with the reason otherwise. See [docs/MONITORING.md](docs/MONITORING.md).
 
@@ -101,6 +102,7 @@ There is no SaaS and nothing to install on devices. The only outbound calls are 
 | `www.cisa.gov` | nothing (downloads one public JSON file) | Known Exploited Vulnerabilities |
 | `api.first.org` | CVE IDs | EPSS scores. Turn off with `use_epss = false` |
 | `api.osv.dev` | names and versions of VunScan's own Python packages (`jinja2 3.1.6`) | advisories for VunScan itself. Turn off with `self_monitor = false` |
+| `id.cisco.com`, `apix.cisco.com` (only with openVuln credentials) | OS type, version and platform family (`nxos 9.4(2a) MDS9000`) | Cisco's affected-version answer |
 | `sec.cloudapps.cisco.com` and any feed you add | nothing (downloads the public feed) | vendor advisories |
 
 Asset names, hostnames, serials, IPs and locations never leave the server. The web UI uses no CDNs or external fonts.
@@ -185,7 +187,7 @@ Save it as UTF-8 (Notepad's default), then in **Task Scheduler › Task Schedule
 C:\VunScan\.venv\Scripts\python -m vunscan --config C:\VunScan\config.toml check
 ```
 
-Every line should say OK. If NVD, KEV or EPSS fails, the proxy or firewall is blocking it. Fix that before going on: a scan that cannot reach a source is marked failed and changes nothing.
+Every line should say OK. If NVD, KEV or EPSS fails, the proxy or firewall is blocking it. Fix that before going on: a scan that cannot reach NVD or KEV is marked failed and changes nothing. If EPSS or Cisco fails, scans still complete, with a warning. The Cisco line only appears when openVuln credentials are set.
 
 ### 4. Sign in and follow "Get started"
 
@@ -202,7 +204,7 @@ VunScan cannot email you if the server itself is off, so let your monitoring wat
 
 ### Backup, upgrade, uninstall
 
-- **Backup:** copy `C:\VunScan\data\` (one SQLite file) and `config.toml`. The database is safe to copy while VunScan runs if no scan is in progress.
+- **Backup:** the first scan each day writes a checked, consistent copy of the database to `C:\VunScan\data\backups\` and keeps the last 14 (`backup_dir`, `backup_keep` in `config.toml`). Run `python -m vunscan backup` for one now. These copies are on the same disk, so also copy that folder and `config.toml` off the server with your usual file backup. To restore, stop **VunScan Web**, copy a backup over `data\vunscan.db`, and start it again.
 - **Upgrade:** copy the new version's folder to the server and run the same installer command again. It stops the running tasks, replaces the program files, keeps `config.toml` and `data\`, and starts the web task again.
 - **Uninstall:** `.\scripts\uninstall-windows.ps1` (as Administrator) removes the tasks and the firewall rule and keeps your data.
 
@@ -242,7 +244,10 @@ The CPE names come from NVD's dictionary. Use **Find CPE** on the asset form to 
 
 ## Configuration
 
-See [`config.example.toml`](config.example.toml). Main settings: SMTP (`smtp_host`, `starttls`/`ssl`, optional login), `send_when = "new" | "always"`, `min_severity`, per-severity SLA days, `proxy`, `ca_bundle` (for TLS-inspecting proxies), and the shared UI `password`. Users always enter their name on sign-in, for the audit trail. The app **refuses to start** with the placeholder `secret_key` or without a password. The one exception is `open_access = true`, for when IIS with Windows Authentication sits in front and does the sign-in. Behind IIS, also list its public URL in `trusted_origins`.
+See [`config.example.toml`](config.example.toml). Main settings: SMTP (`smtp_host`, `starttls`/`ssl`, optional login), `send_when = "new" | "always"`, `min_severity`, per-severity SLA days, optional Cisco openVuln credentials (`cisco_client_id`/`cisco_client_secret`), `proxy`, `ca_bundle` (for TLS-inspecting proxies), and the shared UI `password`. The app **refuses to start** with the placeholder `secret_key` or without a sign-in method. There are two:
+
+- **Shared password** (default): people enter the team password and their name, which goes in the audit trail.
+- **Windows sign-in through IIS** (`trusted_user_header`): IIS signs people in with their Windows account, and that account is recorded. Nobody types a name, so nobody can act under someone else's. IIS also provides HTTPS. Setup and a test to run first: [docs/WINDOWS-SIGN-IN.md](docs/WINDOWS-SIGN-IN.md).
 
 ## Security
 
@@ -252,14 +257,14 @@ Built to pass a client security review. The full component list and licenses are
 |---|---|
 | Supply chain | Exact versions with SHA-256 hashes (`pip --require-hashes`). `pip-audit` found no known vulnerabilities at release. All licenses are permissive (MIT / BSD / Apache-2.0 / PSF / MPL-2.0 / OFL). |
 | Telemetry | None. FastAPI's OpenTelemetry hooks are switched off in code. There are no CDNs, analytics or web fonts from the internet. |
-| Sign-in | Shared password plus a name for the audit trail. The cookie is HMAC-SHA256 signed, HttpOnly, SameSite=Lax, valid 7 days, and `Secure` when `base_url` is https. Changing the password signs everyone out. |
+| Sign-in | Either Windows sign-in through IIS (the Windows account is recorded; the app then listens on 127.0.0.1 only and refuses to start otherwise), or a shared password plus a typed name. Password mode: 5 wrong passwords from one address lock it out for 15 minutes, and 30 from all addresses together hold back every address that has failed. The cookie is HMAC-SHA256 signed over the name *and the sign-in time*, so it expires after 7 days on the server, not only in the browser. HttpOnly, SameSite=Lax, `Secure` when `base_url` is https. Changing the password signs everyone out. |
 | CSRF | Every POST/DELETE must carry an `Origin`/`Referer` from this app. Sign-out is a POST. |
 | XSS / clickjacking | Jinja autoescaping, a strict Content-Security-Policy (`script-src 'self'; style-src 'self'`, no inline scripts or styles), `frame-ancestors 'none'`, `nosniff`. Links from feeds and NVD are limited to http(s). |
 | SSRF | Feed URLs must be public `https://`. Every redirect hop is re-checked, and private, loopback, link-local and reserved addresses are refused. Fetches are capped at 8 MB, and errors are not echoed back. |
 | XML | Feeds with a DOCTYPE or entity declaration are rejected. ElementTree never resolves external entities. |
 | Exports | CSV cells starting with `= + - @` are prefixed with `'`, so they can't run as formulas in Excel. |
 | Host | Runs as NETWORK SERVICE with write access only to `data\` and `logs\`. The firewall rule covers the Domain profile only. |
-| Not yet | TLS on the app itself: put IIS or another reverse proxy with the client's certificate in front. Per-user accounts and roles are on the roadmap. |
+| Not yet | Roles (for example, only named approvers may accept a risk). HTTPS comes from IIS in front (see Windows sign-in), not from the app itself. |
 
 This product uses the NVD API but is not endorsed or certified by the NVD.
 
@@ -288,8 +293,7 @@ VunScan borrows the matching approach from Dependency-Track, the "watch a vendor
 
 ## Roadmap ideas
 
-- **Secure sign-in.** Today users enter their name, with an optional shared password. The plan: put IIS in front with Windows Authentication (AD single sign-on, no passwords in the app), or bind to AD over LDAPS. Then add roles, so that only named approvers can set *risk accepted*.
-- Cisco PSIRT openVuln API (free; answers "is NX-OS 9.4(2a) affected?" directly)
+- **Roles.** Windows sign-in is available (docs/WINDOWS-SIGN-IN.md). Next: roles from AD groups, so that only named approvers can set *risk accepted*.
 - End-of-life dates from endoflife.date
 - Microsoft Teams webhook for alerts
 - Per-team email routing based on asset owner

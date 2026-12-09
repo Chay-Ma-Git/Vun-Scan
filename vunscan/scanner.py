@@ -14,6 +14,7 @@ from . import cpe, db as dbm
 from . import health, selfcheck
 from .config import Config
 from .security import redact_url
+from .sources import cisco
 from .sources.feeds import Feeds
 from .statuses import OPEN, SEV_RANK
 
@@ -87,7 +88,13 @@ class Scanner:
         self.cfg = cfg
         self.db = database
         self.lines: list[str] = []
+        self.warnings: list[str] = []   # optional sources that failed; the scan still counts as ok
         self.feeds = feeds or Feeds(cfg, log=self.log)
+        self.cisco = cisco.OpenVuln(cfg, log=self.log)
+
+    def warn(self, msg: str) -> None:
+        self.warnings.append(msg)
+        self.log(f"WARNING: {msg}")
 
     def log(self, msg: str) -> None:
         line = f"{datetime.now().strftime('%H:%M:%S')}  {msg}"
@@ -115,7 +122,7 @@ class Scanner:
                 raise ScanError("A scan is already running")
             scan_id = cur.lastrowid
         result = {"scan_id": scan_id, "status": "failed", "new": [], "closed": 0, "fetched": 0, "kev_new": [],
-                  "advisories_new": []}
+                  "advisories_new": [], "warnings": self.warnings}
         try:
             self.log(f"Scan #{scan_id} started ({trigger})")
             with self.db.connect() as c:
@@ -127,6 +134,8 @@ class Scanner:
                           if self.cfg.self_monitor or a["preset"] != selfcheck.PRESET_KEY]
             result["fetched"] = self._sync(assets)
             extra = self._self_packages(assets)
+            for aid, found in self._cisco(assets).items():
+                extra.setdefault(aid, {}).update(found)
             self._enrich()
             result["advisories_new"] = self._advisories(assets)
             new, closed = self._match(assets, extra)
@@ -144,9 +153,9 @@ class Scanner:
             open_count = c.execute(
                 f"SELECT COUNT(*) FROM findings WHERE status IN ({','.join('?'*len(OPEN))})", OPEN).fetchone()[0]
             c.execute("""UPDATE scans SET finished_at=?, status=?, cves_fetched=?, new_findings=?,
-                         closed_findings=?, open_findings=?, log=? WHERE id=?""",
+                         closed_findings=?, open_findings=?, log=?, warnings=? WHERE id=?""",
                       (dbm.now(), result["status"], result["fetched"], len(result["new"]), result["closed"],
-                       open_count, "\n".join(self.lines), scan_id))
+                       open_count, "\n".join(self.lines), "\n".join(self.warnings), scan_id))
         if notify:
             from . import notifier
             try:
@@ -209,10 +218,11 @@ class Scanner:
                 continue
             try:
                 items = adv.parse(self.feeds.fetch_url(f["url"]))
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - a vendor feed is extra; NVD and KEV decide the findings
                 with self.db.connect() as c:
                     c.execute("UPDATE feeds SET last_error=? WHERE id=?", (str(e)[:500], f["id"]))
-                raise ScanError(f"Could not read advisory feed '{f['name']}' ({redact_url(f['url'])}): {e}") from e
+                self.warn(f"Advisory feed '{f['name']}' ({redact_url(f['url'])}) could not be read: {e}")
+                continue
             with self.db.connect() as c:
                 ids = adv.store(c, f["id"], items, assets, f["vendor"])
                 if f["last_ok"] is None and ids:  # first fetch = baseline, don't email history
@@ -252,8 +262,9 @@ class Scanner:
                 ids = [r[0] for r in c.execute("SELECT DISTINCT cve_id FROM findings")]
             try:
                 scores = self.feeds.epss(ids)
-            except Exception as e:
-                raise ScanError(f"Could not fetch EPSS scores: {e}") from e
+            except Exception as e:  # noqa: BLE001 - enrichment only: the scores from the last scan stay in place
+                self.warn(f"EPSS scores could not be updated ({e}); the previous scores are kept.")
+                scores = {}
             with self.db.connect() as c:
                 for cid, (e, p) in scores.items():
                     c.execute("UPDATE cves SET epss=?, epss_percentile=? WHERE id=?", (e, p, cid))
@@ -277,6 +288,48 @@ class Scanner:
                 wanted[cid] = match
         self.log(f"  {len(wanted)} known vulnerabilities in VunScan's own packages")
         return {me["id"]: wanted}
+
+    def _cisco(self, assets) -> dict[int, dict]:
+        """Cisco's own affected-version answers (openVuln) -> extra confirmed matches.
+
+        Optional: when Cisco cannot be reached the scan carries on with a warning, and findings
+        that Cisco had reported are kept as they are (never closed on missing data)."""
+        if not self.cisco.enabled:
+            return {}
+        out: dict[int, dict] = {}
+        asked = 0
+        stop = ""   # set when every further call would fail the same way (bad credentials)
+        for a in assets:
+            todo = cisco.queries(asset_identities(a))
+            if not todo:
+                continue
+            found: dict[str, tuple[str, list[str], str]] = {}
+            try:
+                if stop:
+                    raise cisco.CiscoError(stop)
+                for os_type, version, platform in todo:
+                    asked += 1
+                    for adv in self.cisco.advisories(os_type, version, platform):
+                        why = f"{CISCO_MARK}{adv['id']}: {os_type} {version}{' on ' + platform if platform else ''} is affected"
+                        with self.db.connect() as c:
+                            for cid in adv["cves"]:
+                                store_cisco_cve(c, cid, adv)
+                                _, crit, fix = found.get(cid, ("", [], ""))
+                                fix = ", ".join(x for x in (fix, adv["first_fixed"]) if x)
+                                found[cid] = (cpe.CONFIRMED, crit + [why], fix)
+            except Exception as e:  # noqa: BLE001 - Cisco is an extra source; NVD and KEV decide the scan
+                if not stop:
+                    self.warn(f"Cisco openVuln could not check '{a['name']}': {e}")
+                if isinstance(e, cisco.CiscoError) and e.final:
+                    stop = str(e)
+                with self.db.connect() as c:   # keep what Cisco reported before
+                    found = {f["cve_id"]: (f["confidence"], f["matched"].split("\n"), f["fixed_in"])
+                             for f in c.execute("SELECT * FROM findings WHERE asset_id=?", (a["id"],))
+                             if CISCO_MARK in f["matched"]}
+            out[a["id"]] = found
+        if asked:
+            self.log(f"Cisco openVuln: {asked} version checks, {sum(len(v) for v in out.values())} affected CVE matches")
+        return out
 
     def _match(self, assets, extra: dict[int, dict] | None = None) -> tuple[list[int], int]:
         extra = extra or {}
@@ -304,7 +357,12 @@ class Scanner:
                             wanted[r["id"]] = (res.confidence, res.criteria, fixed_in(configs, res.criteria))
                     elif any(k.startswith("kw:") for k in (r["pkeys"] or "").split(",")):
                         wanted[r["id"]] = (cpe.KEYWORD, [], "")
-                wanted.update(extra.get(a["id"], {}))
+                for cid, (conf, crit, fix) in extra.get(a["id"], {}).items():
+                    if cid in wanted:   # NVD and the vendor agree: keep both reasons, prefer the vendor's fix
+                        _, ncrit, nfix = wanted[cid]
+                        crit = ncrit + [x for x in crit if x not in ncrit]
+                        fix = fix or nfix
+                    wanted[cid] = (conf, crit, fix)
                 existing = {f["cve_id"]: f for f in c.execute("SELECT * FROM findings WHERE asset_id=?", (a["id"],))}
                 for cid, (conf, crit, fix) in wanted.items():
                     f = existing.get(cid)
@@ -352,12 +410,27 @@ class Scanner:
             try:   # findings are already committed: a missing score is a warning, not a failed scan
                 scores = self.feeds.epss(ids)
             except Exception as e:  # noqa: BLE001
-                self.log(f"Warning: no EPSS scores for the new CVEs this time ({e}); the next scan fills them in.")
+                self.warn(f"No EPSS scores for the new CVEs this time ({e}); the next scan fills them in.")
                 scores = {}
             with self.db.connect() as c:
                 for cid, (e, p) in scores.items():
                     c.execute("UPDATE cves SET epss=?, epss_percentile=? WHERE id=?", (e, p, cid))
         return new_ids, closed
+
+
+CISCO_MARK = "Cisco advisory "   # start of the "why it matched" line for openVuln matches
+
+
+def store_cisco_cve(conn, cid: str, adv: dict) -> None:
+    """A CVE Cisco reports may not be in NVD yet: keep a minimal record until NVD's arrives."""
+    refs = json.dumps([{"url": adv["url"], "tags": ["Vendor Advisory"]}] if adv["url"] else [])
+    conn.execute("""INSERT INTO cves (id, published, last_modified, vuln_status, description, cvss_score, severity, refs)
+                    VALUES (?,?,?,?,?,?,?,?)
+                    ON CONFLICT(id) DO UPDATE SET description=excluded.description, cvss_score=excluded.cvss_score,
+                      severity=excluded.severity, refs=excluded.refs, last_modified=excluded.last_modified
+                    WHERE cves.vuln_status='Cisco'""",
+                 (cid, adv["published"], adv["updated"], "Cisco", adv["title"], adv["score"],
+                  adv["severity"] or "NONE", refs))
 
 
 def severity_ok(sev: str, minimum: str) -> bool:

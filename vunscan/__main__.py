@@ -29,6 +29,7 @@ def main(argv=None) -> int:
     im.add_argument("--partial", action="store_true", help="import the good rows even if some rows have errors")
     sub.add_parser("test-email", help="send a sample digest to the configured recipients")
     sub.add_parser("check", help="check config, database and connectivity to the feeds")
+    sub.add_parser("backup", help="write a consistent copy of the database to the backup folder now")
     args = ap.parse_args(argv)
     cfg = load(args.config)
     database = dbm.Database(cfg.db_path)
@@ -46,12 +47,26 @@ def main(argv=None) -> int:
         except ScanError as e:  # e.g. another scan is running
             print(f"ERROR: {e}", file=sys.stderr)
             return 2
+        # The scheduled task also keeps a daily backup (first scan of the day), whatever the scan's result.
+        if not database.backed_up_today(cfg.backup_path):
+            try:
+                print(f"Backup written: {database.backup(cfg.backup_path, cfg.backup_keep)}")
+            except Exception as e:  # noqa: BLE001 - a failed backup must not hide the scan's result
+                print(f"WARNING: daily backup failed: {e}", file=sys.stderr)
         if result["status"] == "failed":
             print(f"ERROR: scan failed: {result.get('error')}", file=sys.stderr)
             return 1
         if result["status"] == "ok_email_failed":
             print("WARNING: scan ok but email could not be sent", file=sys.stderr)
             return 3
+        return 0
+
+    if args.cmd == "backup":
+        try:
+            print(f"Backup written: {database.backup(cfg.backup_path, cfg.backup_keep)}")
+        except Exception as e:  # noqa: BLE001
+            print(f"ERROR: backup failed: {e}", file=sys.stderr)
+            return 1
         return 0
 
     if args.cmd == "import":
@@ -100,8 +115,15 @@ def main(argv=None) -> int:
         print(f"Email:    {cfg.smtp_host or 'NOT CONFIGURED'} -> {', '.join(cfg.mail_to) or 'no recipients'}")
         f = Feeds(cfg)
         week_ago = datetime.now(timezone.utc) - timedelta(days=7)
-        for name, fn in [("NVD", lambda: f.cves_for_keyword("PowerStore", week_ago)),
-                         ("CISA KEV", f.kev), ("EPSS", lambda: f.epss(["CVE-2021-44228"]))]:
+        from .sources.cisco import OpenVuln
+        checks = [("NVD", lambda: f.cves_for_keyword("PowerStore", week_ago)),
+                  ("CISA KEV", f.kev), ("EPSS", lambda: f.epss(["CVE-2021-44228"]))]
+        cisco = OpenVuln(cfg)
+        if cisco.enabled:   # signs in and asks about one NX-OS release
+            checks.append(("Cisco", lambda: cisco.advisories("nxos", "9.3(5)")))
+        else:
+            print("Cisco    openVuln off (no credentials)")
+        for name, fn in checks:
             try:
                 fn()
                 print(f"{name:9} reachable")

@@ -45,9 +45,11 @@ def test_feed_matching_and_baseline(tmp_path):
     assert res["advisories_new"] == []
 
 
-def test_feed_failure_fails_scan(tmp_path):
+def test_feed_failure_is_a_warning(tmp_path):
+    # A vendor feed is extra information; NVD and KEV decide the findings. So an unreadable feed is
+    # recorded (on the feed, the scan and in the email) but does not fail the scan.
     cfg, database = setup(tmp_path, url="file:///does/not/exist.xml")
     res = Scanner(cfg, database).run(notify=False)
-    assert res["status"] == "failed" and "advisory feed" in res["error"]
+    assert res["status"] == "ok" and any("Advisory feed" in w for w in res["warnings"])
     with database.connect() as c:
         assert c.execute("SELECT last_error FROM feeds").fetchone()[0]

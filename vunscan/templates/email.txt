@@ -15,6 +15,9 @@ Vendor advisories:
 {% for a in advisories[:10] %}- {{ a.title }} ({{ a.feed }}; mentions {{ a.assets|join(', ') }})
   {{ a.link }}
 {% endfor %}{% endif %}
-Open findings: {{ open_total }} | Past due: {{ overdue }} | Acceptances expiring in 14 days: {{ expiring }}
+{% if scan.warnings %}Some optional sources could not be read this time (findings are still complete):
+{% for w in scan.warnings %}- {{ w }}
+{% endfor %}
+{% endif %}Open findings: {{ open_total }} | Past due: {{ overdue }} | Acceptances expiring in 14 days: {{ expiring }}
 
 Review: {{ cfg.base_url }}/findings?status=new

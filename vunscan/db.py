@@ -163,16 +163,53 @@ def today() -> str:
     return datetime.now().date().isoformat()
 
 
+# (table, column, definition): added to databases created by an older version.
+MIGRATIONS = [
+    ("scans", "warnings", "TEXT NOT NULL DEFAULT ''"),   # optional sources that could not be read (scan still ok)
+]
+
+
 class Database:
     def __init__(self, path: Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as c:
             c.executescript(SCHEMA)
+            for table, column, ddl in MIGRATIONS:   # columns added after the first release
+                if column not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
+                    c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
             if not c.execute("SELECT 1 FROM feeds LIMIT 1").fetchone():
                 for name, url, vendor in DEFAULT_FEEDS:
                     c.execute("INSERT INTO feeds (name, url, vendor, created_by, created_at) VALUES (?,?,?,?,?)",
                               (name, url, vendor, "default", now()))
+
+    def backup(self, dest_dir: Path, keep: int = 14) -> Path:
+        """A consistent copy of the database, taken with SQLite's online backup API, so it is safe while
+        the web UI or a scan is writing (a plain file copy of a WAL database can miss recent changes).
+        Keeps the newest `keep` copies in dest_dir and deletes older ones."""
+        dest_dir = Path(dest_dir)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        target = dest_dir / f"vunscan-{stamp}.db"
+        tmp = target.with_suffix(".tmp")
+        src = sqlite3.connect(self.path, timeout=30)
+        try:
+            dst = sqlite3.connect(tmp)
+            try:
+                src.backup(dst)
+                if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise RuntimeError("the backup copy failed its integrity check")
+            finally:
+                dst.close()
+        finally:
+            src.close()
+        tmp.replace(target)   # only complete, checked copies get the .db name
+        for old in sorted(dest_dir.glob("vunscan-*.db"))[:-keep] if keep > 0 else []:
+            old.unlink()
+        return target
+
+    def backed_up_today(self, dest_dir: Path) -> bool:
+        return any(Path(dest_dir).glob(f"vunscan-{datetime.now():%Y%m%d}-*.db"))
 
     @contextmanager
     def connect(self):

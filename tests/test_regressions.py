@@ -151,7 +151,7 @@ def test_epss_failure_after_matching_is_a_warning(env, monkeypatch):
     monkeypatch.setattr(s.feeds, "epss", flaky)
     res = s.run(notify=False)
     assert res["status"] == "ok" and res["new"]
-    assert "Warning: no EPSS" in "\n".join(s.lines)
+    assert "WARNING: No EPSS" in "\n".join(s.lines) and res["warnings"]
 
 
 def test_kev_alert_survives_a_scan_that_fails_later(env, monkeypatch):
@@ -203,3 +203,79 @@ def test_findings_page_says_when_it_is_capped_and_csv_is_not(env):
     c = _client(cfg)
     assert "Showing the first 1,000 of 1,005" in c.get("/findings").text
     assert c.get("/findings.csv").text.count("CVE-2099-") == 1005
+
+
+def test_unreadable_advisory_feed_is_a_warning_not_a_failed_scan(env):
+    cfg, database = env
+    _add(database, "ps", ["o:dell:powerstoreos"], "3.6.0.0")
+    with database.connect() as c:
+        c.execute("INSERT INTO feeds (name, url, vendor, created_by, created_at) VALUES ('Broken', 'file:///nonexistent.xml', '', 't', ?)",
+                  (dbm.now(),))
+    res = Scanner(cfg, database).run(notify=False)
+    assert res["status"] == "ok" and any("Broken" in w for w in res["warnings"])
+    with database.connect() as c:
+        assert "Broken" in c.execute("SELECT warnings FROM scans ORDER BY id DESC").fetchone()[0]
+        assert c.execute("SELECT last_error FROM feeds WHERE name='Broken'").fetchone()[0]
+    from vunscan.notifier import render_digest
+    _, html, _ = render_digest(cfg, database, [], res)
+    assert "could not be read" in html
+
+
+def test_old_database_gets_new_columns(tmp_path):
+    import sqlite3
+    p = tmp_path / "vunscan.db"
+    dbm.Database(p)
+    with sqlite3.connect(p) as c:
+        c.execute("ALTER TABLE scans DROP COLUMN warnings")   # as created by an older version
+    dbm.Database(p)
+    with sqlite3.connect(p) as c:
+        assert "warnings" in {r[1] for r in c.execute("PRAGMA table_info(scans)")}
+
+
+def test_backup_is_consistent_and_rotated(env, monkeypatch):
+    import sqlite3
+    cfg, database = env
+    _add(database, "ps", ["o:dell:powerstoreos"], "3.6.0.0")
+    dest = cfg.backup_path
+    assert not database.backed_up_today(dest)
+    from vunscan import db as dbmod
+    stamps = iter(f"2026010{i}-000000" for i in range(1, 6))
+
+    class FakeNow:
+        @staticmethod
+        def now():
+            class D:
+                def strftime(self, fmt):
+                    return next(stamps)
+            return D()
+    first = database.backup(dest, keep=3)
+    with sqlite3.connect(first) as c:
+        assert c.execute("SELECT name FROM assets").fetchone()[0] == "ps"   # a working copy
+    assert database.backed_up_today(dest)
+    monkeypatch.setattr(dbmod, "datetime", FakeNow)
+    for _ in range(4):
+        database.backup(dest, keep=3)
+    assert len(list(dest.glob("vunscan-*.db"))) == 3                       # only the newest kept
+    assert not list(dest.glob("*.tmp"))
+
+
+def test_scan_command_writes_the_daily_backup(tmp_path):
+    from vunscan.__main__ import main
+    cfgfile = tmp_path / "config.toml"
+    cfgfile.write_text(f'[app]\ndata_dir = "{tmp_path.as_posix()}/d"\n[scan]\noffline_fixtures = "{FIX.as_posix()}"\n')
+    assert main(["--config", str(cfgfile), "scan", "--no-email"]) == 1      # empty inventory fails...
+    assert list((tmp_path / "d" / "backups").glob("vunscan-*.db"))          # ...but the backup is still made
+    assert main(["--config", str(cfgfile), "backup"]) == 0
+
+
+def test_findings_can_be_filtered_by_how_sure_the_match_is(env):
+    cfg, database = env
+    _add(database, "ps", ["o:dell:powerstoreos"], "3.6.0.0")
+    _add(database, "unknown", ["o:dell:powerstoreos"], "")
+    Scanner(cfg, database).run(notify=False)
+    c = _client(cfg)
+    page = c.get("/findings").text
+    assert "need a person to check" in page and "version unknown" in page
+    only = c.get("/findings?match=version_unknown").text
+    assert 'cell-title">unknown' in only and 'cell-title">ps' not in only
+    assert c.get("/findings?match=check").status_code == 200

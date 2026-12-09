@@ -4,7 +4,9 @@
 {% set here = (request.url.path ~ ('?' ~ request.url.query if request.url.query else ''))|urlencode %}
 {% set st = params.get('status', 'open') %}
 <div class="page-head">
-  <div><div class="eyebrow"><b>$</b> vunscan findings --{{ st }}</div><h1>Findings</h1><p>One row per CVE per asset group. Select rows to triage several at once.</p></div>
+  <div><div class="eyebrow"><b>$</b> vunscan findings --{{ st }}</div><h1>Findings</h1><p>One row per CVE per asset group. Select rows to triage several at once.</p>
+  {% set unsure = sure.values()|sum - sure.get('confirmed', 0) %}
+  {% if unsure %}<p class="small mb-0">{{ sure.get('confirmed', 0) }} open finding{{ 's' if sure.get('confirmed', 0) != 1 }} confirmed by version; <a href="?{{ qs(params, match='check', status='open') }}">{{ unsure }} need a person to check</a> ({% for k in ['platform', 'version_unknown', 'keyword'] if sure.get(k) %}{{ sure[k] }} {{ CONF[k]|lower }}{{ ', ' if not loop.last }}{% endfor %}).</p>{% endif %}</div>
   <div class="actions"><a class="btn" href="/findings.csv?{{ request.query_params }}">{{ icon('download') }}Export CSV</a></div>
 </div>
 <section class="card">
@@ -17,6 +19,7 @@
     <input type="hidden" name="status" value="{{ st }}">
     <input type="search" name="q" value="{{ params.get('q','') }}" placeholder="Search CVE, asset, owner…" aria-label="Search">
     <select name="severity" aria-label="Severity"><option value="">Any severity</option>{% for s in SEVERITIES[:4] %}<option value="{{ s }}" {% if params.get('severity') == s %}selected{% endif %}>{{ s|capitalize }}</option>{% endfor %}</select>
+    <select name="match" aria-label="Match"><option value="">Any match</option><option value="check" {% if params.get('match') == 'check' %}selected{% endif %}>Needs checking</option>{% for k, label in CONF.items() %}<option value="{{ k }}" {% if params.get('match') == k %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
     <select name="category" aria-label="Category"><option value="">All categories</option>{% for c in CATEGORIES %}<option {% if params.get('category') == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>
     <select name="asset" aria-label="Asset"><option value="">All assets</option>{% for a in assets %}<option value="{{ a.id }}" {% if params.get('asset')|string == a.id|string %}selected{% endif %}>{{ a.name }}</option>{% endfor %}</select>
     <label class="chk"><input type="checkbox" name="kev" value="1" {% if params.get('kev') %}checked{% endif %}>Exploited only</label>

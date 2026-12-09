@@ -20,6 +20,9 @@ class Config:
     secret_key: str = "change-me"   # signs the login cookie (must be replaced; the app refuses to start otherwise)
     open_access: bool = False       # allow no UI password (only behind another auth layer such as IIS Windows Auth)
     trusted_origins: list[str] = field(default_factory=list)  # extra Origin hosts for a reverse proxy
+    # Windows sign-in through IIS: the header IIS sets to the signed-in Windows user (e.g. "X-Remote-User").
+    # When set, people are not asked for a name or password, and the app only listens on localhost.
+    trusted_user_header: str = ""
     # scanning
     schedule_times: list[str] = field(default_factory=lambda: ["06:30", "14:30"])
     nvd_api_key: str = ""
@@ -30,6 +33,10 @@ class Config:
     self_monitor: bool = True       # VunScan tracks its own Python, OS and package vulnerabilities
     keyword_lookback_days: int = 120
     offline_fixtures: str = ""      # folder of NVD-shaped JSON (demo / tests)
+    cisco_client_id: str = ""       # Cisco PSIRT openVuln API (optional): Cisco's own affected-version answers
+    cisco_client_secret: str = ""
+    backup_dir: str = ""            # where daily database backups go (default: <data_dir>/backups)
+    backup_keep: int = 14           # how many daily backups to keep
     # SLA in days by severity (due date = first seen + SLA)
     sla_days: dict = field(default_factory=lambda: {"CRITICAL": 15, "HIGH": 30, "MEDIUM": 90, "LOW": 180, "NONE": 365})
     # email
@@ -47,6 +54,10 @@ class Config:
     @property
     def db_path(self) -> Path:
         return Path(self.data_dir) / "vunscan.db"
+
+    @property
+    def backup_path(self) -> Path:
+        return Path(self.backup_dir) if self.backup_dir else Path(self.data_dir) / "backups"
 
 
 def load(path: str | os.PathLike | None = None) -> Config:
@@ -66,6 +77,9 @@ def load(path: str | os.PathLike | None = None) -> Config:
     cfg.secret_key = app.get("secret_key", cfg.secret_key)
     cfg.open_access = bool(app.get("open_access", False))
     cfg.trusted_origins = list(app.get("trusted_origins", []))
+    cfg.trusted_user_header = app.get("trusted_user_header", "").strip()
+    cfg.backup_dir = app.get("backup_dir", "")
+    cfg.backup_keep = int(app.get("backup_keep", cfg.backup_keep))
     if app.get("data_dir"):
         d = Path(app["data_dir"])
         cfg.data_dir = d if d.is_absolute() else ROOT / d
@@ -78,6 +92,8 @@ def load(path: str | os.PathLike | None = None) -> Config:
     cfg.self_monitor = scan.get("self_monitor", True)
     cfg.keyword_lookback_days = int(scan.get("keyword_lookback_days", 120))
     cfg.offline_fixtures = scan.get("offline_fixtures", "")
+    cfg.cisco_client_id = scan.get("cisco_client_id", "") or os.environ.get("VUNSCAN_CISCO_CLIENT_ID", "")
+    cfg.cisco_client_secret = scan.get("cisco_client_secret", "") or os.environ.get("VUNSCAN_CISCO_CLIENT_SECRET", "")
     cfg.sla_days.update({k.upper(): int(v) for k, v in scan.get("sla_days", {}).items()})
     cfg.smtp_host = mail.get("smtp_host", "")
     cfg.smtp_port = int(mail.get("smtp_port", 25))

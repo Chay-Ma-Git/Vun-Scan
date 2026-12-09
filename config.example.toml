@@ -5,10 +5,14 @@ name = "VunScan"
 base_url = "http://vunscan.corp.local:8080"   # used for links in emails
 host = "0.0.0.0"
 port = 8080
-data_dir = "data"                              # SQLite database lives here - back this folder up
+data_dir = "data"                              # SQLite database lives here
+# backup_dir = "data/backups"                  # a consistent copy is written here by the first scan each day
+# backup_keep = 14                             # number of daily copies kept. Copy this folder off the server too.
 secret_key = "CHANGE-ME-to-a-long-random-string"   # 32+ random chars; the installer generates one. Required.
 password = ""                                  # shared team password for the UI. Required unless open_access = true.
-# open_access = true                           # only if another layer authenticates users (IIS Windows Authentication)
+# Windows sign-in (IIS in front, see docs/WINDOWS-SIGN-IN.md). Then set host = "127.0.0.1" and leave password empty:
+# trusted_user_header = "X-Remote-User"
+# open_access = true                           # demo / lab only: no sign-in check at all
 # trusted_origins = ["https://vunscan.corp.local"]   # extra public URL(s) when behind IIS / a reverse proxy
 
 [scan]
@@ -22,6 +26,13 @@ use_kev = true        # CISA Known Exploited Vulnerabilities
 use_epss = true       # FIRST EPSS exploit-probability scores (sends CVE IDs to api.first.org)
 self_monitor = true   # VunScan checks itself: Python, Windows build, and its packages via api.osv.dev
 keyword_lookback_days = 120
+# Cisco PSIRT openVuln API (optional, free): Cisco's own "is this NX-OS / IOS / IOS XE / ASA / FTD /
+# FMC / FXOS version affected?" answer, which is often more complete than NVD's ranges for Cisco.
+# Get credentials at https://apiconsole.cisco.com : My Apps & Keys > Register a New App >
+# "Service" application, grant type "Client Credentials", API "Cisco PSIRT openVuln API".
+# Or set VUNSCAN_CISCO_CLIENT_ID / VUNSCAN_CISCO_CLIENT_SECRET instead. Empty = off.
+cisco_client_id = ""
+cisco_client_secret = ""
 
 [scan.sla_days]       # due date = first seen + days (CISA KEV due date wins if sooner)
 CRITICAL = 15

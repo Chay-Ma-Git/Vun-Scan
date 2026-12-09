@@ -77,3 +77,54 @@ def test_feed_parser_hardening():
     assert parse(b"<rss><channel><item><title>t</title><link>javascript:x</link></item></channel></rss>")[0]["link"] == "#"
     with pytest.raises(ValueError):
         parse(b"<!--" + b"a" * 5000 + b'--><!DOCTYPE r [<!ENTITY a "b">]><rss/>')
+
+
+def test_session_expires_on_the_server(tmp_path, client, monkeypatch):
+    import time as _time
+    assert client.get("/api/catalog").status_code == 200
+    real = _time.time
+    monkeypatch.setattr(_time, "time", lambda: real() + 8 * 24 * 3600)   # 8 days later, same cookie
+    assert client.get("/api/catalog").status_code == 401
+    monkeypatch.setattr(_time, "time", real)
+    old = client.cookies.get("vunscan_user")
+    name, issued, sig = old.rsplit("|", 2)
+    client.cookies.set("vunscan_user", f"{name}|{int(issued) + 10**6}|{sig}")   # tampered issue time
+    assert client.get("/api/catalog").status_code == 401
+
+
+def test_password_guessing_is_throttled(client):
+    for _ in range(5):
+        r = client.post("/login", data={"name": "x", "password": "nope"}, headers=O, follow_redirects=False)
+        assert "Wrong" in r.headers["location"]
+    r = client.post("/login", data={"name": "x", "password": "pw"}, headers=O, follow_redirects=False)
+    assert "Too+many" in r.headers["location"]          # even the right password waits
+
+
+def test_throttle_total_limit_spares_clients_that_did_not_fail():
+    from vunscan.web import LOGIN_MAX_TOTAL, LOGIN_WINDOW, LoginThrottle
+    t = [0.0]
+    th = LoginThrottle(now=lambda: t[0])
+    for i in range(LOGIN_MAX_TOTAL):
+        th.failed(f"10.0.0.{i}")
+    assert th.wait("10.0.0.1") > 0       # a guesser is held back
+    assert th.wait("10.9.9.9") == 0      # a colleague who has not failed is not locked out
+    t[0] += LOGIN_WINDOW + 1
+    assert th.wait("10.0.0.1") == 0      # and it all clears after the window
+
+
+def test_windows_sign_in_header_mode(tmp_path):
+    with pytest.raises(SystemExit, match="127.0.0.1"):    # never trust the header on a reachable port
+        create_app(Config(data_dir=tmp_path, secret_key=SECRET, trusted_user_header="X-Remote-User"))
+    c = TestClient(create_app(Config(data_dir=tmp_path, secret_key=SECRET, host="127.0.0.1",
+                                     trusted_user_header="X-Remote-User")))
+    assert c.get("/").status_code == 401                                    # IIS did not pass anyone on
+    assert c.get("/", headers={"X-Remote-User": "  "}).status_code == 401
+    assert c.get("/", headers={"X-Remote-User": "a\x01b"}).status_code == 401
+    page = c.get("/", headers={"X-Remote-User": "CORP\\jdoe"})
+    assert page.status_code == 200 and ">jdoe<" in page.text and "Sign Out" not in page.text
+    assert c.get("/login", headers={"X-Remote-User": "CORP\\jdoe"}, follow_redirects=False).status_code == 303   # nothing to type
+    assert c.get("/healthz").status_code in (200, 503)                       # monitors need no sign-in
+    r = c.post("/api/findings/status", json={"ids": [], "status": "triage"},
+               headers={**O, "X-Remote-User": "CORP\\jdoe"})
+    assert r.status_code == 400                                              # reached the app as jdoe
+    assert c.get("/api/whoami", headers={"X-Remote-User": "CORP\\jdoe"}).json() == {"user": "CORP\\jdoe", "via": "windows"}
