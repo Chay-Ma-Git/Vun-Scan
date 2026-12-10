@@ -898,7 +898,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             staged.pop(min(staged, key=lambda k: staged[k][0]))
         token = secrets.token_urlsafe(16)
         staged[token] = (now, plan)
-        return render(request, "import_preview.html", plan=plan, error=None, filename=file.filename, token=token)
+        labels = {p["key"]: p["label"] for p in catalog.all_products(database)}
+        return render(request, "import_preview.html", plan=plan, error=None, filename=file.filename, token=token,
+                      labels=labels)
 
     @app.post("/assets/import/confirm")
     async def assets_import_confirm(token: str = Form(...)):

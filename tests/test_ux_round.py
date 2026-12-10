@@ -193,3 +193,18 @@ def test_rejected_edit_keeps_when_the_version_was_confirmed(site):
     c.post(f"/assets/{aid}/checked", headers=O)
     page = c.post(f"/assets/{aid}", data={"name": "x", "identifiers": "", "keywords": ""}, headers=O).text
     assert "Last confirmed never" not in page and "Last confirmed" in page
+
+
+def test_import_reads_common_header_spellings_and_version_prefixes(tmp_path):
+    from vunscan import db as dbm, importer
+    database = dbm.Database(tmp_path / "v.db")
+    csv = ("Vendor,Model No.,FW Ver.,Qty\n"
+           "Dell,PowerEdge R750,ESXi 8.0 U2,2\n"
+           "HPE,ProLiant DL380 Gen10,iLO 5 v2.72,1\n"
+           "Ubiquiti,UDM Pro,6.0.17,2\n").encode()
+    plan = importer.plan(database, "inv.csv", csv)
+    rows = {r.values["model"]: r for r in plan.rows}
+    assert set(plan.columns) >= {"model", "version"}
+    assert rows["ProLiant DL380 Gen10"].values["version"] == "2.72"
+    assert any("ESXi" in n and "checked as" in n for n in rows["PowerEdge R750"].notes)   # an ESXi version on an iDRAC row
+    assert rows["UDM Pro"].values["_preset"] == "unifi-os" and rows["UDM Pro"].action == "add"

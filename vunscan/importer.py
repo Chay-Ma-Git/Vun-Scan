@@ -59,14 +59,18 @@ ALIASES = {
     "asset": "name", "asset_name": "name", "asset_group": "name", "group": "name", "hostname": "name", "host": "name",
     "type": "category", "device_type": "category",
     "manufacturer": "vendor", "make": "vendor", "brand": "vendor",
-    "model_number": "model", "model_name": "model", "product": "model", "part_number": "model", "pid": "model", "sku": "model",
+    "model_number": "model", "model_name": "model", "model_no": "model", "model_nr": "model", "model_num": "model",
+    "model_": "model", "device_model": "model", "hardware_model": "model", "hw_model": "model", "product": "model", "part_number": "model", "pid": "model", "sku": "model",
     "qty": "quantity", "count": "quantity", "units": "quantity",
     "firmware": "version", "firmware_version": "version", "os_version": "version", "software_version": "version", "fw": "version",
+    "fw_ver": "version", "fw_version": "version", "firmware_ver": "version", "sw_version": "version", "sw_ver": "version",
+    "ver": "version", "version_number": "version", "os_ver": "version", "running_version": "version",
     "update": "version_update", "patch": "version_update", "patch_level": "version_update", "update_patch_level": "version_update",
     "build_number": "build",
-    "site": "location", "datacenter": "location", "data_center": "location", "rack": "location",
+    "site": "location", "site_rack": "location", "datacenter": "location", "data_center": "location", "rack": "location",
     "team": "owner", "responsible": "owner",
-    "warranty": "warranty_end", "warranty_expiry": "warranty_end", "warranty_end_date": "warranty_end",
+    "warranty": "warranty_end", "warranty_expiry": "warranty_end", "warranty_end_date": "warranty_end", "support_end": "warranty_end",
+    "support_end_date": "warranty_end", "end_of_warranty": "warranty_end",
     "eol": "eol_date", "end_of_life": "eol_date", "end_of_support": "eol_date", "eos": "eol_date",
     "comment": "notes", "comments": "notes", "note": "notes",
 }
@@ -357,6 +361,16 @@ def plan(database: dbm.Database, filename: str, data: bytes) -> Plan:
                 # below 7.9 and so changes which advisories match. A CSV cannot tell us, so check plain numbers.
                 r.notes.append(f"check the version: {v[k]} looks like a number, and Excel drops trailing zeros "
                                f"(7.10 becomes 7.1, a different version). Format the column as Text if it was changed")
+        # "iLO 5 v2.72", "DSM 7.1.1-42962", "ESXi 8.0 U2": keep the version, say what was dropped
+        prefix = ""
+        m = re.match(r"^\s*([A-Za-z][A-Za-z\- ]*?)\s*(?:\d+\s+)?v(?=\d)", v["version"]) or \
+            re.match(r"^\s*([A-Za-z][A-Za-z\-]*(?:\s+[A-Za-z][A-Za-z\-]*)*)\s+(?=\d)", v["version"])
+        if m and not re.fullmatch(r"v", m.group(1), re.I):
+            prefix, rest = m.group(1).strip(), v["version"][m.end():].strip()
+            r.notes.append(f"version read as {rest} (from \"{v['version']}\")")
+            v["version"] = rest
+        elif re.match(r"^\s*v(?=\d)", v["version"], re.I):
+            v["version"] = v["version"].strip()[1:]
         if not (v["vendor"] or v["model"]):
             r.action = "skip"
             r.notes.append("no vendor or model")
@@ -385,8 +399,14 @@ def plan(database: dbm.Database, filename: str, data: bytes) -> Plan:
         except ValueError as e:
             r.errors.append(f"identifiers: {e}")
         if not idents and not kws and not r.errors:
-            r.errors.append(f"VunScan does not know \"{v['vendor']} {v['model']}\" yet. Add it once as a product "
-                            "(Add > New product), then import again; or fill the identifiers / keywords columns")
+            what = f"{v['vendor']} {v['model']}".strip()
+            r.errors.append(f"VunScan has no product for \"{what}\" yet. Add one device of it with Add… › Asset (it can "
+                            "search NVD for the product), then import again; or fill the identifiers / keywords columns")
+        generic = {"version", "ver", "release", "firmware", "fw", "build", "os", "software", "sw", "v"}
+        if preset and prefix and prefix.lower() not in generic and not any(w.lower() in (preset["label"] + " " + " ".join(preset.get("keywords", []))).lower()
+                                         for w in prefix.split()):
+            r.notes.append(f"the version says \"{prefix}\", but this row is checked as \"{preset['label']}\": "
+                           "make sure that is the product whose version this is")
         v["_identifiers"], v["_keywords"] = idents, kws
         v["_preset"] = (preset or {}).get("key", "")
         v["name"] = v["name"] or f"{v['vendor']} {v['model']}".strip()

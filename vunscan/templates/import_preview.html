@@ -35,9 +35,11 @@
   <div class="card kpi"><div class="label">Skipped</div><div class="value">{{ n_skip }}</div><div class="sub">no vendor or model</div></div>
 </div>
 
+{% if plan.ignored_columns and ('model' not in plan.columns or 'version' not in plan.columns) %}<div class="banner warn" role="status">{{ icon('alert') }}<div>
+  <strong>No column was read as {{ 'Model' if 'model' not in plan.columns else 'Version' }}.</strong> If one of these is it, rename its header (to <span class="mono">{{ 'Model' if 'model' not in plan.columns else 'Version' }}</span>) and upload the file again: <span class="mono">{{ plan.ignored_columns|join(', ') }}</span>.</div></div>{% endif %}
 <div class="banner info">{{ icon('check') }}<div>
   Read as <strong>{{ plan.source }}</strong>. Columns used: <span class="mono">{{ plan.columns|sort|join(', ') }}</span>.
-  {% if plan.ignored_columns %}<br>Ignored (not VunScan columns): <span class="mono">{{ plan.ignored_columns|join(', ') }}</span>.{% endif %}
+  {% if plan.ignored_columns %}<br>Not used: <span class="mono">{{ plan.ignored_columns|join(', ') }}</span>.{% endif %}
   {% for n in plan.file_notes %}<br>{{ n }}{% endfor %}
 </div></div>
 
@@ -50,7 +52,7 @@
     {% for r in plan.rows %}
       <tr class="{{ 'row-error' if r.action == 'error' }}">
         <td class="num mono small">{{ r.line }}</td>
-        <td class="col-main"><div class="cell-title">{{ r.values.name or '—' }}</div><div class="cell-sub">{{ r.values.vendor }} {{ r.values.model }}{% if r.values.category %} · {{ r.values.category }}{% endif %}</div></td>
+        <td class="col-main"><div class="cell-title">{{ r.values.name or '—' }}</div><div class="cell-sub">{{ r.values.vendor }} {{ r.values.model }}{% if r.values.category %} · {{ r.values.category }}{% endif %}</div>{% if r.values._preset and r.action != 'skip' %}<div class="small">Checked as <strong>{{ labels.get(r.values._preset, r.values._preset) }}</strong></div>{% elif r.action not in ['skip', 'error'] %}<div class="small faint">Checked by its own identifiers / keywords</div>{% endif %}</td>
         <td class="mono small ver"><div class="trunc">{{ r.values.version or '—' }}{% if r.values.version_update %} {{ r.values.version_update }}{% endif %}</div></td>
         <td class="num mono">{{ r.values.quantity }}</td>
         <td class="result">
