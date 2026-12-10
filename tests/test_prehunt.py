@@ -829,3 +829,60 @@ def test_hardware_long_name_nvd_change_is_not_a_removal(e):
     e.scan()
     f = e.q("SELECT status, resolved_from FROM findings")[0]
     assert f["resolved_from"] is None, (f, notes(e))
+
+
+# ---------- sixth look: last identifier removed, keyword notes, odd match records ----------
+from vunscan import scanner  # noqa: E402
+
+def test_cisco_only_last_identifier_removed_keeps_decision(e):
+    aid = e.add("sw", ["o:cisco:nx-os"], "9.4(2)")
+    with e.db.connect() as c:
+        store_cisco_cve(c, "CVE-2099-7001", ADV)
+    match(e, {aid: hit("CVE-2099-7001")}); accept(e)
+    e.x("UPDATE assets SET identifiers='[]' WHERE id=?", aid)
+    match(e, {})
+    f = e.q("SELECT resolved_from FROM findings")[0]
+    e.x("UPDATE assets SET identifiers=? WHERE id=?", json.dumps(["o:cisco:nx-os"]), aid)
+    match(e, {aid: hit("CVE-2099-7001")})
+    print(f, notes(e), e.q("SELECT status FROM findings"))
+    assert f["resolved_from"] is None   # expected by the conservative rule
+
+def test_keyword_only_last_keyword_removed_keeps_decision(e):
+    aid = e.add("k", [], keywords=["fooware"])
+    c1 = cve("CVE-2099-8001", [], desc="fooware is broken")
+    c1["vulnStatus"] = "Awaiting Analysis"
+    e.set_cves([c1]); e.scan(); assert e.open() == {"CVE-2099-8001"}
+    accept(e)
+    e.x("UPDATE assets SET keywords='[]' WHERE id=?", aid)
+    e.add("other", ["o:x:y"], "1")   # inventory not empty
+    e.scan()
+    f = e.q("SELECT resolved_from FROM findings")[0]
+    print(f, notes(e))
+    assert f["resolved_from"] is None
+
+def test_keyword_removed_other_keyword_stays_note(e):
+    aid = e.add("k", [], keywords=["fooware", "barware"])
+    c1 = cve("CVE-2099-8002", [], desc="fooware is broken")
+    c1["vulnStatus"] = "Awaiting Analysis"
+    e.set_cves([c1]); e.scan(); assert e.open() == {"CVE-2099-8002"}
+    accept(e)
+    e.x("UPDATE assets SET keywords=? WHERE id=?", json.dumps(["barware"]), aid)
+    e.scan()
+    f = e.q("SELECT resolved_from FROM findings")[0]
+    print(f, notes(e))
+    assert f["resolved_from"] is None
+    assert "keyword" in notes(e)[0].lower(), notes(e)
+
+@pytest.mark.parametrize("matched", [None, "", "\n", "cpe:2.3:", "cpe:2.3:a", "junk", "cpe:2.3:A:V:P\n",
+                                     "cpe:2.3:a:v:p\\:q:*", "cpe:2.3:*:v:p"])
+def test_no_exception(e, matched):
+    f = {"matched": matched, "confidence": "confirmed", "cve_id": "x"}
+    r = scanner.sources_removed(None, f, set())
+    print(repr(matched), r)
+
+def test_case_and_escape():
+    f = {"matched": "cpe:2.3:A:Vendor:Prod:*", "confidence": "confirmed"}
+    assert scanner.sources_removed(None, f, {"a:vendor:prod"}) is False
+    i = cpe.Identity.parse("cpe:2.3:a:v:p\\:q:1")
+    f = {"matched": "cpe:2.3:a:v:p\\:q:*:*", "confidence": "confirmed"}
+    assert scanner.sources_removed(None, f, {i.key.lower()}) is False

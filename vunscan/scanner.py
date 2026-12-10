@@ -545,14 +545,18 @@ class Scanner:
                     if cid in wanted or f["status"] in ("resolved", "not_affected"):
                         continue
                     if unwatched:
-                        self._auto_resolve(c, f, now, "The asset group no longer has product identifiers or keywords to watch.")
+                        self._auto_resolve(c, f, now, "The asset group no longer has product identifiers or keywords to watch.",
+                                           remember=sources_removed(c, f, watching))
                     elif (st := c.execute("SELECT vuln_status FROM cves WHERE id=?", (cid,)).fetchone()) \
                             and st[0] == "Rejected":
                         self._auto_resolve(c, f, now, "NVD rejected this CVE record.", remember=False)
                     elif sources_removed(c, f, watching):
-                        # What found it (the identifier, keyword or Cisco OS) is no longer on this group. If it is
-                        # put back and the finding matches again, the team's decision comes back with it.
+                        # The NVD identifiers that found it are no longer on this group. If one is put back and
+                        # the finding matches again, the team's decision comes back with it.
                         self._auto_resolve(c, f, now, "The identifier or keyword that matched it was removed from the asset group.")
+                    elif f["confidence"] == cpe.KEYWORD:
+                        self._auto_resolve(c, f, now, "The keyword no longer matches: it was taken off the asset group, "
+                                           "or NVD's description changed.", remember=False)
                     elif (cid in candidates and not dbm.loads(candidates[cid]["configurations"])) or \
                             (cid not in candidates and st and st[0] not in ("OSV", "Cisco")):
                         self._auto_resolve(c, f, now, "NVD's record no longer names this product.", remember=False)

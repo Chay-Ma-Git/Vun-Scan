@@ -427,7 +427,12 @@ try {
     -Principal $principal -Settings $scanSettings `
     -Description "Vulnerability scan. Last Run Result 0x1 = scan failed (see web UI > Scans); 0x2 = another scan was running; 0x3 = email failed. Output: $logs\scan.log" -Force | Out-Null
   $finished = $true
-  if ($script:noted) { Remove-Item -Force $stuckNote, $cfgBefore -ErrorAction SilentlyContinue }
+  if ($script:noted) {
+    Remove-Item -Force $stuckNote, $cfgBefore -ErrorAction SilentlyContinue
+    if (Test-Path $stuckNote) {   # would block the next run with steps that are wrong now
+      Write-Host "The upgrade finished, but $stuckNote could not be deleted (in use?). Delete it by hand; do NOT follow its steps." -ForegroundColor Red
+    }
+  }
 } finally {
   if (-not $finished) {
     $undone = $script:moved.Count -gt 0 -or $script:venvMoved
@@ -452,9 +457,9 @@ try {
       if (Test-Path $oldVenv) { $stuck += $oldVenv } else { Rename-Item $keptVenv ".venv" -ErrorAction SilentlyContinue }
     }
     if (Test-Path $newVenv) { Remove-Item -Recurse -Force $newVenv -ErrorAction SilentlyContinue }
-    if (Test-Path $cfgBefore) {
+    if ($script:noted -and (Test-Path $cfgBefore)) {   # only this run's copy
       Copy-Item -Force $cfgBefore $cfg -ErrorAction SilentlyContinue
-      if ((Read-Utf8 $cfg) -ne (Read-Utf8 $cfgBefore)) { $stuck += $cfg }
+      try { if ((Read-Utf8 $cfg) -cne (Read-Utf8 $cfgBefore)) { $stuck += $cfg } } catch { $stuck += $cfg }
     }
     # Checked, not assumed: each step above can fail quietly.
     foreach ($dir in $script:moved) {
