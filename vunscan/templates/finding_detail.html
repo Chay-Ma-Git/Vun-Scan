@@ -22,7 +22,7 @@
     {% endif %}
     {% if f.confidence != 'confirmed' %}
     <section class="callout">
-      {% if f.confidence == 'platform' %}<strong>Platform unverified.</strong> The CVE applies to this software version only on certain hardware. Add a hardware identifier (h:vendor:model) to the asset to confirm or rule it out automatically.
+      {% if f.confidence == 'platform' %}<strong>Platform unverified.</strong> The CVE applies to this software version only on certain hardware. Open the asset group and add the device's hardware model under “What to match against”, so VunScan can confirm or rule it out on the next scan.
       {% elif f.confidence == 'version_unknown' %}<strong>Version unknown.</strong> Record the asset's version so the scanner can check the affected range.
       {% else %}<strong>Keyword watch.</strong> NVD has not analysed this CVE yet, so there are no version ranges. It mentions a product you watch; read the advisory and decide.{% endif %}
     </section>
@@ -32,8 +32,8 @@
       <div class="card-head"><h2>Details</h2></div>
       <div class="card-body">
         <dl class="facts">
-          <div><dt>CVSS</dt><dd>{{ f.cvss_score or '—' }}</dd></div>
-          <div><dt>EPSS (30-day)</dt><dd>{% if f.epss is not none %}{{ '%.2f'|format(f.epss*100) }}%{% else %}—{% endif %}</dd></div>
+          <div><dt>Severity score <span class="faint">(CVSS, 0–10)</span></dt><dd>{{ f.cvss_score or '—' }}</dd></div>
+          <div><dt>Chance of attack, next 30 days <span class="faint">(EPSS)</span></dt><dd>{% if f.epss is not none %}{{ '%.2f'|format(f.epss*100) }}%{% else %}—{% endif %}</dd></div>
           <div><dt>Match</dt><dd>{{ CONF[f.confidence] }}</dd></div>
           <div><dt>Published</dt><dd>{{ f.published|d }}</dd></div>
           <div><dt>First seen</dt><dd>{{ f.first_seen|d }}</dd></div>
@@ -48,7 +48,7 @@
     {% if f.matched %}
     <section class="card">
       <div class="card-head"><h2>Why it matched</h2></div>
-      <div class="card-body"><pre class="log sm">{{ f.matched }}</pre></div>
+      <div class="card-body"><p class="small muted mb-3">The vulnerability record names these products and versions, and your asset group matches them:</p><pre class="log sm">{{ f.matched }}</pre></div>
     </section>
     {% endif %}
 
@@ -57,7 +57,8 @@
       <div class="card-body refs">
         {% if f.cve_id.startswith('CVE-') %}<a href="https://nvd.nist.gov/vuln/detail/{{ f.cve_id }}" target="_blank" rel="noopener noreferrer"><span class="trunc">NVD — {{ f.cve_id }}</span></a>
         {% else %}<a href="https://osv.dev/vulnerability/{{ f.cve_id }}" target="_blank" rel="noopener noreferrer"><span class="trunc">OSV — {{ f.cve_id }}</span></a>{% endif %}
-        {% for r in (f.refs|loads)[:12] %}<a href="{{ r.url|safe_url }}" target="_blank" rel="noopener noreferrer">{% if 'Vendor Advisory' in r.tags %}<span class="badge accent">Vendor advisory</span>{% endif %}<span class="trunc">{{ r.url }}</span></a>{% endfor %}
+        {% set refs = f.refs|loads %}{% for r in refs[:12] %}<a href="{{ r.url|safe_url }}" target="_blank" rel="noopener noreferrer">{% if 'Vendor Advisory' in r.tags %}<span class="badge accent">Vendor advisory</span>{% endif %}<span class="trunc">{{ r.url }}</span></a>{% endfor %}
+        {% if refs|length > 12 %}<p class="small muted mb-0">{{ refs|length - 12 }} more link{{ 's' if refs|length - 12 != 1 }} on the {% if f.cve_id.startswith('CVE-') %}NVD{% else %}OSV{% endif %} page above.</p>{% endif %}
       </div>
     </section>
   </div>
@@ -78,8 +79,8 @@
             <div class="field m-0"><label for="owner">Owner</label><input id="owner" name="owner" value="{{ f.owner }}" placeholder="Who fixes it"></div>
             <div class="field m-0"><label for="ticket">Ticket / change #</label><input id="ticket" name="ticket" value="{{ f.ticket }}" placeholder="CHG0012345"></div>
           </div>
-          <div class="field mt-4" id="until-field"><label for="until">Accept until</label><input type="date" id="until" name="accepted_until" value="{{ f.accepted_until or '' }}"><div class="hint">Required. Max one year. When it lapses the finding returns to review.</div></div>
-          <div class="field mt-4"><label for="note">Note / justification</label><textarea id="note" name="note" rows="3" placeholder="e.g. Management interface is on isolated OOB VLAN; upgrade scheduled for Q1 window">{{ f.status_note }}</textarea></div>
+          <div class="field mt-4" id="until-field"><label for="until">Accept until</label><input type="date" id="until" name="accepted_until" value="{{ f.accepted_until or '' }}"><div class="hint">At most one year. When it lapses the finding returns to review.</div></div>
+          <div class="field mt-4"><label for="note">Note <span class="faint" id="note-need"></span></label><textarea id="note" name="note" rows="3" placeholder="e.g. Management interface is on isolated OOB VLAN; upgrade scheduled for Q1 window">{{ f.status_note }}</textarea></div>
           {% if siblings %}<label class="chk mb-3"><input type="checkbox" name="apply_all" value="{{ siblings|map(attribute='id')|join(',') }}">Also apply to {{ siblings|length }} other asset group{{ '' if siblings|length == 1 else 's' }} with this CVE</label>{% endif %}
           <div id="status-error" class="banner err" role="alert" hidden></div>
           <div id="status-ok" class="banner ok" role="status" hidden>{{ icon('check') }}<div>Saved.</div></div>

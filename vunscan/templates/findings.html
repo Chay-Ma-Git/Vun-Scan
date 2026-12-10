@@ -4,7 +4,7 @@
 {% set here = (request.url.path ~ ('?' ~ request.url.query if request.url.query else ''))|urlencode %}
 {% set st = params.get('status', 'open') %}
 <div class="page-head">
-  <div><div class="eyebrow"><b>$</b> vunscan findings --{{ st }}</div><h1>Findings</h1><p>One row per CVE per asset group. Select rows to triage several at once.</p>
+  <div><div class="eyebrow"><b>$</b> vunscan findings --{{ st }}</div><h1>Findings</h1><p>One row per CVE per asset group.{% if can_edit %} Tick rows to update several at once.{% endif %}</p>
   {% set unsure = sure.values()|sum - sure.get('confirmed', 0) %}
   {% if unsure %}<p class="small mb-0">{{ sure.get('confirmed', 0) }} open finding{{ 's' if sure.get('confirmed', 0) != 1 }} confirmed by version; <a href="?{{ qs(params, match='check', status='open') }}">{{ unsure }} need a person to check</a> ({% for k in ['platform', 'version_unknown', 'keyword'] if sure.get(k) %}{{ sure[k] }} {{ CONF[k]|lower }}{{ ', ' if not loop.last }}{% endfor %}).</p>{% endif %}</div>
   <div class="actions"><a class="btn" href="/findings.csv?{{ request.query_params }}">{{ icon('download') }}Export CSV</a></div>
@@ -26,6 +26,13 @@
     <label class="chk"><input type="checkbox" name="overdue" value="1" {% if params.get('overdue') %}checked{% endif %}>Overdue</label>
     <span class="muted small push">{% if total > rows|length %}Showing the first {{ "{:,}".format(rows|length) }} of {{ "{:,}".format(total) }}: narrow the filters, or Export CSV for all{% else %}{{ total }} result{{ '' if total == 1 else 's' }}{% endif %}</span>
   </form>
+  {% if can_edit %}<div class="bulk" id="bulk" role="region" aria-label="Bulk update">
+  <strong id="bulk-n">0 selected</strong>
+  <select id="bulk-status" aria-label="New status">{% for k, s in STATUSES.items() if is_admin or k != 'risk_accepted' %}<option value="{{ k }}">{{ s.label }}</option>{% endfor %}</select>
+  <button class="btn sm primary" id="bulk-go" type="button">Update…</button>
+  <button class="btn sm plain" id="bulk-clear" type="button">Clear</button>
+</div>{% endif %}
+  <div class="banner ok" id="bulk-done" role="status" hidden></div>
   {% if rows %}
   <div class="table-wrap scroll">
   <table class="data" id="findings-table">
@@ -38,7 +45,7 @@
       <tr data-href="/findings/{{ f.id }}?back={{ here }}">
         {% if can_edit %}<td data-stop class="check"><label class="cell-hit"><input type="checkbox" class="row-check" value="{{ f.id }}" aria-label="Select {{ f.cve_id }} on {{ f.asset }}"></label></td>{% endif %}
         <td class="nowrap">{{ sevm(f.severity, f.cvss_score) }}</td>
-        <td><a class="cve" href="/findings/{{ f.id }}?back={{ here }}">{{ f.cve_id }}</a>{% if f.kev or (f.epss and f.epss >= 0.1) %}<div class="hstack mt-1">{% if f.kev %}<span class="badge kev" title="CISA Known Exploited Vulnerability">KEV</span>{% endif %}{% if f.epss and f.epss >= 0.1 %}<span class="badge bad" title="EPSS: probability of exploitation in the next 30 days">EPSS {{ '%.0f'|format(f.epss*100) }}%</span>{% endif %}</div>{% endif %}</td>
+        <td><a class="cve" href="/findings/{{ f.id }}?back={{ here }}">{{ f.cve_id }}</a>{% if f.kev or (f.epss and f.epss >= 0.1) %}<div class="hstack mt-1">{% if f.kev %}<span class="badge kev" title="On CISA’s list of vulnerabilities attackers are actively using">Exploited</span>{% endif %}{% if f.epss and f.epss >= 0.1 %}<span class="badge bad" title="EPSS: the chance this is attacked in the next 30 days">{{ '%.0f'|format(f.epss*100) }}% attack chance</span>{% endif %}</div>{% endif %}</td>
         <td class="col-main"><div class="cell-title">{{ f.asset }}{% if f.quantity > 1 %} <span class="faint">×{{ f.quantity }}</span>{% endif %}{% if f.confidence != 'confirmed' %} <span class="badge warn" title="How sure the match is - open for details">{{ CONF[f.confidence] }}</span>{% endif %}</div><div class="cell-sub">{{ f.description }}</div></td>
         <td class="mono small p2 ver"><div class="trunc">{{ f.version or '?' }}{% if f.version_update %} {{ f.version_update }}{% endif %}</div>{% if f.fixed_in %}<div class="text-ok trunc"><span class="faint">→</span> {{ f.fixed_in }}</div>{% endif %}</td>
         <td>{{ status(f.status) }}{% if f.status == 'risk_accepted' %}<div class="faint small">until {{ f.accepted_until }}</div>{% elif f.owner %}<div class="faint small">{{ f.owner }}</div>{% endif %}</td>
@@ -48,21 +55,18 @@
     </tbody>
   </table></div>
   {% else %}
-    <div class="empty">{{ icon('check') }}<h3>No findings match</h3>Try another filter{% if can_edit %}, or run a scan{% endif %}.</div>
+    {% set filtered = params.get('q') or params.get('severity') or params.get('match') or params.get('category') or params.get('asset') or params.get('kev') or params.get('overdue') %}
+    <div class="empty">{{ icon('check') }}<h2 class="h3">{% if filtered %}No findings match these filters{% elif st == 'resolved' %}Nothing resolved yet{% elif st in ['open', 'new'] %}No open findings{% else %}No findings{% endif %}</h2>
+      {% if filtered %}<a class="btn sm mt-2" href="?status={{ st }}">Clear Filters</a>{% elif st in ['open', 'new'] %}Nothing in your inventory matches a known vulnerability right now.{% endif %}</div>
   {% endif %}
 </section>
 
-{% if can_edit %}<div class="bulk" id="bulk" role="region" aria-label="Bulk update">
-  <strong id="bulk-n">0 selected</strong>
-  <select id="bulk-status" aria-label="New status">{% for k, s in STATUSES.items() if is_admin or k != 'risk_accepted' %}<option value="{{ k }}">{{ s.label }}</option>{% endfor %}</select>
-  <button class="btn sm primary" id="bulk-go" type="button">Update…</button>
-  <button class="btn sm plain" id="bulk-clear" type="button">Clear</button>
-</div>
+{% if can_edit %}
 <dialog id="bulk-why" class="narrow" aria-labelledby="bulk-why-title">
   <form method="dialog" id="bulk-why-form">
     <div class="form-section"><h2 id="bulk-why-title" class="mb-3">Set <span id="bulk-why-n"></span> to “<span id="bulk-why-status"></span>”</h2>
       <div class="field" id="bulk-until-field"><label for="bulk-until">Accept until</label><input type="date" id="bulk-until"><div class="hint">At most one year. When it lapses the findings return to review.</div></div>
-      <div class="field mb-0"><label for="bulk-note">Justification</label><textarea id="bulk-note" rows="3" required placeholder="e.g. Management interface is on isolated OOB VLAN; upgrade scheduled for Q1 window"></textarea><div class="hint">Recorded with your name on every selected finding.</div></div>
+      <div class="field mb-0"><label for="bulk-note">Note <span class="faint" id="bulk-note-need">(required)</span></label><textarea id="bulk-note" rows="3" placeholder="e.g. Management interface is on isolated OOB VLAN; upgrade scheduled for Q1 window"></textarea><div class="hint">Recorded with your name on every selected finding.</div><div class="banner err mt-2 mb-0" id="bulk-why-err" role="alert" hidden></div></div>
     </div>
     <div class="form-section actions end"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button class="btn primary" id="bulk-why-go">Update</button></div>
   </form>

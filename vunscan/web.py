@@ -12,6 +12,7 @@ import time
 
 import httpx
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
 import threading
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -274,7 +275,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         return resp
 
-    def render(request: Request, name: str, **ctx):
+    def render(request: Request, name: str, status_code: int = 200, **ctx):
         h = health()
         last = h["last_scan"]
         stale = "scan_overdue" in h["problems"]
@@ -286,7 +287,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                                                     "can_edit": role in ("operator", "admin"),
                                                     "is_admin": role == "admin", "last_scan": last,
                                                     "stale": stale, "health": h, "running": running, "nav_new": new_count,
-                                                    "path": request.url.path, "today": dbm.today(), **ctx})
+                                                    "path": request.url.path, "today": dbm.today(), **ctx},
+                                     status_code=status_code)
 
     @app.get("/healthz")
     def healthz():
@@ -332,9 +334,35 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     def whoami(request: Request):
         return {"user": request.state.user, "role": request.state.role}
 
+    def _wants_page(request: Request) -> bool:
+        # A person following a link (an old email, a bookmark) gets a page; scripts keep getting JSON.
+        return (request.method == "GET" and not request.url.path.startswith(("/api/", "/static/"))
+                and "text/html" in request.headers.get("accept", ""))
+
+    def _error_page(request: Request, code: int):
+        if code == 404:
+            title, text = "Not found", ("This page doesn't exist. If you followed a link to a finding or an asset "
+                                        "group, it may have been deleted.")
+        elif code == 403:
+            title, text = "Not allowed", "Your account can't open this page. Ask an admin if you need access."
+        else:
+            title, text = "Something went wrong", "VunScan couldn't show this page. Try again in a moment."
+        try:
+            return render(request, "error.html", code=code, title=title, text=text, status_code=code)
+        except Exception:   # the page itself must never fail: fall back to plain text
+            return PlainTextResponse(f"{code} {title}", status_code=code)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_error(request: Request, exc: StarletteHTTPException):
+        if exc.status_code in (403, 404) and _wants_page(request):
+            return _error_page(request, exc.status_code)
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=getattr(exc, "headers", None))
+
     @app.exception_handler(OverflowError)
     async def _too_big(request: Request, exc: OverflowError):
         # /assets/99999999999999999999/edit and the like: a number SQLite cannot hold matches nothing
+        if _wants_page(request):
+            return _error_page(request, 404)
         return JSONResponse({"error": "Not found"}, status_code=404)
 
     @app.post("/logout")

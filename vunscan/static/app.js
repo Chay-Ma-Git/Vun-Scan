@@ -21,13 +21,37 @@
   });
 
   // filters auto-submit
+  // A mouse choice applies at once. With the keyboard, arrow keys only move through the options (a
+  // closed <select> fires 'change' on every arrow press): the choice applies on Enter or on leaving the
+  // field, so people can browse the list (WCAG 3.2.2). Focus comes back to the same control afterwards.
   const ff = $('#filter-form');
-  if (ff) $$('select, input[type=checkbox]', ff).forEach(el => el.addEventListener('change', () => ff.submit()));
+  if (ff) {
+    const go = el => { store.put('vunscan-filter-focus', el.name); ff.submit(); };
+    $$('input[type=checkbox]', ff).forEach(el => el.addEventListener('change', () => go(el)));
+    $$('select', ff).forEach(el => {
+      let byKey = false, pending = false;
+      el.addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); if (pending) go(el); return; }
+        if (e.key !== 'Tab') byKey = true;
+      });
+      el.addEventListener('pointerdown', () => { byKey = false; });
+      el.addEventListener('change', () => { if (byKey) { pending = true; byKey = false; } else go(el); });
+      el.addEventListener('blur', () => { if (pending) go(el); });
+    });
+    const back = store.get('vunscan-filter-focus');
+    if (back) { store.drop('vunscan-filter-focus'); const el = ff.elements[back]; if (el && el.focus) el.focus(); }
+  }
 
   // ---------- finding page ----------
   // Old links (/findings#f12) used to open a side panel; send them to the finding's own page.
   const old = location.pathname === '/findings' && location.hash.match(/^#f(\d+)$/);
   if (old) location.replace(`/findings/${old[1]}`);
+  // /scans#scan-12 (from the "last scan failed" banner) opens that scan's log.
+  const scanRow = location.pathname === '/scans' && location.hash.match(/^#scan-(\d+)$/) && document.getElementById(location.hash.slice(1));
+  if (scanRow && scanRow.nextElementSibling) {
+    scanRow.nextElementSibling.hidden = false;
+    $$('[aria-expanded]', scanRow).forEach(b => b.setAttribute('aria-expanded', 'true'));
+  }
 
   // JSON request that always ends in a readable message (also for a plain-text 403, or the server being down).
   async function api(url, body, method = 'POST') {
@@ -59,16 +83,32 @@
     const ok = $('#status-ok', f);
     if (store.get('vunscan-saved') === f.dataset.id) { ok.hidden = false; store.drop('vunscan-saved'); }
     const until = $('#until-field', f);
-    const sync = () => { until.hidden = f.status.value !== 'risk_accepted'; };
+    const NEEDS_WHY = ['risk_accepted', 'not_affected', 'mitigated', 'eol'];
+    // Say up front what each choice needs, and let the browser check it, instead of one server error at a time.
+    const sync = () => {
+      const st = f.status.value, accept = st === 'risk_accepted';
+      until.hidden = !accept;
+      f.accepted_until.required = accept;
+      f.accepted_until.min = daysFromNow(1); f.accepted_until.max = daysFromNow(365);
+      $('#note-need', f).textContent = NEEDS_WHY.includes(st) ? '(required)' : '(optional)';
+    };
     $$('input[name=status]', f).forEach(i => i.addEventListener('change', sync));
     sync();
     if (!f.accepted_until.value || f.accepted_until.value <= ymd(new Date())) {   // empty, or left over from an expired acceptance
       f.accepted_until.value = daysFromNow(90);
     }
+    // Leaving with unsaved changes asks first (the browser's own prompt).
+    let dirty = false;
+    f.addEventListener('input', () => { dirty = true; });
+    f.addEventListener('change', () => { dirty = true; });
+    window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
     f.addEventListener('submit', async e => {
       e.preventDefault();
       const err = $('#status-error', f);
       err.hidden = true;
+      if (NEEDS_WHY.includes(f.status.value) && !f.note.value.trim()) {
+        err.textContent = 'Add a short note explaining why.'; err.hidden = false; f.note.focus(); return;
+      }
       const all = f.apply_all;
       const base = { status: f.status.value, note: f.note.value };
       if (f.status.value === 'risk_accepted') base.accepted_until = f.accepted_until.value;
@@ -78,6 +118,7 @@
           await postStatus({ ...base, ids: [f.dataset.id], owner: f.owner.value, ticket: f.ticket.value });
           if (all && all.checked) await postStatus({ ...base, ids: all.value.split(',') });
           store.put('vunscan-saved', f.dataset.id);
+          dirty = false;
           location.reload();
         } catch (ex) { err.textContent = ex.message; err.hidden = false; return false; }
       });
@@ -101,28 +142,38 @@
     window.addEventListener('pageshow', upd);
     if (selAll) selAll.addEventListener('change', e => { boxes.forEach(b => (b.checked = e.target.checked)); upd(); });
     $('#bulk-clear').addEventListener('click', () => { boxes.forEach(b => (b.checked = false)); if (selAll) selAll.checked = false; upd(); });
-    const why = $('#bulk-why'), until = $('#bulk-until'), note = $('#bulk-note');
-    const send = payload => busy($('#bulk-go'), async () => {
-      try { await postStatus(payload); location.reload(); } catch (ex) { alert(ex.message); return false; }
-    });
+    const why = $('#bulk-why'), until = $('#bulk-until'), note = $('#bulk-note'), err = $('#bulk-why-err');
+    const done = $('#bulk-done'), doneMsg = store.get('vunscan-bulk-done');
+    if (done && doneMsg) { done.textContent = doneMsg; done.hidden = false; store.drop('vunscan-bulk-done'); }
+    // Every bulk change is confirmed in a dialog that says what will happen, and the result is reported
+    // after the reload. Errors stay in the dialog, next to what needs fixing.
     $('#bulk-go').addEventListener('click', () => {
       const ids = boxes.filter(b => b.checked).map(b => b.value);
-      const sel = $('#bulk-status'), status = sel.value;
-      if (!['risk_accepted', 'not_affected', 'mitigated', 'eol'].includes(status)) return send({ ids, status, note: '' });
-      // These need a reason (and a risk acceptance an end date): ask in a real form, with a date picker.
-      $('#bulk-why-n').textContent = ids.length === 1 ? '1 finding' : `${ids.length} findings`;
-      $('#bulk-why-status').textContent = sel.selectedOptions[0].textContent;
+      if (!ids.length) return;
+      const sel = $('#bulk-status'), status = sel.value, label = sel.selectedOptions[0].textContent;
+      const what = ids.length === 1 ? '1 finding' : `${ids.length} findings`;
+      const needsWhy = ['risk_accepted', 'not_affected', 'mitigated', 'eol'].includes(status);
+      $('#bulk-why-n').textContent = what;
+      $('#bulk-why-status').textContent = label;
       const accept = status === 'risk_accepted';
       $('#bulk-until-field').hidden = !accept;
       until.required = accept;
       until.min = daysFromNow(1); until.max = daysFromNow(365);
       if (accept && !until.value) until.value = daysFromNow(90);
+      $('#bulk-note-need').textContent = needsWhy ? '(required)' : '(optional)';
+      err.hidden = true;
       why.showModal();
       note.focus();
-      $('#bulk-why-form').onsubmit = e => {
+      $('#bulk-why-form').onsubmit = async e => {
         e.preventDefault();
-        why.close();
-        send({ ids, status, note: note.value.trim(), ...(accept ? { accepted_until: until.value } : {}) });
+        if (needsWhy && !note.value.trim()) { err.textContent = 'Add a short note explaining why.'; err.hidden = false; note.focus(); return; }
+        await busy($('#bulk-why-go'), async () => {
+          try {
+            await postStatus({ ids, status, note: note.value.trim(), ...(accept ? { accepted_until: until.value } : {}) });
+            store.put('vunscan-bulk-done', `${what[0].toUpperCase() + what.slice(1)} set to “${label}”.`);
+            location.reload();
+          } catch (ex) { err.textContent = ex.message; err.hidden = false; return false; }
+        });
       };
     });
   }

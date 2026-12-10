@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% from "_macros.html" import icon %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<section class="card">
+  <div class="empty">{{ icon('alert') }}<h1 class="h3">{{ title }}</h1>
+    <p>{{ text }}</p>
+    <div class="hstack center mt-3"><a class="btn primary" href="/">Go to Overview</a><a class="btn" href="/findings">Open Findings</a></div>
+  </div>
+</section>
+{% endblock %}

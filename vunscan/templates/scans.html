@@ -5,7 +5,7 @@
   <div><div class="eyebrow"><b>$</b> vunscan scan --history</div><h1>Scans</h1><p>Scheduled jobs run at {{ cfg.schedule_times|join(' and ') }}. A scan that cannot reach NVD or CISA KEV is marked failed and changes nothing; optional sources that fail show as a warning.</p></div>
   {% if can_edit %}<form method="post" action="/scans/run"><button class="btn primary" id="scan-btn" {% if running %}disabled{% endif %}>{% if running %}<svg class="spin" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 1 0 9 9"/></svg>Scanning…{% else %}{{ icon('play') }}Scan Now{% endif %}</button></form>{% endif %}
 </div>
-{% if running %}<div class="banner info" id="running-banner">A scan is running. The first scan downloads full history for every product and can take several minutes without an NVD API key. This page refreshes when it finishes.</div>{% endif %}
+{% if running %}<div class="banner info" id="running-banner">A scan is running. The first scan downloads full history for every product and can take several minutes without an NVD API key. This page refreshes when it finishes.</div><p class="small muted">Click a scan’s number to see its log.</p>{% endif %}
 {% if refused and not running %}<div class="banner warn" role="status">{{ icon('alert') }}<div><strong>Scan Now did not run.</strong> {{ refused }}</div></div>{% endif %}
 <section class="card">
   {% if rows %}
@@ -14,19 +14,19 @@
     <tbody>
     {% for s in rows %}
       <tr id="scan-{{ s.id }}" data-toggle-next>
-        <td class="mono"><button class="btn ghost plain sm" type="button" aria-expanded="false" aria-label="Show the log of scan {{ s.id }}">{{ s.id }}</button></td>
+        <td class="mono"><button class="btn ghost plain sm" type="button" aria-expanded="false" aria-label="Show the log of scan {{ s.id }}"><span class="chev-toggle" aria-hidden="true">›</span>{{ s.id }}</button></td>
         <td>{{ s.started_at|replace('T',' ')|truncate(16, True, '') }} <span class="faint small">{{ s.started_at|ago }}</span></td>
         <td class="small p2">{{ s.trigger }}</td>
         <td>{% if not s.finished_at %}<span class="badge accent">Running</span>{% elif s.status == 'ok' and s.warnings %}<span class="badge warn" title="{{ s.warnings }}">Completed · {{ s.warnings.splitlines()|length }} warning{{ 's' if s.warnings.splitlines()|length != 1 }}</span>{% elif s.status == 'ok' %}<span class="badge good">Completed</span>{% elif s.status == 'running' %}<span class="badge accent">Running</span>{% elif s.status == 'ok_email_failed' %}<span class="badge warn">Completed · email failed</span>{% else %}<span class="badge bad">Failed</span>{% endif %}</td>
         <td class="small p1"><span class="dur" data-a="{{ s.started_at }}" data-b="{{ s.finished_at or '' }}"></span></td>
         <td class="p2 num">{{ s.cves_fetched }}</td><td class="num">{% if s.new_findings %}<strong>{{ s.new_findings }}</strong>{% else %}0{% endif %}</td><td class="p1 num">{{ s.closed_findings }}</td><td class="p1 num">{{ s.open_findings }}</td>
-        <td class="p1">{% if s.emailed %}{{ icon('mail', 16) }}{% else %}<span class="faint">—</span>{% endif %}</td>
+        <td class="p1">{% if s.emailed %}{{ icon('mail', 16) }}<span class="sr-only">Sent</span>{% else %}<span class="faint" aria-hidden="true">—</span><span class="sr-only">Not sent</span>{% endif %}</td>
       </tr>
       <tr hidden><td colspan="10" class="log-cell"><pre class="log">{{ s.log }}</pre></td></tr>
     {% endfor %}
     </tbody>
   </table></div>
-  {% else %}<div class="empty">{{ icon('clock') }}<h3>No scans yet</h3>{% if can_edit %}Run one now, or wait{% else %}Waiting{% endif %} for the scheduled job.</div>{% endif %}
+  {% else %}<div class="empty">{{ icon('clock') }}<h2 class="h3">No scans yet</h2>{% if can_edit %}Run one now, or wait{% else %}Waiting{% endif %} for the scheduled job.</div>{% endif %}
 </section>
 {% endblock %}
 {% block scripts %}{% if running %}<div data-poll-scan hidden></div>{% endif %}{% endblock %}
