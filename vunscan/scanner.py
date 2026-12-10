@@ -476,13 +476,7 @@ class Scanner:
                 idents = asset_identities(a)
                 keys = [i.key for i in idents] + [f"kw:{k.strip().lower()}" for k in dbm.loads(a["keywords"]) if k.strip()]
                 unwatched = not keys and a["id"] not in extra   # nothing left to match: its findings close
-                # What the last scan watched for this group: a finding that goes because an identifier or keyword
-                # was taken off (and nothing else changed) keeps the team's decision for when it is put back.
-                last = dbm.loads(a["watched"] or "{}") if "watched" in a.keys() else {}
-                watching = {"keys": sorted(set(keys)), "version": a["version"] or "", "update": a["version_update"] or ""}
-                narrowed = bool(set(last.get("keys", [])) - set(keys)) and \
-                    (last.get("version"), last.get("update")) == (watching["version"], watching["update"])
-                c.execute("UPDATE assets SET watched=? WHERE id=?", (json.dumps(watching), a["id"]))
+                watching = {k.lower() for k in keys}
                 keys = keys or ["-"]
                 q = ",".join("?" * len(keys))
                 rows = c.execute(f"""SELECT cves.*, GROUP_CONCAT(cp.product_key) AS pkeys FROM cves
@@ -555,9 +549,9 @@ class Scanner:
                     elif (st := c.execute("SELECT vuln_status FROM cves WHERE id=?", (cid,)).fetchone()) \
                             and st[0] == "Rejected":
                         self._auto_resolve(c, f, now, "NVD rejected this CVE record.", remember=False)
-                    elif narrowed and cid not in candidates:
-                        # An identifier or keyword was taken off this group since the last scan, its version
-                        # is the same, and the finding went with it. If it is put back, the decision comes back.
+                    elif sources_removed(c, f, watching):
+                        # What found it (the identifier, keyword or Cisco OS) is no longer on this group. If it is
+                        # put back and the finding matches again, the team's decision comes back with it.
                         self._auto_resolve(c, f, now, "The identifier or keyword that matched it was removed from the asset group.")
                     elif (cid in candidates and not dbm.loads(candidates[cid]["configurations"])) or \
                             (cid not in candidates and st and st[0] not in ("OSV", "Cisco")):
@@ -622,6 +616,25 @@ def keyword_still_matches(c, cve_row) -> bool:
 
 
 KEV_RECENT_DAYS = 14
+
+
+def sources_removed(conn, f, watching: set[str]) -> bool:
+    """True when everything that produced finding f is off its asset group now (``watching``: the group's
+    product keys and kw: keys). Worked out from the finding's own record of why it matched, so a change
+    elsewhere on the group, or in NVD's or Cisco's data, never counts as a removal."""
+    present = []   # one entry per source: is it still on the group?
+    for line in (f["matched"] or "").split("\n"):
+        if line.startswith(CISCO_MARK):
+            present.append(any(k.startswith("o:cisco:") and k.split(":")[2] in cisco.OS_TYPES for k in watching))
+        elif line.startswith("cpe:2.3:"):
+            p = line.lower().split(":")
+            present.append(f"{p[2]}:{p[3]}:{p[4]}" in watching)
+    if f["confidence"] == cpe.KEYWORD:
+        linked = [r[0] for r in conn.execute("SELECT product_key FROM cve_products WHERE cve_id=? AND product_key "
+                                             "LIKE 'kw:%'", (f["cve_id"],))]
+        if linked:   # none left: NVD's text changed (the link was dropped), not the group
+            present.append(any(k in watching for k in linked))
+    return bool(present) and not any(present)
 CISCO_MARK = "Cisco advisory "   # start of the "why it matched" line for openVuln matches
 
 

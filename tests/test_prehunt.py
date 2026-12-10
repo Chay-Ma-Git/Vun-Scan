@@ -727,3 +727,64 @@ def test_keyword_reworded_second_asset_remembers(e):
     rows = e.q("SELECT asset_id, status, resolved_from FROM findings ORDER BY asset_id")
     notes = [r["note"] for r in e.q("SELECT note FROM history WHERE action='Resolved automatically' ORDER BY finding_id")]
     assert rows[0]["resolved_from"] == rows[1]["resolved_from"], (rows, notes)
+
+
+# ---------- fourth look: removal judged per finding, not per group ----------
+IDRAC = "cpe:2.3:o:dell:idrac9_firmware:*:*:*:*:*:*:*:*"
+
+def accept(e):
+    e.x("UPDATE findings SET status='risk_accepted', status_by='alice', accepted_until='2099-01-01'")
+
+def notes(e):
+    return [r["note"] for r in e.q("SELECT note FROM history WHERE action='Resolved automatically'")]
+
+def test_identifier_removed_keeps_decision_without_any_scan_history(e):
+    aid = e.add("srv", ["o:dell:idrac9_firmware", "o:dell:emc_idrac9_firmware"], "6.10")
+    e.set_cves([cve("CVE-2099-0002", one(IDRAC, versionEndExcluding="7.0"))])
+    e.scan(); accept(e)
+    e.x("UPDATE assets SET identifiers=? WHERE id=?", json.dumps(["o:dell:emc_idrac9_firmware"]), aid)
+    e.scan()
+    f = e.q("SELECT resolved_from FROM findings")[0]
+    assert f["resolved_from"] == "risk_accepted", (f, notes(e))
+
+def test_nvd_change_plus_unrelated_key_removal_keeps_decision(e):
+    aid = e.add("srv", ["o:dell:idrac9_firmware"], "6.10", keywords=["unrelated thing"])
+    e.set_cves([cve("CVE-2099-0002", one(IDRAC, versionEndExcluding="7.0"))])
+    e.scan(); accept(e)
+    e.x("UPDATE assets SET keywords='[]' WHERE id=?", aid)   # unrelated keyword removed
+    e.set_cves([cve("CVE-2099-0002", one("cpe:2.3:o:cisco:ios_xe:*:*:*:*:*:*:*:*", versionEndExcluding="17.9"),
+                    lm="2099-03-01T00:00:00.000")])           # NVD moves the record to another product
+    e.x("UPDATE cves SET fetched_at=?", (datetime.now(timezone.utc) - timedelta(days=8)).isoformat())
+    e.scan()
+    f = e.q("SELECT status, resolved_from FROM findings")[0]
+    assert f["resolved_from"] is None, (f, notes(e))
+
+def test_cisco_data_change_plus_unrelated_key_removal_keeps_decision(e):
+    aid = e.add("sw", ["o:cisco:nx-os", "h:cisco:mds_9132t"], "9.4(2)", keywords=["foo"])
+    with e.db.connect() as c:
+        store_cisco_cve(c, "CVE-2099-7001", ADV)
+    match(e, {aid: hit("CVE-2099-7001")}); accept(e)
+    e.x("UPDATE assets SET keywords='[]' WHERE id=?", aid)
+    match(e, {aid: {}})                                       # Cisco revised its advisory: not affected
+    f = e.q("SELECT resolved_from FROM findings")[0]
+    assert f["resolved_from"] is None, (f, notes(e))
+
+def test_removal_seen_in_scan_where_finding_was_held_loses_decision(e):
+    # Cisco errored in the scan that saw the removal: its earlier findings are kept (as _cisco does)
+    aid = e.add("sw", ["o:cisco:nx-os", "o:cisco:nx-os_extra", "h:cisco:mds_9132t"], "9.4(2)")
+    with e.db.connect() as c:
+        store_cisco_cve(c, "CVE-2099-7001", ADV)
+    match(e, {aid: hit("CVE-2099-7001")}); accept(e)
+    e.x("UPDATE assets SET identifiers=? WHERE id=?", json.dumps(["o:cisco:nx-os_extra", "h:cisco:mds_9132t"]), aid)
+    match(e, {aid: hit("CVE-2099-7001")})                     # held over from before (Cisco error)
+    match(e, {aid: {}})                                       # now it goes, but watched already moved on
+    f = e.q("SELECT resolved_from FROM findings")[0]
+    assert f["resolved_from"] == "risk_accepted", (f, notes(e))
+
+def test_identifier_removed_and_version_changed_note(e):
+    aid = e.add("srv", ["o:dell:idrac9_firmware", "o:dell:emc_idrac9_firmware"], "6.10")
+    e.set_cves([cve("CVE-2099-0002", one(IDRAC, versionEndExcluding="7.0"))])
+    e.scan(); accept(e)
+    e.x("UPDATE assets SET identifiers=?, version='6.20' WHERE id=?", json.dumps(["o:dell:emc_idrac9_firmware"]), aid)
+    e.scan()
+    assert "NVD" not in notes(e)[0], notes(e)

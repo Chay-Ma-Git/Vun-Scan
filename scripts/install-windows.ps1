@@ -240,19 +240,19 @@ foreach ($d in $serviceDirs) {   # the only folders the service account may writ
 
 # 4. The new Python environment, built next to the running one: if pip fails, nothing has changed yet.
 $oldVenv = Join-Path $InstallDir ".venv"; $keptVenv = Join-Path $InstallDir ".venv-old"
-Get-ChildItem -Force -Directory $InstallDir -Filter ".venv-remove-*" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-# Left by a run that could not finish its rollback: put the previous version back first, so this run
-# starts from a working install and does not delete the only working copy.
-if (Test-Path $keptVenv) {
-  if (Test-Path $oldVenv) { Remove-Item -Recurse -Force $oldVenv }   # the new one, half removed
-  Rename-Item $keptVenv ".venv"
+# An earlier upgrade whose rollback could not finish leaves this note: what is where is then not known for
+# sure, so nothing is moved or deleted automatically. The note says what to do by hand.
+$stuckNote = Join-Path $InstallDir "UPGRADE-STOPPED.txt"
+if (Test-Path $stuckNote) {
+  throw "An earlier upgrade stopped and could not put the previous version back completely. Follow $stuckNote, delete it, then re-run."
 }
-$prevDir = Join-Path $InstallDir "previous"
-foreach ($dir in "vunscan", "scripts", "docs") {
-  if ((Test-Path (Join-Path $prevDir $dir)) -and -not (Test-Path (Join-Path $InstallDir $dir))) {
-    Move-Item (Join-Path $prevDir $dir) $InstallDir
-    Write-Host "Put back $dir from $prevDir (left there by an upgrade that stopped)." -ForegroundColor Yellow
-  }
+# Leftovers of a finished run whose clean-up hit a file in use: never a working copy (that would have the note).
+if ((Test-Path (Join-Path $InstallDir ".venv-old")) -and -not (Test-Path $venvPy)) {   # e.g. a power cut mid-upgrade
+  throw "$InstallDir\.venv-old may be the only working Python environment ($InstallDir\.venv is incomplete). Delete $InstallDir\.venv, rename .venv-old to .venv, then re-run."
+}
+foreach ($left in @(Get-ChildItem -Force -Directory $InstallDir -ErrorAction SilentlyContinue | Where-Object { $_.Name -like ".venv-remove-*" -or $_.Name -eq ".venv-old" })) {
+  Remove-Item -Recurse -Force $left.FullName -ErrorAction SilentlyContinue
+  if (Test-Path $left.FullName) { throw "$($left.FullName) is left from an earlier upgrade and is in use. Close what uses it (or restart the server), delete it, then re-run." }
 }
 $newVenv = Join-Path $InstallDir ".venv-new"
 if (Test-Path $newVenv) { Remove-Item -Recurse -Force $newVenv }
@@ -444,7 +444,15 @@ try {
       Start-ScheduledTask -TaskPath "\VunScan\" -TaskName "VunScan Web" -ErrorAction SilentlyContinue
     }
     if ($stuck) {
-      Write-Host "The upgrade stopped, and $($stuck -join ', ') could not be removed (a file in use?), so the previous version could not be put back fully. It is in $prev and ${keptVenv}: close what uses those files and re-run this script." -ForegroundColor Red
+      Write-Utf8 $stuckNote ("VunScan upgrade of $(Get-Date -Format s) stopped, and the previous version could not be put back fully:`r`n" +
+        "$($stuck -join ', ') could not be removed (a file in use?).`r`n`r`nTo put the previous version back by hand, in an elevated PowerShell:`r`n" +
+        "  1. Stop-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web'; Stop-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Scan'`r`n" +
+        "     (restart the server if a file stays in use)`r`n" +
+        "  2. For each of vunscan, scripts, docs that is in $prev : delete $InstallDir\<name> and move $prev\<name> back to $InstallDir`r`n" +
+        "  3. If $keptVenv exists: delete $oldVenv and rename $keptVenv to .venv`r`n" +
+        "  4. Delete this file, then Start-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web'`r`n" +
+        "Then run the installer again for the upgrade.`r`n")
+      Write-Host "The upgrade stopped, and $($stuck -join ', ') could not be removed (a file in use?), so the previous version could not be put back fully. What to do: $stuckNote" -ForegroundColor Red
     } elseif ($undone) {
       Write-Host "The upgrade stopped; the previous version and config.toml were put back and the tasks switched on again. The new version had already opened the database: if the previous one does not start, restore the backup this run made (README > Upgrade and roll back)." -ForegroundColor Yellow
     } elseif ($script:tasksOff) {
