@@ -28,7 +28,7 @@ from .config import Config, load
 from .scanner import Scanner, ScanError, asset_identities
 from .security import SECURITY_HEADERS, WEAK_SECRETS, UnsafeURL, csv_cell, redact_url, safe_next, safe_url, scrub
 from .sources.feeds import Feeds
-from .statuses import CATEGORIES, HANDLED, OPEN, SEV_RANK, SEVERITIES, STATUSES, known_category
+from .statuses import CATEGORIES, HANDLED, NEEDS_NOTE, OPEN, SEV_RANK, SEVERITIES, STATUSES, known_category
 
 HERE = Path(__file__).parent
 COOKIE = "vunscan_user"
@@ -168,7 +168,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                              "operation_spans": False, "auto_configure": False})
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=HERE / "templates")
-    tpl.env.globals.update(cfg=cfg, STATUSES=STATUSES, SEVERITIES=SEVERITIES, CATEGORIES=CATEGORIES,
+    tpl.env.globals.update(cfg=cfg, STATUSES=STATUSES, SEVERITIES=SEVERITIES, CATEGORIES=CATEGORIES, NEEDS_NOTE=NEEDS_NOTE,
                            CONF=cpe.CONFIDENCE_LABELS, version=__version__, PART_LABELS=cpe.PART_LABELS,
                            built_by=branding.built_by())
     tpl.env.filters["ago"] = _ago
@@ -752,7 +752,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             if accepted:   # an admin's decision, with their justification: only an admin changes it
                 return JSONResponse({"error": "Only an admin can change an accepted risk. You can still set its owner "
                                               "and ticket; when the device is upgraded, the scan closes it."}, status_code=403)
-        if status in ("not_affected", "mitigated") and not note:
+        if status in NEEDS_NOTE and not note:
             return JSONResponse({"error": "Add a short note explaining why"}, status_code=400)
         now = dbm.now()
         updated = 0

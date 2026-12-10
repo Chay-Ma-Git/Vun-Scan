@@ -91,3 +91,23 @@ def test_no_inline_styles_or_raw_colours_in_page_templates():
         bad += [f"{f.name}: style=" for _ in re.finditer(r"\sstyle=\"", t)]
         bad += [f"{f.name}: {m.group(0)}" for m in re.finditer(r"(?:fill|stroke|color)=\"#[0-9a-fA-F]{3,8}\"", t)]
     assert not bad, bad
+
+
+def test_rules_and_labels_are_defined_once():
+    """Which statuses need a note, sidebar labels and badges: one definition each, read everywhere else."""
+    from vunscan import health
+    js = (ROOT / "static/app.js").read_text(encoding="utf-8")
+    assert not re.search(r"\[\s*'(risk_accepted|not_affected|mitigated|eol)'", js), "status rules belong in statuses.py"
+    assert set(health.MESSAGES) <= set(health.LABELS) and set(health.NOTES) <= set(health.NOTE_LABELS)
+    for f in (ROOT / "templates").glob("*.html"):
+        text = f.read_text(encoding="utf-8")
+        if f.name != "_macros.html" and not f.name.startswith("email"):
+            assert 'class="badge kev"' not in text, f"{f.name}: use kev_badge()"
+            assert "attack chance" not in text, f"{f.name}: use attack_badge()"
+
+
+def test_small_sizes_are_tokens():
+    """Dots, the smallest icons and touch targets are named once in :root."""
+    body = CSS[CSS.index("}") + 1:]   # after the token block
+    for size in ("6px", "7px", "8px", "12px", "18px", "22px", "26px", "28px", "32px", "44px", "64px"):
+        assert not re.search(rf"(width|height):{size}\b", body), f"{size} written out: use a token"

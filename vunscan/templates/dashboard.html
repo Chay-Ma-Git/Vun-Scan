@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_macros.html" import icon, sev as sevm, status %}
+{% extends "base.html" %}{% from "_macros.html" import icon, sev as sevm, status, kev_badge, attack_badge %}
 {% block title %}Overview{% endblock %}
 {% block content %}
 {% set here = (request.url.path ~ ('?' ~ request.url.query if request.url.query else ''))|urlencode %}
@@ -30,7 +30,7 @@
     <tbody>
     {% for a in plan[:10] %}
       <tr data-href="/findings?asset={{ a.asset_id }}">
-        <td class="col-main"><div class="cell-title"><a href="/findings?asset={{ a.asset_id }}">{{ a.asset }}</a>{% if a.quantity > 1 %} <span class="faint">×{{ a.quantity }}</span>{% endif %}{% if a.kev %} <span class="badge kev" title="On CISA’s list of vulnerabilities attackers are actively using">Exploited</span>{% endif %}</div></td>
+        <td class="col-main"><div class="cell-title"><a href="/findings?asset={{ a.asset_id }}">{{ a.asset }}</a>{% if a.quantity > 1 %} <span class="faint">×{{ a.quantity }}</span>{% endif %}{% if a.kev %} {{ kev_badge() }}{% endif %}</div></td>
         <td class="small">{% if a.version %}<span class="mono">{{ a.version }}</span>{% else %}<a href="/assets/{{ a.asset_id }}/edit" class="faint">not recorded</a>{% endif %}</td>
         <td>{% if a.target %}<span class="mono fix-released">{{ a.target }}</span>{% if not a.target_confirmed %} <span class="faint small" title="Named in the vendor's description; NVD hasn't confirmed the version ranges yet">(vendor)</span>{% endif %} <span class="faint small">or later</span>{% elif a.no_fix %}<span class="fix-no_fix">No fixed version yet</span>{% else %}<span class="faint">Check the advisory</span>{% endif %}</td>
         <td class="small">{% if a.target %}{{ a.fixed_by_target }} of {{ a.open }} finding{{ 's' if a.open != 1 }}{% endif %}{% set rest = [] %}{% if a.no_fix %}{% set _ = rest.append(a.no_fix ~ ' without a fix yet') %}{% endif %}{% if a.check %}{% set _ = rest.append(a.check ~ ' to check') %}{% endif %}{% if rest %}<div class="faint">{{ rest|join(' · ') }}</div>{% endif %}</td>
@@ -64,7 +64,7 @@
       {% for f in attention %}
         <tr data-href="/findings/{{ f.id }}?back={{ here }}">
           <td class="nowrap">{{ sevm(f.severity) }}</td>
-          <td><a class="cve" href="/findings/{{ f.id }}?back={{ here }}">{{ f.cve_id }}</a>{% if f.kev %}<div class="mt-1"><span class="badge kev" title="On CISA’s list of vulnerabilities attackers are actively using">Exploited</span></div>{% endif %}</td>
+          <td class="col-cve"><a class="cve" href="/findings/{{ f.id }}?back={{ here }}">{{ f.cve_id }}</a>{% if f.kev %}<div class="mt-1">{{ kev_badge() }}</div>{% endif %}</td>
           <td class="col-main"><div class="cell-title">{{ f.asset }}{% if f.quantity > 1 %} <span class="faint">×{{ f.quantity }}</span>{% endif %}</div><div class="cell-sub">{{ f.description }}</div></td>
           <td>{{ status(f.status) }}</td>
         </tr>

@@ -11,6 +11,10 @@ STATUSES = {
     "not_affected":  {"label": "Not affected",            "group": "handled", "help": "False positive or vulnerable feature not used. Stays suppressed in future scans."},
     "resolved":      {"label": "Resolved",                "group": "closed",  "help": "Fixed. Set automatically when the asset's version no longer matches."},
 }
+# A decision that needs a written reason, and one only an admin makes. The server enforces these; the
+# pages read the same lists (passed in), so a form never asks for less, or more, than the server accepts.
+NEEDS_NOTE = ["mitigated", "risk_accepted", "not_affected"]
+ADMIN_ONLY = ["risk_accepted"]
 OPEN = [k for k, v in STATUSES.items() if v["group"] == "open"]
 HANDLED = [k for k, v in STATUSES.items() if v["group"] == "handled"]
 SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "NONE"]

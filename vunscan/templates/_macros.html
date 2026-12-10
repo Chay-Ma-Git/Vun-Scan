@@ -33,3 +33,13 @@
 {%- endmacro %}
 
 {% macro status(s) -%}<span class="st st-{{ s }}">{{ STATUSES[s].label }}</span>{%- endmacro %}
+
+
+{# Exploited / attack chance: one wording and one explanation everywhere #}
+{% macro kev_badge(count=None) -%}
+<span class="badge kev" title="On CISA’s list of vulnerabilities attackers are actively using">{% if count %}{{ count }} exploited{% else %}Exploited{% endif %}</span>
+{%- endmacro %}
+
+{% macro attack_badge(epss) -%}
+{% if epss and epss >= 0.1 %}<span class="badge bad" title="EPSS: the chance this is attacked in the next 30 days">{{ '%.0f'|format(epss*100) }}% attack chance</span>{% endif %}
+{%- endmacro %}

@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_macros.html" import icon, sev as sevm, status %}
+{% extends "base.html" %}{% from "_macros.html" import icon, sev as sevm, status, kev_badge, attack_badge %}
 {% block title %}Findings{% endblock %}
 {% block content %}
 {% set here = (request.url.path ~ ('?' ~ request.url.query if request.url.query else ''))|urlencode %}
@@ -46,7 +46,7 @@
       <tr data-href="/findings/{{ f.id }}?back={{ here }}">
         {% if can_edit %}<td data-stop class="check"><label class="cell-hit"><input type="checkbox" class="row-check" value="{{ f.id }}" aria-label="Select {{ f.cve_id }} on {{ f.asset }}"></label></td>{% endif %}
         <td class="nowrap">{{ sevm(f.severity, f.cvss_score) }}</td>
-        <td><a class="cve" href="/findings/{{ f.id }}?back={{ here }}">{{ f.cve_id }}</a>{% if f.kev or (f.epss and f.epss >= 0.1) %}<div class="hstack wrap mt-1">{% if f.kev %}<span class="badge kev" title="On CISA’s list of vulnerabilities attackers are actively using">Exploited</span>{% endif %}{% if f.epss and f.epss >= 0.1 %}<span class="badge bad" title="EPSS: the chance this is attacked in the next 30 days">{{ '%.0f'|format(f.epss*100) }}% attack chance</span>{% endif %}</div>{% endif %}</td>
+        <td class="col-cve"><a class="cve" href="/findings/{{ f.id }}?back={{ here }}">{{ f.cve_id }}</a>{% if f.kev or (f.epss and f.epss >= 0.1) %}<div class="hstack wrap mt-1">{% if f.kev %}{{ kev_badge() }}{% endif %}{{ attack_badge(f.epss) }}</div>{% endif %}</td>
         <td class="col-main"><div class="cell-title">{{ f.asset }}{% if f.quantity > 1 %} <span class="faint">×{{ f.quantity }}</span>{% endif %}{% if f.confidence != 'confirmed' %} <span class="badge warn" title="How sure the match is - open for details">{{ CONF[f.confidence] }}</span>{% endif %}</div><div class="cell-sub">{{ f.description }}</div></td>
         <td class="small p2 ver"><div class="mono trunc">{{ f.version or '?' }}{% if f.version_update %} {{ f.version_update }}{% endif %}</div>{% set x = f.fix %}<div class="trunc fix-{{ x.code }}" title="{{ x.detail }}">{% if x.target %}<span class="faint" aria-hidden="true">→</span> <span class="mono">{{ x.target }}</span>{% if x.code == 'text_fix' %} <span class="faint">(vendor)</span>{% endif %}{% else %}{{ x.label }}{% endif %}</div></td>
         {% set late = f.due_date and f.due_date < today and f.status in ['new','triage','in_progress'] %}<td>{{ status(f.status) }}{% if late %} <span class="badge bad hide-wider" title="Due {{ f.due_date }}">Overdue</span>{% endif %}{% if f.status == 'risk_accepted' %}<div class="faint small">until {{ f.accepted_until }}</div>{% elif f.owner %}<div class="faint small">{{ f.owner }}</div>{% endif %}</td>

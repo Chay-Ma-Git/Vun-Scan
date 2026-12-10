@@ -140,6 +140,9 @@
   --sp-1:4px; --sp-1h:6px; --sp-2:8px; --sp-2h:10px; --sp-3:12px; --sp-3h:14px; --sp-4:16px; --sp-4h:18px; --sp-5:20px; --sp-6:24px; --sp-7:32px; --sp-8:40px; --sp-9:56px;
   --r-xs:6px; --r-sm:8px; --r-md:10px; --r:12px; --r-lg:16px; --r-pill:999px;
   --control-h:34px; --control-h-sm:28px; --control-h-lg:44px;
+  /* small fixed sizes, named once: dots in badges and legends, the smallest icons, touch targets */
+  --dot:8px; --dot-sm:6px; --dot-status:7px; --icon-xs:12px; --tap:44px; --check:18px; --check-touch:22px;
+  --avatar:26px; --mark:28px; --mark-md:32px; --mark-xl:64px; --icon-xl:36px;
   --icon-sm:14px; --icon:16px; --icon-md:18px; --icon-lg:44px;   /* symbol sizes: inline, buttons, sidebar, empty states */
   --sidebar-w:248px; --content-max:1500px;
 
@@ -160,7 +163,9 @@
 html{background:var(--bg)}
 body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:var(--ambient)}
 body{margin:0;background:transparent;overflow-wrap:break-word;color:var(--label);font:var(--fs-body)/1.47 var(--font);letter-spacing:-.01em;
-  -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-feature-settings:"cv11","ss01","tnum"}
+  -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-feature-settings:"cv11","ss01"}
+/* Tabular figures only where numbers line up in columns: on all text, Inter widens punctuation too ("Hyper - V") */
+.num,.count,.kpi .value,.score,table.data td.small,.dur{font-variant-numeric:tabular-nums}
 ::selection{background:var(--selection)}
 a{color:var(--accent-ink);text-decoration:none} a:hover{opacity:.85}
 a:not([class]):hover,a.link:hover{opacity:1;text-decoration:underline;text-underline-offset:.15em}   /* text links: underline, never dim below 4.5:1 */
@@ -205,6 +210,9 @@ kbd{font:500 var(--fs-caption2) var(--mono);padding:1px var(--sp-1h);border-radi
 .is-dim{opacity:.5}
 .text-bad{color:var(--red-ink)}
 .grid{display:grid;gap:var(--sp-3)}
+/* fields in a grid: the grid's row gap is the only space between rows, and a grid ends like a field does,
+   so two grids in a row are spaced exactly like two rows of one grid */
+.grid:has(>.field){row-gap:var(--sp-4);margin-bottom:var(--sp-4)} .grid>.field{margin-bottom:0}
 .g2{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .span-3{grid-column:1/-1}
 .fold>summary{display:flex;flex-direction:column;gap:var(--sp-1);list-style:none}
@@ -240,12 +248,12 @@ kbd{font:500 var(--fs-caption2) var(--mono);padding:1px var(--sp-1h);border-radi
 .skip:focus{transform:none}
 main:focus{outline:none}
 .brand{display:flex;align-items:center;gap:var(--sp-2h);padding:var(--sp-2) var(--sp-2h) var(--sp-4);min-width:0;font:600 var(--fs-body) var(--display);color:var(--label);letter-spacing:-.01em}
-.brand-mark{width:28px;height:28px;border-radius:var(--r-xs);display:grid;place-items:center;flex:none;color:var(--on-color);
+.brand-mark{width:var(--mark);height:var(--mark);border-radius:var(--r-xs);display:grid;place-items:center;flex:none;color:var(--on-color);
   background:var(--brand-grad);box-shadow:inset 0 0 0 var(--hair) var(--on-fill-highlight),inset 0 1px 0 var(--on-fill-highlight),var(--shadow-accent)}
 .brand-mark svg{width:var(--icon-md);height:var(--icon-md)}
 .brand-mark .shield{fill:var(--on-color)} svg .tick{stroke:var(--brand-tick)}
-.brand-mark.md{width:32px;height:32px;border-radius:var(--r-sm)} .brand-mark.md svg{width:var(--icon-md);height:var(--icon-md)}
-.brand-mark.xl{width:64px;height:64px;border-radius:var(--r-lg);margin:0 auto var(--sp-4)} .brand-mark.xl svg{width:36px;height:36px}
+.brand-mark.md{width:var(--mark-md);height:var(--mark-md);border-radius:var(--r-sm)} .brand-mark.md svg{width:var(--icon-md);height:var(--icon-md)}
+.brand-mark.xl{width:var(--mark-xl);height:var(--mark-xl);border-radius:var(--r-lg);margin:0 auto var(--sp-4)} .brand-mark.xl svg{width:var(--icon-xl);height:var(--icon-xl)}
 .brand small{display:block;font:500 var(--fs-caption2) var(--mono);color:var(--label-3);letter-spacing:0}
 .side-label{font-size:var(--fs-caption2);font-weight:600;color:var(--label-3);padding:var(--sp-3) var(--sp-2h) var(--sp-1);letter-spacing:.02em}
 .nav{display:grid;gap:1px}
@@ -264,12 +272,12 @@ main:focus{outline:none}
 .side-foot .who .linkbtn{white-space:nowrap;flex:none}
 .side-foot .who-name{flex:1 1 auto;color:inherit;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .side-foot .built{display:flex;align-items:center;gap:var(--sp-1);color:var(--label-3);font-size:var(--fs-caption);margin-top:var(--sp-1)}
-.side-foot .built svg{width:12px;height:12px;flex:none;opacity:.8}
+.side-foot .built svg{width:var(--icon-xs);height:var(--icon-xs);flex:none;opacity:.8}
 .login .built{display:flex;align-items:center;justify-content:center;gap:var(--sp-1);color:var(--label-3);font-size:var(--fs-caption);margin-top:var(--sp-2)}
-.login .built svg{width:12px;height:12px;opacity:.8}
+.login .built svg{width:var(--icon-xs);height:var(--icon-xs);opacity:.8}
 .side-foot .who-name:hover{text-decoration:underline}
-.avatar{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;flex:none;font:600 var(--fs-caption2) var(--font);color:var(--on-color);background:var(--avatar-grad)}
-.status-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:var(--sp-1h);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 20%,transparent)}
+.avatar{width:var(--avatar);height:var(--avatar);border-radius:50%;display:grid;place-items:center;flex:none;font:600 var(--fs-caption2) var(--font);color:var(--on-color);background:var(--avatar-grad)}
+.status-dot{display:inline-block;width:var(--dot-status);height:var(--dot-status);border-radius:50%;background:var(--green);margin-right:var(--sp-1h);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 20%,transparent)}
 .status-dot.bad{background:var(--red);box-shadow:0 0 0 3px color-mix(in srgb,var(--red) 22%,transparent)}
 .status-dot.warn{background:var(--orange);box-shadow:0 0 0 3px color-mix(in srgb,var(--orange) 22%,transparent)}
 main{min-width:0;padding:var(--sp-6) var(--sp-8) calc(var(--sp-8) * 2);max-width:var(--content-max);width:100%;margin-inline:auto;container:content/inline-size}   /* page layouts adapt to the space they get (sidebar shown or hidden), not the window */
@@ -325,12 +333,12 @@ select{appearance:none;padding-right:var(--sp-7);background-image:url("data:imag
   background-repeat:no-repeat;background-position:right 10px center}
 select option{background:var(--sheet);color:var(--label)}
 input:not([type=checkbox]):not([type=radio]):focus,select:focus,textarea:focus{outline:none;box-shadow:0 0 0 2px var(--focus-ring)}   /* hugs the field edge (replaces it), like the macOS focus ring */
-input[type=checkbox],input[type=radio]{appearance:none;width:18px;height:18px;padding:0;flex:none;margin:0;border-radius:var(--r-xs);background:var(--fill);
+input[type=checkbox],input[type=radio]{appearance:none;width:var(--check);height:var(--check);padding:0;flex:none;margin:0;border-radius:var(--r-xs);background:var(--fill);
   box-shadow:inset 0 0 0 1px var(--field-border);cursor:pointer;display:inline-grid;place-items:center}
 input[type=radio]{border-radius:50%}
 input[type=checkbox]:checked,input[type=radio]:checked{background:var(--accent-fill);box-shadow:none}
 input[type=checkbox]:checked::after{content:"";width:5px;height:9px;border:solid var(--on-color);border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
-input[type=radio]:checked::after{content:"";width:7px;height:7px;border-radius:50%;background:var(--on-color)}
+input[type=radio]:checked::after{content:"";width:var(--dot-status);height:var(--dot-status);border-radius:50%;background:var(--on-color)}
 input[type=file]{height:auto;padding:var(--sp-2h)}
 input:disabled{opacity:.45}
 label{display:block;font-size:var(--fs-footnote);font-weight:400;margin-bottom:var(--sp-1h);color:var(--label-2)}
@@ -388,18 +396,18 @@ main>.card+.card,main>.card+.section-title{margin-top:var(--sp-4)}   /* only ver
 .kpi .sub{font-size:var(--fs-caption);color:var(--label-3);margin-top:var(--sp-1)}
 .k-crit{--k:var(--crit);--k-ink:var(--crit-ink)} .k-high{--k:var(--high);--k-ink:var(--high-ink)}
 .k-kev{--k:var(--pink);--k-ink:var(--pink-ink)} .k-due{--k:var(--red);--k-ink:var(--red-ink)} .k-eol{--k:var(--orange);--k-ink:var(--orange-ink)}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--k,var(--gray));display:inline-block;flex:none}
+.dot{width:var(--dot);height:var(--dot);border-radius:50%;background:var(--k,var(--gray));display:inline-block;flex:none}
 
 /* ---------- severity, status, badges ---------- */
 .sev-CRITICAL{--c:var(--crit);--ci:var(--crit-ink)} .sev-HIGH{--c:var(--high);--ci:var(--high-ink)} .sev-MEDIUM{--c:var(--med);--ci:var(--med-ink)}
 .sev-LOW{--c:var(--low);--ci:var(--low-ink)} .sev-NONE{--c:var(--none);--ci:var(--none-ink)}
 .sev{display:inline-flex;align-items:center;gap:var(--sp-1h);font-size:var(--fs-footnote);font-weight:500;color:var(--label);white-space:nowrap}
-.sev::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--c)}
+.sev::before{content:"";width:var(--dot);height:var(--dot);border-radius:50%;background:var(--c)}
 .score{display:inline-block;min-width:34px;text-align:center;font:600 var(--fs-caption) var(--mono);padding:1px var(--sp-1h);border-radius:var(--r-xs);color:var(--ci);background:color-mix(in srgb,var(--c) var(--tint),transparent)}
 .st-new{--c:var(--blue)} .st-triage{--c:var(--yellow)} .st-in_progress{--c:var(--indigo)} .st-resolved{--c:var(--green)}
 .st-risk_accepted{--c:var(--purple)} .st-eol{--c:var(--orange)} .st-mitigated{--c:var(--teal)} .st-not_affected{--c:var(--gray)}
 .st{display:inline-flex;align-items:center;gap:var(--sp-1h);font-size:var(--fs-footnote);font-weight:500;white-space:nowrap;color:var(--label)}
-.st::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--c,var(--gray))}
+.st::before{content:"";width:var(--dot-sm);height:var(--dot-sm);border-radius:50%;background:var(--c,var(--gray))}
 .badge{display:inline-flex;align-items:center;gap:var(--sp-1);font:500 var(--fs-caption2)/1.5 var(--font);padding:2px var(--sp-2);border-radius:var(--r-pill);
   background:color-mix(in srgb,var(--c,var(--gray)) var(--tint),transparent);color:var(--ci,var(--label-2));white-space:nowrap;vertical-align:middle}
 .badge.kev{--c:var(--pink);--ci:var(--pink-ink);font-family:var(--mono);font-weight:600;letter-spacing:.02em}
@@ -408,11 +416,11 @@ main>.card+.card,main>.card+.section-title{margin-top:var(--sp-4)}   /* only ver
 .badge.mono{font-family:var(--mono)}
 
 /* ---------- charts (bars use data-flex / data-h, applied by app.js) ---------- */
-.stack{display:flex;height:8px;border-radius:var(--r-xs);overflow:hidden;background:var(--fill-4);gap:2px}
+.stack{display:flex;height:var(--dot);border-radius:var(--r-xs);overflow:hidden;background:var(--fill-4);gap:2px}
 .stack span{background:var(--c)}
 .legend{display:flex;gap:var(--sp-3h);flex-wrap:wrap;font-size:var(--fs-caption);color:var(--label-2);margin-top:var(--sp-3)}
 .legend span{display:inline-flex;align-items:center;gap:var(--sp-1h)}
-.legend i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.legend i{width:var(--dot);height:var(--dot);border-radius:50%;background:var(--c)}
 .legend .fail{--c:var(--red)}
 .legend b{font:500 var(--fs-caption) var(--mono);color:var(--label)}
 .catrow{display:grid;grid-template-columns:130px minmax(0,1fr) 40px;gap:var(--sp-3h);align-items:center;padding:var(--sp-2h) 0;border-bottom:var(--hair) solid var(--sep)}
@@ -422,7 +430,7 @@ main>.card+.card,main>.card+.section-title{margin-top:var(--sp-4)}   /* only ver
 .catrow .n{text-align:right;font:500 var(--fs-subhead) var(--mono)}
 .catrow>*{min-width:0}
 .spark{display:flex;align-items:flex-end;gap:var(--sp-1);height:72px;margin-top:var(--sp-1)}
-.spark a{flex:1;min-width:6px;max-width:22px;height:100%;display:flex;align-items:flex-end}   /* the whole column is the target */
+.spark a{flex:1;min-width:var(--dot-sm);max-width:var(--check-touch);height:100%;display:flex;align-items:flex-end}   /* the whole column is the target */
 .spark a i{width:100%;border-radius:var(--r-xs);background:linear-gradient(180deg,var(--blue),color-mix(in srgb,var(--blue) 35%,transparent))}
 .spark a.fail i{background:var(--red)}
 .spark a:hover{opacity:1}.spark a:hover i{filter:brightness(1.15)}
@@ -437,10 +445,10 @@ table.data th{position:sticky;top:0;z-index:var(--z-sticky);background:var(--bg-
 table.data th.right{text-align:right}
 table.data th:first-child,table.data td:first-child{padding-left:var(--sp-4h)}
 table.data th:last-child,table.data td:last-child{padding-right:var(--sp-4h)}
-table.data th.check{width:44px}
+table.data th.check{width:var(--tap)}
 /* the whole cell toggles its checkbox, so a near miss selects instead of opening the finding */
 table.data .check{padding:0!important}
-.cell-hit{display:flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;cursor:pointer}
+.cell-hit{display:flex;align-items:center;justify-content:center;min-width:var(--tap);min-height:var(--tap);cursor:pointer}
 table.data td{padding:var(--sp-2h) var(--sp-2h);vertical-align:middle;overflow-wrap:anywhere}
 /* HIG Lists and tables: alternating row colours in multicolumn tables (hidden detail rows don't count) */
 table.data tbody tr:nth-child(even of :not([hidden])) td{background:var(--row-alt)}   /* any value can break, so a table never outgrows its card (min-content shrinks) */
@@ -524,7 +532,7 @@ h1.mono{font:700 var(--fs-large)/1.2 var(--mono);letter-spacing:-.02em}
 .facts dd{margin:var(--sp-1) 0 0;font:500 var(--fs-subhead) var(--mono);overflow-wrap:anywhere}
 .desc{color:var(--label);line-height:1.55;margin:0}
 .vector{font:var(--fs-caption2) var(--mono);color:var(--label-3);margin:var(--sp-2) 0 0;overflow-wrap:anywhere}
-.callout{--callout-bg:var(--bg-3);padding:var(--sp-3) var(--sp-3h);border-radius:var(--r-md);background:var(--callout-bg);font-size:var(--fs-subhead)}
+.callout{--callout-bg:var(--bg-2);box-shadow:var(--card-ring);padding:var(--sp-3) var(--sp-3h);border-radius:var(--r-md);background:var(--callout-bg);font-size:var(--fs-subhead)}
 .callout.kev{background:color-mix(in srgb,var(--pink) var(--tint),var(--callout-bg))}
 .callout.kev strong{color:var(--pink-ink)}
 .callout.fix{background:color-mix(in srgb,var(--green) var(--tint),var(--callout-bg))}
@@ -532,7 +540,7 @@ h1.mono{font:700 var(--fs-large)/1.2 var(--mono);letter-spacing:-.02em}
 .callout .small{margin-top:var(--sp-1h)}
 .timeline{list-style:none;margin:0;padding:0}
 .timeline li{position:relative;padding:0 0 var(--sp-3h) var(--sp-5);border-left:1.5px solid var(--sep-opaque);margin-left:var(--sp-1)}
-.timeline li::before{content:"";position:absolute;left:-5px;top:5px;width:8px;height:8px;border-radius:50%;background:var(--accent)}
+.timeline li::before{content:"";position:absolute;left:-5px;top:5px;width:var(--dot);height:var(--dot);border-radius:50%;background:var(--accent)}
 .timeline li:last-child{border-color:transparent}
 .timeline .t{font:var(--fs-caption) var(--mono);color:var(--label-3)}
 .refs a{display:flex;align-items:center;gap:var(--sp-2);font:var(--fs-caption) var(--mono);padding:var(--sp-1) 0;min-width:0}
@@ -652,7 +660,9 @@ details summary{cursor:pointer;font-weight:500}
 @container content (max-width:960px){.r-2-1,.r-1-1{grid-template-columns:minmax(0,1fr)}.r-2-1 .cell-sub{max-width:300px}}
 @container content (max-width:880px){.detail{grid-template-columns:minmax(0,1fr)}.detail-side{order:-1}}   /* the decision first on narrow screens */
 @container content (max-width:560px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@container content (max-width:420px){.kpis{grid-template-columns:minmax(0,1fr)}}
+/* phones: numbers two by two (one per row made the page very long); setup steps put their button under the text */
+@container content (max-width:300px){.kpis{grid-template-columns:minmax(0,1fr)}}
+@container content (max-width:560px){.steps li{grid-template-columns:auto minmax(0,1fr)}.steps li .step-act{grid-column:2;justify-content:flex-start}}
 /* five import boxes never leave an empty slot: 3 + 2 wide ones, then 2 + 2 + 1 full-width */
 @container content (min-width:561px) and (max-width:1100px){.import-kpis{grid-template-columns:repeat(6,minmax(0,1fr))}
   .import-kpis>.kpi{grid-column:span 2} .import-kpis>.kpi:nth-child(n+4){grid-column:span 3}}
@@ -673,14 +683,19 @@ details summary{cursor:pointer;font-weight:500}
   .brand{padding:var(--sp-1) var(--sp-2)}
   main{padding:var(--sp-5)}
   /* touch: HIG minimum hit target 44 x 44 pt */
-  :root{--control-h:44px;--control-h-sm:44px}
-  input[type=checkbox],input[type=radio]{width:22px;height:22px}
+  :root{--control-h:var(--tap);--control-h-sm:var(--tap)}
+  input[type=checkbox],input[type=radio]{width:var(--check-touch);height:var(--check-touch)}
   .nav a{padding:var(--sp-3) var(--sp-2h)}
   .g3{grid-template-columns:repeat(2,minmax(0,1fr))}
   .ident-row{grid-template-columns:1fr 1fr}
   .status-picker{grid-template-columns:1fr}
   .facts{grid-template-columns:repeat(2,minmax(0,1fr))}
   .filters input[type=search]{width:100%}
+  /* filters two to a row, all the same width */
+  .filters select,.filters select.pick-asset{flex:1 1 calc(50% - var(--sp-2));min-width:0;max-width:none}
+  /* list rows: severity and CVE always share the first line; badges wrap inside the CVE cell */
+  table.data td.col-cve{flex:1 1 0;min-width:min(100%,8rem)}   /* too narrow for its badges: its own line */
+  table.data tr:has(>td.col-cve){align-items:flex-start}   /* checkbox and severity line up with the CVE, not the badges under it */
   h1{font-size:var(--fs-title1)}
   .p1{display:none}
   /* tables become list rows (iOS style): cells flow and wrap, the main cell takes a full line */

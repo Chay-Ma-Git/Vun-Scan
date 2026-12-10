@@ -12,6 +12,8 @@
     drop: k => { try { sessionStorage.removeItem(k); } catch (e) { /* fine */ } },
   };
   const keyOf = e => (e.key || '').toLowerCase();   // autofill sends keydown events without a key
+  // Rules the server enforces, passed in by the page (statuses.py): never a second copy here.
+  const RULES = (() => { try { return JSON.parse($('#rules-data').textContent); } catch (e) { return { needs_note: [] }; } })();
 
   // durations on scan page
   $$('.dur').forEach(el => {
@@ -83,7 +85,7 @@
     const ok = $('#status-ok', f);
     if (store.get('vunscan-saved') === f.dataset.id) { ok.hidden = false; store.drop('vunscan-saved'); }
     const until = $('#until-field', f);
-    const NEEDS_WHY = ['risk_accepted', 'not_affected', 'mitigated', 'eol'];
+    const NEEDS_WHY = RULES.needs_note;
     // Say up front what each choice needs, and let the browser check it, instead of one server error at a time.
     const sync = () => {
       const st = f.status.value, accept = st === 'risk_accepted';
@@ -152,7 +154,7 @@
       if (!ids.length) return;
       const sel = $('#bulk-status'), status = sel.value, label = sel.selectedOptions[0].textContent;
       const what = ids.length === 1 ? '1 finding' : `${ids.length} findings`;
-      const needsWhy = ['risk_accepted', 'not_affected', 'mitigated', 'eol'].includes(status);
+      const needsWhy = RULES.needs_note.includes(status);
       $('#bulk-why-n').textContent = what;
       $('#bulk-why-status').textContent = label;
       const accept = status === 'risk_accepted';
@@ -422,7 +424,9 @@
       picked = p;
       $('#asset-step1').hidden = true; $('#asset-step2').hidden = false;
       $('#picked-label').textContent = p.label;
-      $('#picked-ids').textContent = (p.names || []).length ? `Checks ${p.names.join(', ')}` : `Watches new reports that mention ${(p.keywords || []).join(', ')}`;
+      const nm = p.names || [];   // several are usually one product under names NVD used over the years
+      $('#picked-ids').textContent = nm.length ? `Checks ${nm[0]}${nm.length > 1 ? ` (+${nm.length - 1} older name${nm.length > 2 ? 's' : ''})` : ''}`
+        : `Watches new reports that mention ${(p.keywords || []).join(', ')}`;
       $('#qa-hint').textContent = p.version_hint || 'As the device or app shows it, e.g. 6.0.17';
       $('#qa-update-field').hidden = !p.uses_update;
       $('#qa-update-label').textContent = p.update_label || 'Update';

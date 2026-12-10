@@ -27,11 +27,15 @@ MESSAGES = {
     "cert_expiring": f"The HTTPS certificate expires within {CERT_DAYS} days: renew it and restart VunScan.",
 }
 
+# Short labels for the sidebar: (tone, words). Every code above has one.
+LABELS = {'database_unavailable': ('bad', 'Database error'), 'last_scan_failed': ('bad', 'Last scan failed'), 'scan_stuck': ('bad', 'Scan stuck'), 'email_failing': ('bad', 'Email failing'), 'scan_overdue': ('warn', 'Scan overdue'), 'never_scanned': ('warn', 'No scan yet'), 'backup_missing': ('warn', 'No recent backup'), 'source_failing': ('warn', 'A source keeps failing'), 'cert_expiring': ('warn', 'Certificate expiring')}
+
 # Worth a person's attention, but not a reason for a monitor to page anyone: shown in the app, not /healthz.
 NOTES = {
     "email_off": "Email is not set up, so nobody is told about new findings or failed scans.",
     "last_scan_warnings": "The last scan finished, but some sources could not be updated: see the Scans page.",
 }
+NOTE_LABELS = {'email_off': 'Email not set up', 'last_scan_warnings': 'Scan had warnings'}
 
 
 def check(database: dbm.Database, now: datetime | None = None, backup_dir: Path | None = None,
@@ -79,6 +83,8 @@ def check(database: dbm.Database, now: datetime | None = None, backup_dir: Path 
         notes.append("last_scan_warnings")
     return {
         "notes": notes,
+        "labels": [LABELS.get(p, ("warn", "Needs attention")) for p in problems],
+        "note_labels": [NOTE_LABELS.get(n, "Needs attention") for n in notes],
         "note_messages": [NOTES[n] for n in notes],
         "ok": not problems,
         "problems": problems,
