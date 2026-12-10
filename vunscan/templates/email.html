@@ -54,7 +54,7 @@
       <tr><td class="px" style="padding:40px 44px 8px 44px;font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;">
         <div class="muted" style="font-size:12px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:#5B6472;">{% if scan.test %}Test email from Settings &middot; not a real alert{% elif scan.trigger == 'scheduled' %}Scheduled scan{% elif scan.trigger %}Manual scan{% else %}Scan summary{% endif %}{% if scan.scan_id %} &middot; #{{ scan.scan_id }}{% endif %}</div>
         {% if n %}
-        <h1 class="h1 ink" style="margin:10px 0 0 0;font-size:30px;line-height:36px;font-weight:700;color:#11151C;letter-spacing:-0.6px;">{{ n }} new vulnerabilit{{ 'y' if n == 1 else 'ies' }} need{{ 's' if n == 1 else '' }} a look</h1>
+        <h1 class="h1 ink" style="margin:10px 0 0 0;font-size:30px;line-height:36px;font-weight:700;color:#11151C;letter-spacing:-0.6px;">{% if relisted and relisted == n %}{{ n }} known vulnerabilit{{ 'y is' if n == 1 else 'ies are' }} now actively exploited{% else %}{{ n }} vulnerabilit{{ 'y' if n == 1 else 'ies' }} need{{ 's' if n == 1 else '' }} a look{% if relisted %} <span style="font-weight:400;">({{ n - relisted }} new, {{ relisted }} now exploited)</span>{% endif %}{% endif %}</h1>
         <p class="muted" style="margin:12px 0 0 0;font-size:15px;line-height:23px;color:#4A5260;">
           {% if kev %}<strong style="color:#B4123A;">{{ kev }} {{ 'is' if kev == 1 else 'are' }} being exploited in the wild</strong> (CISA KEV) &mdash; start there. {% endif %}Here is what changed since the last scan.
         </p>

@@ -1,7 +1,9 @@
 """The scan job: refresh feeds, match CVEs to inventory, update findings, notify.
 
-A scan either completes fully or is marked FAILED. When a feed cannot be
-reached nothing is auto-closed, so partial data never hides a finding.
+A scan either completes or is marked FAILED. When a feed cannot be reached nothing is auto-closed, so
+partial data never hides a finding. Findings are written one asset group at a time (so the web UI's saves
+are never locked out for long): a scan that fails while matching may already have updated the groups before
+the failure, and its failure email says how many.
 """
 from __future__ import annotations
 
@@ -100,6 +102,7 @@ class Scanner:
         self.cfg = cfg
         self.db = database
         self.lines: list[str] = []
+        self.assets_done = 0   # asset groups whose findings this scan has written (a failure email says so)
         self.warnings: list[str] = []   # optional sources that failed; the scan still counts as ok
         self.feeds = feeds or Feeds(cfg, log=self.log)
         self.cisco = cisco.OpenVuln(cfg, log=self.log)
@@ -168,6 +171,7 @@ class Scanner:
             if not isinstance(e, ScanError):
                 self.log(traceback.format_exc(limit=3))
             result["error"] = str(e)
+            result["assets_done"] = self.assets_done
         # The row stays unfinished (so it keeps the scan lock) until the email is out: a second scan
         # starting meanwhile would email the same findings again.
         self._record(scan_id, result, finished=not notify)
@@ -191,6 +195,10 @@ class Scanner:
         return result
 
     def _email_failed(self, result: dict, e: Exception) -> None:
+        from .notifier import SentNotRecorded
+        if isinstance(e, SentNotRecorded):   # it went out: not an email failure
+            self.warn(f"Email: {e}")
+            return
         self.log(f"Email failed: {e}")
         if result["status"] == "ok":
             result["status"] = "ok_email_failed"
@@ -321,6 +329,9 @@ class Scanner:
         if kev is not None:
             with self.db.connect() as c:
                 was = {r[0] for r in c.execute("SELECT id FROM cves WHERE kev=1")}
+                # A CVE stored while no KEV list could be read (download failed, KEV turned off) was never
+                # compared: an old listing found for it now is not news, just as for a CVE new here.
+                checked = {r[0] for r in c.execute("SELECT id FROM cves WHERE kev_checked=1")}
                 for cid in [r[0] for r in c.execute("SELECT id FROM cves")]:
                     k = kev.get(cid)
                     if k:
@@ -331,7 +342,7 @@ class Scanner:
                         # listed long ago is not newly exploited: it shows as exploited in its own finding.
                         # One CISA listed in the last two weeks is news, whether or not it is new here.
                         recent = (k.get("dateAdded") or "") >= (date.today() - timedelta(days=KEV_RECENT_DAYS)).isoformat()
-                        if cid not in was and (known is None or cid in known or recent):
+                        if cid not in was and ((cid in checked and (known is None or cid in known)) or recent):
                             kev_new.append(cid)
                             c.execute("INSERT OR IGNORE INTO kev_pending VALUES (?)", (cid,))
                             # CISA's due date wins over the SLA date for findings that already exist
@@ -339,6 +350,7 @@ class Scanner:
                                 c.execute("""UPDATE findings SET due_date=MIN(COALESCE(due_date, ?), ?)
                                              WHERE cve_id=? AND status NOT IN ('resolved','not_affected')""",
                                           (k["dueDate"], k["dueDate"], cid))
+                c.execute("UPDATE cves SET kev_checked=1 WHERE kev_checked=0")
             self.log(f"CISA KEV: {len(kev)} known-exploited CVEs in catalog, {len(kev_new)} newly flagged")
         if self.cfg.use_epss:
             with self.db.connect() as c:
@@ -449,8 +461,12 @@ class Scanner:
         """Close a finding the scanner no longer sees. remember: if it comes back, the team's decision (risk
         accepted, mitigated, ...) is restored instead of starting over as new. Not after a version change: a
         decision about one firmware is not a decision about the next, so that comes back as new."""
+        memo = None
+        if remember:   # "risk_accepted@9.3(5)#": the decision, and the version it was made for
+            a = c.execute("SELECT version, version_update FROM assets WHERE id=?", (f["asset_id"],)).fetchone()
+            memo = f"{f['status']}@{a['version'] if a else ''}#{a['version_update'] if a else ''}"
         c.execute("UPDATE findings SET status='resolved', status_at=?, status_by='scanner', resolved_from=? WHERE id=?",
-                  (now, f["status"] if remember else None, f["id"]))
+                  (now, memo, f["id"]))
         c.execute("INSERT INTO history (finding_id, at, actor, action, note) VALUES (?,?,?,?,?)",
                   (f["id"], now, "scanner", "Resolved automatically", why))
 
@@ -460,7 +476,8 @@ class Scanner:
         new_ids: list[int] = []
         closed = 0
         held_since = time.monotonic()
-        for a in assets:
+        for n_done, a in enumerate(assets):
+            self.assets_done = n_done
             if time.monotonic() - held_since > 0.25:
                 # A waiting web save retries on its own back-off (up to 100 ms apart): without a pause it can miss
                 # every gap between two asset transactions and time out after 30 seconds.
@@ -520,11 +537,14 @@ class Scanner:
                         continue
                     c.execute("UPDATE findings SET last_seen=?, confidence=?, matched=?, fixed_in=? WHERE id=?",
                               (now, conf, "\n".join(crit), fix, f["id"]))
-                    if f["status"] == "resolved" and f["status_by"] == "scanner" and f["resolved_from"]:
+                    memo = f["resolved_from"] or ""
+                    prev, _, made_for = memo.partition("@")
+                    same_version = not made_for or made_for == f"{a['version']}#{a['version_update']}"
+                    if f["status"] == "resolved" and f["status_by"] == "scanner" and prev and same_version:
                         # The scanner closed it (group switched off, identifier removed, self-monitoring off) and
                         # it is back: the team's decision stands (risk acceptance, mitigation, owner).
                         c.execute("UPDATE findings SET status=?, status_at=?, resolved_from=NULL WHERE id=?",
-                                  (f["resolved_from"], now, f["id"]))
+                                  (prev, now, f["id"]))
                         c.execute("INSERT INTO history (finding_id, at, actor, action) VALUES (?,?,?,?)",
                                   (f["id"], now, "scanner", "Matches again - previous status restored"))
                     elif f["status"] == "resolved":
@@ -559,6 +579,8 @@ class Scanner:
                                            "or NVD's description changed.", remember=False)
                     elif (cid in candidates and not dbm.loads(candidates[cid]["configurations"])) or \
                             (cid not in candidates and st and st[0] not in ("OSV", "Cisco")):
+                        self._auto_resolve(c, f, now, "NVD's record no longer names this product.", remember=False)
+                    elif cid in candidates and not cpe.mentions(dbm.loads(candidates[cid]["configurations"]), idents):
                         self._auto_resolve(c, f, now, "NVD's record no longer names this product.", remember=False)
                     else:
                         self._auto_resolve(c, f, now, "The current version no longer matches the affected ranges."

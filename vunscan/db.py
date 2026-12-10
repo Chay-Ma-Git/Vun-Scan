@@ -181,6 +181,7 @@ MIGRATIONS = [
     ("findings", "resolved_from", "TEXT"),                # status before the scanner closed it, restored if it returns
     ("cves", "fetched_at", "TEXT"),                       # when NVD's record was last fetched (refresh of open findings)
     ("users", "logout_at", "INTEGER NOT NULL DEFAULT 0"),  # Sign Out: cookies issued before this stop working
+    ("cves", "kev_checked", "INTEGER NOT NULL DEFAULT 0"),  # 1 once a KEV download has been compared with it
 ]
 
 
@@ -263,7 +264,11 @@ class Database:
                         continue
                     names = {i.split("@")[0] for i in expand(BY_KEY[a["preset"]], a["model"], "", "")}
                     idents = loads(a["identifiers"])
-                    fixed = [i.split("@")[0] if "@" in i and i.split("@")[0] in names else i for i in idents]
+                    plain = {i for i in idents if "@" not in i}
+                    # A pinned name next to the same name unpinned is the team's own second version: keep it.
+                    fixed = [i.split("@")[0] if "@" in i and i.split("@")[0] in names and i.split("@")[0] not in plain
+                             else i for i in idents]
+                    fixed = list(dict.fromkeys(fixed))
                     if fixed != idents:
                         c.execute("UPDATE assets SET identifiers=? WHERE id=?", (json.dumps(fixed), a["id"]))
                 c.execute("PRAGMA user_version = 6")

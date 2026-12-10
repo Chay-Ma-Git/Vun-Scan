@@ -746,7 +746,7 @@ def test_identifier_removed_keeps_decision_without_any_scan_history(e):
     e.x("UPDATE assets SET identifiers=? WHERE id=?", json.dumps(["o:dell:emc_idrac9_firmware"]), aid)
     e.scan()
     f = e.q("SELECT resolved_from FROM findings")[0]
-    assert f["resolved_from"] == "risk_accepted", (f, notes(e))
+    assert (f["resolved_from"] or "").split("@")[0] == "risk_accepted", (f, notes(e))
 
 def test_nvd_change_plus_unrelated_key_removal_keeps_decision(e):
     aid = e.add("srv", ["o:dell:idrac9_firmware"], "6.10", keywords=["unrelated thing"])

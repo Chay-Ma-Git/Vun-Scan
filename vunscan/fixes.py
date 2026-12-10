@@ -19,7 +19,7 @@ import re
 
 from . import versions
 
-V = r"v?(\d+(?:\.\d+)+(?:\(\w+\))?[0-9A-Za-z\-]*)"
+V = r"(?<![\d.])v?(\d+(?:\.\d+)+(?:\(\w+\))?[0-9A-Za-z\-]*)"
 # "Update UniFi Network to Version 7.5.187 or later", "upgrade to version 2.14.12", "fixed in 9.4(3)"
 FIX_RE = re.compile(r"(?:\b(?:upgrade|update)\b[^.;:]{0,80}?\bto\s+(?:version\s+|release\s+)?" + V +
                     r"\.?\s*(?:or\s+(?:later|higher|newer|above|greater)|and\s+later)"
@@ -29,8 +29,10 @@ UPTO_RE = re.compile(r"(?:versions?\s+)?" + V + r"\.?\s+and\s+(?:earlier|prior|o
 
 STATES = {
     "released": ("good", "Fix released"),
-    "already": ("good", "Likely fixed already"),
-    "newer": ("good", "Likely not affected"),
+    # Read from the vendor's own words, never confirmed by NVD's version data: a hint to check, never a
+    # reassurance. A description can name several products and branches, so it can be read wrongly.
+    "already": ("", "Check: may be fixed"),
+    "newer": ("", "Check: may not apply"),
     "text_fix": ("accent", "Fix named by vendor"),
     "no_fix": ("warn", "No fixed version yet"),
     "listed": ("", "Fix not named"),
@@ -95,18 +97,23 @@ def state(f, version: str) -> dict:
     if fixed:
         first = min((x.strip() for x in fixed.split(",") if x.strip()), key=versions.sort_key)
         return out("released", f"Upgrade to {fixed} or later.", first)
-    text = from_text(f["description"] or "")
+    criteria = [c for c in (f["matched"] or "").split("\n") if c]
+    desc = f["description"] or ""
+    # The vendor's text is only used when NVD's version data hasn't confirmed or ruled anything (a keyword
+    # match), and only when it is simple: one "and earlier" / "or later", no ranges or several branches.
+    simple = not re.search(r"\bthrough\b|\bbefore\b|\bprior to\b|\d\s+to\s+\d|\bbuild\b|\bupdate\s+\d", desc, re.I)
+    text = from_text(desc) if not criteria and simple else {"fixed": "", "upto": ""}
     usable = versions.usable(version)
     if text["fixed"]:
         if usable and versions.compare(version, text["fixed"]) >= 0:
-            return out("already", f"The vendor says it is fixed in {text['fixed']}, and you run {version}. "
-                                  "Confirm in the advisory, then mark it Resolved or Not affected.")
+            return out("already", f"The vendor's description says {text['fixed']} fixes it, and you run {version}. "
+                                  "NVD hasn't confirmed this: read the advisory, then mark it Resolved or Not affected "
+                                  "if it really doesn't apply.")
         return out("text_fix", f"The vendor's description says to update to {text['fixed']} or later. "
                                "NVD hasn't confirmed the version ranges yet.", text["fixed"])
     if text["upto"] and usable and versions.compare(version, text["upto"]) > 0:
-        return out("newer", f"The vendor lists {text['upto']} and earlier as affected; you run {version}. "
-                            "Confirm in the advisory, then mark it Not affected.")
-    criteria = [c for c in (f["matched"] or "").split("\n") if c]
+        return out("newer", f"The vendor's description lists {text['upto']} and earlier as affected, and you run "
+                            f"{version}. NVD hasn't confirmed this: read the advisory before marking it Not affected.")
     kind, upto = _open_ended(f["configurations"] if "configurations" in f.keys() else "", criteria)
     if kind == "incl":
         return out("no_fix", f"NVD lists versions up to and including {upto} as affected and names no fixed "
@@ -128,7 +135,7 @@ def plan(rows) -> list[dict]:
     for r in rows:
         a = by_asset.setdefault(r["asset_id"], {"asset_id": r["asset_id"], "asset": r["asset"], "quantity": r["quantity"],
                                                 "version": r["version"], "open": 0, "kev": 0, "worst": 9,
-                                                "targets": [], "fixed_by_target": 0, "no_fix": 0, "check": 0, "likely_ok": 0})
+                                                "targets": [], "fixed_by_target": 0, "no_fix": 0, "check": 0})
         st = state(r, r["version"])
         a["open"] += 1
         a["kev"] += 1 if r["kev"] else 0
@@ -137,9 +144,7 @@ def plan(rows) -> list[dict]:
             a["targets"].append((st["target"], st["code"] == "released"))
         elif st["code"] == "no_fix":
             a["no_fix"] += 1
-        elif st["code"] in ("already", "newer"):
-            a["likely_ok"] += 1
-        else:
+        else:   # including what the vendor's text hints at: a person checks it
             a["check"] += 1
     out = []
     for a in by_asset.values():

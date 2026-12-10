@@ -76,7 +76,9 @@ def _advisories(database: dbm.Database, ids: list[int]) -> list[dict]:
 
 
 def render_digest(cfg: Config, database: dbm.Database, finding_ids: list[int], scan: dict | None = None,
-                  advisory_ids: list[int] | None = None) -> tuple[str, str, str]:
+                  advisory_ids: list[int] | None = None, relisted: int = 0) -> tuple[str, str, str]:
+    """relisted: how many of finding_ids were emailed before and are here because CISA now lists them as
+    exploited: they are not new, and the subject must not say so."""
     items = _digest_rows(database, finding_ids)
     advisories = _advisories(database, advisory_ids or [])
     counts = {s: sum(1 for i in items if i["severity"] == s) for s in ("CRITICAL", "HIGH", "MEDIUM", "LOW")}
@@ -89,7 +91,13 @@ def render_digest(cfg: Config, database: dbm.Database, finding_ids: list[int], s
         expiring = c.execute("SELECT COUNT(*) FROM findings WHERE status='risk_accepted' AND accepted_until <= ?",
                              ((date.today() + timedelta(days=14)).isoformat(),)).fetchone()[0]   # local date, like expiry
     n = len(items)
-    if n:
+    fresh = max(0, n - relisted)
+    if n and relisted and not fresh:
+        subject = f"[KEV] {relisted} known vulnerabilit{'y' if relisted == 1 else 'ies'} now actively exploited"
+    elif n and relisted:
+        subject = (f"[KEV] {fresh} new vulnerabilit{'y' if fresh == 1 else 'ies'}, {relisted} more now actively "
+                   "exploited")
+    elif n:
         subject = f"{'[KEV] ' if kev else ''}{n} new vulnerabilit{'y' if n == 1 else 'ies'} in your inventory"
     elif advisories:
         subject = f"{len(advisories)} new vendor advisor{'y' if len(advisories) == 1 else 'ies'} for your inventory"
@@ -99,7 +107,8 @@ def render_digest(cfg: Config, database: dbm.Database, finding_ids: list[int], s
     # someone looks), up to LISTED, which only a first scan of a large inventory reaches.
     ctx = dict(cfg=cfg, items=items[:CARDS], rest=items[CARDS:LISTED], more=max(0, n - LISTED), counts=counts, unscored=unscored, kev=kev, n=n, open_total=open_total,
                overdue=overdue, expiring=expiring, colors=SEV_COLORS, subject=subject,
-               when=datetime.now().astimezone().strftime("%A %d %B %Y, %H:%M %Z").strip(), scan=scan or {}, advisories=advisories)
+               when=datetime.now().astimezone().strftime("%A %d %B %Y, %H:%M %Z").strip(), scan=scan or {}, advisories=advisories,
+               relisted=relisted)
     html = _env.get_template("email.html").render(**ctx)
     text = _env.get_template("email.txt").render(**ctx)
     return subject, html, text
@@ -110,7 +119,9 @@ def render_failure(cfg: Config, result: dict, log: str) -> tuple[str, str, str]:
                when=datetime.now().astimezone().strftime("%A %d %B %Y, %H:%M %Z").strip(), subject="Scan FAILED - vulnerability data not refreshed")
     return ctx["subject"], _env.get_template("email_failure.html").render(**ctx), (
         f"VunScan scan #{result.get('scan_id')} FAILED at {ctx['when']}.\n\nError: {ctx['error']}\n\n"
-        f"Findings were NOT updated. Open {cfg.base_url}/scans for details.\n\n{ctx['log']}")
+        + (f"{result['assets_done']} asset group(s) were already updated before it stopped; the others still show "
+           f"the previous results." if result.get("assets_done") else "Findings were NOT updated.")
+        + f" Open {cfg.base_url}/scans for details.\n\n{ctx['log']}")
 
 
 def send(cfg: Config, subject: str, html: str, text: str, to: list[str] | None = None) -> None:
@@ -151,6 +162,15 @@ class PartlySent(RuntimeError):
                          "the others got it")
 
 
+class SentNotRecorded(PartlySent):
+    """The email went out, but marking its findings as emailed failed (the database stayed busy). It counts as
+    sent: the scan must not say "email failed", and nothing is re-sent on purpose."""
+    def __init__(self, error: Exception):
+        self.refused = []
+        RuntimeError.__init__(self, f"the email was sent, but recording that failed ({error}); "
+                                    "its findings may be emailed once more")
+
+
 def after_scan(cfg: Config, database: dbm.Database, result: dict) -> bool:
     if not cfg.smtp_host or not cfg.mail_to:
         return False
@@ -170,6 +190,7 @@ def after_scan(cfg: Config, database: dbm.Database, result: dict) -> bool:
         ids = [r["id"] for r in rows if (r["notified"] == 0 and unscored(r["severity"]))
                or (not unscored(r["severity"]) and severity_ok(r["severity"], cfg.min_severity))]
         seen = set(ids)
+        first = len(ids)
         for part in dbm.chunks(result.get("kev_new") or []):
             ids += [r[0] for r in c.execute(f"SELECT id FROM findings WHERE cve_id IN ({','.join('?'*len(part))}) "
                                             "AND status NOT IN ('resolved','not_affected')", part) if r[0] not in seen]
@@ -179,10 +200,26 @@ def after_scan(cfg: Config, database: dbm.Database, result: dict) -> bool:
         return False
     partly = None
     try:
-        send(cfg, *render_digest(cfg, database, ids, result, adv_ids))
+        send(cfg, *render_digest(cfg, database, ids, result, adv_ids, relisted=len(ids) - first))
     except PartlySent as e:
         # Delivered to the others: count it as sent (or they get it again every scan), but report the failure.
         partly = e
+    import sqlite3
+    import time
+    for attempt in range(5):   # the email is out: recording it must not give up on one busy moment
+        try:
+            _mark_sent(database, ids, adv_ids)
+            break
+        except sqlite3.OperationalError as e:
+            if attempt == 4:
+                raise SentNotRecorded(e) from e
+            time.sleep(2 * (attempt + 1))
+    if partly:
+        raise partly
+    return True
+
+
+def _mark_sent(database, ids, adv_ids) -> None:
     with database.connect() as c:
         if adv_ids:
             for part in dbm.chunks(adv_ids):
@@ -194,6 +231,3 @@ def after_scan(cfg: Config, database: dbm.Database, result: dict) -> bool:
                 c.execute(f"UPDATE findings SET notified=CASE WHEN id IN (SELECT f.id FROM findings f JOIN cves "
                           f"ON cves.id=f.cve_id WHERE COALESCE(cves.severity, 'NONE') IN ('', 'NONE')) THEN {UNSCORED_SENT} ELSE 1 END "
                           f"WHERE id IN ({','.join('?'*len(part))})", part)
-    if partly:
-        raise partly
-    return True

@@ -173,7 +173,12 @@ def _criterion_hits(m: dict, identities: list[Identity]) -> tuple[bool, bool, Id
             if not known:
                 return True, True, ident
             if not versions.equal(ver, ident.version):
-                continue
+                # NVD splits "11.1.2-h1" (PAN-OS hotfix) or "5.1.3.2578 build 20231110" (QNAP) into a version
+                # and an update; a person types them as one. They are the same release: a missed match here
+                # is a missed vulnerability.
+                if not (not _wild(upd) and not ident.update and versions.equal(f"{ver} {upd}", ident.version)):
+                    continue
+                return True, False, ident
         # Any version of the product, or a version that fits: the update restriction still applies.
         upd_state = _update_check(upd, ident)
         if upd_state == "no":

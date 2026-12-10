@@ -223,8 +223,10 @@ PRESETS: list[dict] = [
     {
         "key": "panos", "label": "Palo Alto Networks firewall (PAN-OS)", "category": "Network - Routing & Firewalls",
         "vendor": "Palo Alto Networks", "match": r"pan-?os|palo\s*alto|\bpa-\d",
-        "identifiers": ["o:paloaltonetworks:pan-os@{v}"],
-        "version_hint": "PAN-OS version, e.g. 11.1.2-h3 (Dashboard > General Information > Software Version)",
+        # NVD writes hotfixes as the update part: pan-os:11.1.2:h3
+        "identifiers": ["o:paloaltonetworks:pan-os@{v}#{u}"],
+        "update_label": "Hotfix",
+        "version_hint": "PAN-OS 11.1.2-h3 is version 11.1.2, hotfix h3 (Dashboard > General Information)",
         "keywords": ["PAN-OS"],
     },
     {
