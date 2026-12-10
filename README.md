@@ -83,7 +83,7 @@ To be told when VunScan itself is down, point Site24x7 (or any monitor) at **`/h
 |---|---|---|
 | New | Found by a scan | |
 | Under review | Someone is checking applicability | |
-| Remediation in progress | Patch/upgrade planned | owner + ticket fields |
+| Fix in progress | Patch/upgrade planned | owner + ticket fields |
 | Mitigated | Compensating control in place | note required |
 | Risk accepted | Accepted by a named person | justification + expiry (max 1 year) required; returns to review on expiry |
 | Out of warranty / EOL | No vendor fix coming | track replacement |
@@ -326,7 +326,7 @@ Upgrading from an earlier version moves existing rows to these categories (Compu
 
 The CPE names come from NVD's dictionary. Use **Find CPE** on the asset form to search NVD live and verify or add identifiers, for example for NVIDIA products: GPU driver, vGPU, BlueField and DGX each have their own identifier.
 
-**Keep versions current.** Every row shows when its version was last confirmed. Editing a row, importing it again, or **Still Accurate** on its page counts as a check. Rows nobody has checked for `review_days` (default 180) get a **check version** badge, and Inventory says how many there are. A stale version is the most common source of wrong findings, in any tool.
+**Keep versions current.** Every row shows when its version was last confirmed. Editing a row, importing it again, or **Still correct** under the version on its page counts as a check. Rows nobody has checked for `review_days` (default 180) get a **check version** badge, and Inventory says how many there are. A stale version is the most common source of wrong findings, in any tool.
 
 **Accuracy tips:** add the hardware identifier wherever a preset offers one. For VMware, record the *update* (`update3e`), not just `8.0`. For Windows, record the full build including the revision number.
 

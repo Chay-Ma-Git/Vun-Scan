@@ -20,9 +20,14 @@
         <td>{% if not s.finished_at %}<span class="badge accent">Running</span>{% elif s.status == 'ok' and s.warnings %}<span class="badge warn" title="{{ s.warnings }}">Completed · {{ s.warnings.splitlines()|length }} warning{{ 's' if s.warnings.splitlines()|length != 1 }}</span>{% elif s.status == 'ok' %}<span class="badge good">Completed</span>{% elif s.status == 'running' %}<span class="badge accent">Running</span>{% elif s.status == 'ok_email_failed' %}<span class="badge warn">Completed · email failed</span>{% else %}<span class="badge bad">Failed</span>{% endif %}</td>
         <td class="small p1"><span class="dur" data-a="{{ s.started_at }}" data-b="{{ s.finished_at or '' }}"></span></td>
         <td class="p2 num">{{ s.cves_fetched }}</td><td class="num">{% if s.new_findings %}<strong>{{ s.new_findings }}</strong>{% else %}0{% endif %}</td><td class="p1 num">{{ s.closed_findings }}</td><td class="p1 num">{{ s.open_findings }}</td>
-        <td class="p1">{% if s.emailed %}{{ icon('mail', 16) }}<span class="sr-only">Sent</span>{% else %}<span class="faint" aria-hidden="true">—</span><span class="sr-only">Not sent</span>{% endif %}</td>
+        <td class="p1">{% if s.emailed %}{{ icon('mail', 16) }}<span class="sr-only">Sent</span>{% elif not (cfg.smtp_host and cfg.mail_to) %}<span class="faint small">off</span>{% else %}<span class="faint" aria-hidden="true">—</span><span class="sr-only">Not sent</span>{% endif %}</td>
       </tr>
-      <tr hidden><td colspan="10" class="log-cell"><pre class="log">{{ s.log }}</pre></td></tr>
+      <tr hidden><td colspan="10" class="log-cell">
+        {# What a person needs first: did every source answer? The full log is there for whoever wants it. #}
+        {% if s.status == 'failed' %}<div class="banner err">{{ icon('alert') }}<div><strong>This scan failed and changed nothing.</strong> {{ (s.log or '').strip().splitlines()[-1] if s.log else '' }}</div></div>
+        {% elif s.warnings %}<div class="banner warn">{{ icon('alert') }}<div><strong>Finished, but these sources could not be updated</strong> (what they said last time is kept):<ul class="mb-0">{% for w in s.warnings.splitlines() if w.strip() %}<li>{{ w }}</li>{% endfor %}</ul></div></div>
+        {% elif s.finished_at %}<p class="small mb-2">{{ icon('check', 14) }} Every source answered.</p>{% endif %}
+        <details><summary class="small">Full log</summary><pre class="log">{{ s.log }}</pre></details></td></tr>
     {% endfor %}
     </tbody>
   </table></div>

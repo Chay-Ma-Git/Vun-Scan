@@ -187,6 +187,9 @@ kbd{font:500 var(--fs-caption2) var(--mono);padding:1px var(--sp-1h);border-radi
 .px-card{padding:0 var(--sp-4h) var(--sp-4)}
 .card.plan{margin-bottom:var(--sp-4)}
 .card.plan .table-wrap{margin-top:var(--sp-2)}
+.on-phone{display:none}
+/* problems from a hidden column, repeated where they stay visible */
+@container content (min-width:900px){.hide-wide{display:none}}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 .chev-toggle{display:inline-block;margin-right:var(--sp-1);transition:transform var(--dur-fast)}
 [aria-expanded=true]>.chev-toggle{transform:rotate(90deg)}
@@ -616,7 +619,7 @@ dialog[open]::backdrop{opacity:1;transition-duration:var(--dur)}
 .adv .t{font-weight:500;font-size:var(--fs-subhead);line-height:1.4;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
 .adv:hover .t,.adv a:hover .t{color:var(--accent-ink)}
 .adv .s{font:var(--fs-caption) var(--mono);color:var(--label-3);margin-top:var(--sp-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.adv.is-dim{opacity:.45}
+.adv.dismissed .t{color:var(--label-2)}   /* labelled "Dismissed"; no fading, so the text keeps its contrast */
 
 /* ---------- login ---------- */
 .login{min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:var(--sp-6);
@@ -682,6 +685,7 @@ details summary{cursor:pointer;font-weight:500}
   /* tables become list rows (iOS style): cells flow and wrap, the main cell takes a full line */
   table.data,table.data tbody{display:block}
   table.data thead{display:none}
+  .on-phone{display:inline}
   table.data tr{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-1h) var(--sp-3);padding:var(--sp-3) var(--sp-4);border-bottom:var(--hair) solid var(--sep)}
   .side-add kbd{display:none}   /* no keyboard shortcut hint on a touch screen */
   table.data .num{width:auto}   /* the 1% "shrink to fit" width means nothing in a wrapped row */

@@ -269,6 +269,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         request.state.user, request.state.role, fresh = who
         if cfg.open_access and path.startswith("/people"):
             # Demo mode: anyone is an admin, so nobody may create real accounts that outlive the demo.
+            if request.method == "GET":
+                return render(request, "error.html", status_code=403, title="No accounts in demo mode",
+                              text="This copy runs in demo mode (open_access), so anyone can sign in with any name and "
+                                   "there are no accounts to manage. Turn open_access off in the settings file to "
+                                   "manage people.")
             return PlainTextResponse("Demo mode has no accounts: turn open_access off to manage people", status_code=403)
         need = required_role(request.method, path)
         if accounts.RANK.get(who[1], 0) < accounts.RANK[need]:

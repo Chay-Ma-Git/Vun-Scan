@@ -279,13 +279,22 @@
   const sheet = $('#add-sheet');
   if (sheet) {
     const msg = (form, text, ok) => { const m = $('[data-msg]', form); m.className = ok ? 'ok-msg' : 'err-msg'; m.textContent = text || ''; };
-    function tab(name) {
-      $$('[data-tab]', sheet).forEach(b => b.setAttribute('aria-selected', b.dataset.tab === name));
+    function tab(name, focusField = true) {
+      $$('[data-tab]', sheet).forEach(b => { b.setAttribute('aria-selected', b.dataset.tab === name); b.tabIndex = b.dataset.tab === name ? 0 : -1; });
       $$('.tab-pane', sheet).forEach(p => (p.hidden = p.dataset.pane !== name));
       const first = $(`[data-pane=${name}] input`, sheet);
-      if (first) setTimeout(() => first.focus(), 30);
+      if (first && focusField) setTimeout(() => first.focus(), 30);
     }
     $$('[data-tab]', sheet).forEach(b => b.addEventListener('click', () => tab(b.dataset.tab)));
+    // Tabs: one Tab stop; the arrow keys move between them (WAI-ARIA tabs pattern).
+    $$('[data-tab]', sheet).forEach(b => b.addEventListener('keydown', e => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+      const all = $$('[data-tab]', sheet), i = all.indexOf(b);
+      const j = e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + all.length) % all.length;
+      e.preventDefault(); tab(all[j].dataset.tab, false); all[j].focus();
+    }));
+    // A message about an earlier try goes away as soon as the person changes something.
+    $$('.tab-pane', sheet).forEach(f => f.addEventListener('input', () => { const m = $('[data-msg]', f); if (m && m.className === 'err-msg') m.textContent = ''; }));
     $$('[data-goto]', sheet).forEach(a => a.addEventListener('click', e => { e.preventDefault(); tab(a.dataset.goto); }));
     $$('[data-close-sheet]', sheet).forEach(b => b.addEventListener('click', () => sheet.close()));
     // Close on a click on the backdrop only: the press must start AND end outside the window. A text
@@ -335,7 +344,7 @@
       const t = q.value.trim();
       const rows = catalog.map(p => [score(p, t), p]).filter(([n]) => n > 0).sort((a, b) => b[0] - a[0]).map(([, p]) => p);
       cursor = Math.min(cursor, Math.max(rows.length - 1, 0));
-      list.innerHTML = rows.map((p, i) => `<button type="button" role="option" id="prod-opt-${i}" aria-selected="${i === cursor}" data-key="${esc(p.key)}" class="${i === cursor ? 'active' : ''}">
+      list.innerHTML = rows.map((p, i) => `<button type="button" role="option" tabindex="-1" id="prod-opt-${i}" aria-selected="${i === cursor}" data-key="${esc(p.key)}" class="${i === cursor ? 'active' : ''}">
           <div><div class="t">${esc(p.label)}${p.builtin ? '' : ' <span class="badge accent">added by your team</span>'}</div>
           <div class="s">${esc(p.category)}${(p.names || []).length ? ' · checks ' + esc(p.names[0]) : ' · new reports that mention ' + esc((p.keywords || []).join(', '))}</div></div>
           <span class="chev">›</span></button>`).join('') || (t ? `<div class="empty compact">VunScan has no preset for “${esc(t)}” yet.</div>` : '');
@@ -507,7 +516,7 @@
   $$('[data-action]').forEach(b => b.addEventListener('click', async e => {
     e.stopPropagation();
     const { action, url } = b.dataset;
-    if (action === 'delete' && !confirm('Delete this? Its history goes with it.')) return;
+    if (action === 'delete' && !confirm(b.dataset.confirmText || 'Delete this? Its history goes with it.')) return;
     await busy(b, async () => {
       try { await api(url, null, action === 'delete' ? 'DELETE' : 'POST'); location.reload(); } catch (ex) { alert(ex.message); return false; }
     });

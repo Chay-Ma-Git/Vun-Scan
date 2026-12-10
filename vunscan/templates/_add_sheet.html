@@ -2,13 +2,13 @@
 <dialog class="sheet" id="add-sheet" aria-labelledby="add-title">
   <div class="sheet-head"><h2 id="add-title">Add to {{ cfg.app_name }}</h2><button class="btn icon ghost" type="button" data-close-sheet aria-label="Close">{{ icon('x', 18) }}</button></div>
   <div class="tabs"><div class="seg" role="tablist">
-    <button type="button" role="tab" aria-selected="true" data-tab="asset">Asset</button>
-    <button type="button" role="tab" aria-selected="false" data-tab="product">Product type</button>
-    {% if is_admin %}<button type="button" role="tab" aria-selected="false" data-tab="feed">Advisory feed</button>{% endif %}
+    <button type="button" role="tab" id="tab-asset" aria-controls="add-asset" aria-selected="true" data-tab="asset">Asset</button>
+    <button type="button" role="tab" id="tab-product" aria-controls="add-product" aria-selected="false" tabindex="-1" data-tab="product">Product type</button>
+    {% if is_admin %}<button type="button" role="tab" id="tab-feed" aria-controls="add-feed" aria-selected="false" tabindex="-1" data-tab="feed">Advisory feed</button>{% endif %}
   </div></div>
 
   <!-- ASSET -->
-  <form class="tab-pane" data-pane="asset" id="add-asset" autocomplete="off">
+  <form class="tab-pane" data-pane="asset" id="add-asset" role="tabpanel" aria-labelledby="tab-asset" autocomplete="off">
     <div class="sheet-body">
       <div id="asset-step1">
         <label for="prod-q">What is it?</label>
@@ -44,14 +44,14 @@
   </form>
 
   <!-- PRODUCT TYPE -->
-  <form class="tab-pane" data-pane="product" id="add-product" hidden autocomplete="off">
+  <form class="tab-pane" data-pane="product" id="add-product" role="tabpanel" aria-labelledby="tab-product" hidden autocomplete="off">
     <div class="sheet-body">
-      <p class="muted small">A product type tells the scanner what to look up. Search NVD's product dictionary, tick what matches, done. Your team can then add assets of this type in two clicks.</p>
+      <p class="muted small">For experts. To add a device, the Asset tab is simpler: it can search NVD and creates the product type for you. Here you can combine several NVD products and keywords into one type.</p>
       <div class="grid g2">
         <div class="field"><label for="np-label">Name</label><input id="np-label" placeholder="e.g. NVIDIA vGPU software" required></div>
-        <div class="field"><label for="np-cat">Category</label><select id="np-cat">{% for c in CATEGORIES %}<option>{{ c }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="np-cat">Category</label><select id="np-cat" required><option value="">Choose…</option>{% for c in CATEGORIES %}<option>{{ c }}</option>{% endfor %}</select></div>
       </div>
-      <label for="np-q">Find identifiers in NVD</label>
+      <label for="np-q">Find the product in NVD</label>
       <div class="inline-form"><input id="np-q" placeholder="e.g. nvidia virtual gpu"><button class="btn" type="button" id="np-search">{{ icon('search') }}Search</button></div>
       <div class="list mt-3" id="np-results" hidden></div>
       <div class="field mt-4"><label>Watching</label><div class="chips" id="np-chips"><span class="faint small">Nothing yet — pick from the search, or type <span class="mono">type:vendor:product</span> below.</span></div>
@@ -68,7 +68,7 @@
 
   <!-- FEED (admins: what the server fetches from the internet) -->
   {% if is_admin %}
-  <form class="tab-pane" data-pane="feed" id="add-feed" hidden autocomplete="off">
+  <form class="tab-pane" data-pane="feed" id="add-feed" role="tabpanel" aria-labelledby="tab-feed" hidden autocomplete="off">
     <div class="sheet-body">
       <p class="muted small">An RSS or Atom feed of vendor security advisories. Each scan reads it and flags posts that mention products in your inventory — often days before NVD has version data. The feed is tested before it's saved.</p>
       <label>Known feeds</label>
@@ -77,8 +77,8 @@
         <button type="button" data-feed='{"name":"CISA Cybersecurity Advisories","url":"https://www.cisa.gov/cybersecurity-advisories/cybersecurity-advisories.xml","vendor":""}'><span>{{ icon('rss', 18) }}</span><div><div class="t">CISA Cybersecurity Advisories</div><div class="s">all vendors · verify URL on first test</div></div><span class="chev">{{ icon('chev', 14) }}</span></button>
       </div>
       <div class="grid g2">
-        <div class="field"><label for="nf-name">Name</label><input id="nf-name" placeholder="Vendor advisories"></div>
-        <div class="field"><label for="nf-vendor">Only match this vendor <span class="faint">(optional)</span></label><input id="nf-vendor" class="mono" placeholder="cisco"></div>
+        <div class="field"><label for="nf-name">Name</label><input id="nf-name" placeholder="e.g. Fortinet PSIRT"></div>
+        <div class="field"><label for="nf-vendor">Only match this vendor <span class="faint">(optional)</span></label><input id="nf-vendor" class="mono" placeholder="e.g. fortinet"><div class="hint">Leave empty to match every vendor's products in your inventory.</div></div>
       </div>
       <div class="field"><label for="nf-url">Feed URL</label><input id="nf-url" class="mono" placeholder="https://…" required></div>
       <p class="hint">Dell, Broadcom (VMware) and NVIDIA don't publish RSS feeds; their advisories arrive through NVD. NVIDIA publishes machine-readable bulletins on GitHub, which may become a source later.</p>

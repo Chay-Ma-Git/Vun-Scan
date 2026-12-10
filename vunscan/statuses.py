@@ -4,7 +4,7 @@ import re
 STATUSES = {
     "new":           {"label": "New",                     "group": "open",    "help": "Found by a scan, nobody has looked yet."},
     "triage":        {"label": "Under review",            "group": "open",    "help": "Someone is checking whether it really applies."},
-    "in_progress":   {"label": "Remediation in progress", "group": "open",    "help": "Patch/upgrade is planned or under way."},
+    "in_progress":   {"label": "Fix in progress",         "group": "open",    "help": "Patch/upgrade is planned or under way."},
     "mitigated":     {"label": "Mitigated",               "group": "handled", "help": "Compensating control in place (ACL, feature disabled, isolated VLAN)."},
     "risk_accepted": {"label": "Risk accepted",           "group": "handled", "help": "Accepted by an owner until an expiry date, then it returns to review."},
     "eol":           {"label": "Out of warranty / EOL",   "group": "handled", "help": "Vendor support or warranty ended; no fix is coming. Track replacement."},

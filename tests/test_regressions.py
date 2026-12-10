@@ -317,10 +317,10 @@ def test_inventory_review_flags_unchecked_versions(env):
         assert c.execute("SELECT verified_at FROM assets WHERE id=?", (new,)).fetchone()[0]   # set on insert
     c = _client(cfg)
     page = c.get("/assets").text
-    assert "1 asset group has not been checked" in page and "check version" in page
+    assert "1 asset group has had no version check" in page and "check version" in page
     assert "new mds" not in c.get("/assets?unchecked=1").text
     r = c.post(f"/assets/{old}/checked", headers=O, follow_redirects=False)
-    assert r.status_code == 303 and "not been checked" not in c.get("/assets").text
+    assert r.status_code == 303 and "no version check" not in c.get("/assets").text
     c.post(f"/assets/{new}", data={"name": "new mds", "identifiers": "o:cisco:nx-os", "version": "9.4(3)"}, headers=O)
     with database.connect() as conn:   # an edit counts as a check too (trigger)
         assert conn.execute("SELECT verified_at >= updated_at FROM assets WHERE id=?", (new,)).fetchone()[0] == 1
