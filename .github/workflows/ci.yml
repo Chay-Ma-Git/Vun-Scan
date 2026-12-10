@@ -191,8 +191,9 @@ jobs:
           # A program running from the old environment (someone's vunscan.cmd, say) stops the upgrade after the
           # new code is in place. The previous code and environment must come back, and the tasks on.
           Set-Content C:\VunScan\vunscan\_old_marker.py "# the installed version"
-          $p = Start-Process -PassThru -WindowStyle Hidden C:\VunScan\.venv\Scripts\python.exe -ArgumentList "-c", "import time; time.sleep(900)"
+          $p = Start-Process -PassThru -WindowStyle Hidden C:\VunScan\.venv\Scripts\python.exe -ArgumentList '-c "import time; time.sleep(900)"'
           Start-Sleep 2
+          if ($p.HasExited) { throw "the test's background python did not keep running" }
           $failed = $false
           try { & .\scripts\install-windows.ps1 -InstallDir C:\VunScan } catch { $failed = $true; Write-Host "stopped as expected: $_" }
           Stop-Process -Id $p.Id -Force; Start-Sleep 2
