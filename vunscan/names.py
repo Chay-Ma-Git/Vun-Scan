@@ -48,7 +48,7 @@ def _words(product: str) -> str:
             out.append("-".join(WORDS.get(x, x.capitalize() if x.isalpha() else x)
                                 for x in low.split("-")))
         else:
-            out.append(w.upper() if len(w) <= 3 and w.isalpha() else w)
+            out.append(w.capitalize() if w.isalpha() else w)   # known acronyms are in WORDS
     return " ".join(out)
 
 
@@ -80,9 +80,3 @@ def kind(identifier: str) -> str:
         ident = ":".join(ident.split(":")[2:5])
     return KINDS.get(ident.split(":")[0], "")
 
-
-def clean_title(title: str) -> str:
-    """NVD dictionary titles carry one example version ('Ubiquiti UniFi OS 3.1'): drop it, since the
-    product type covers every version."""
-    t = re.sub(r"\s+(?:v(?:ersion)?\s*)?\d[\w.()\-]*(?:\s+(?:update|sp|build)\s*\w+)?$", "", (title or "").strip(), flags=re.I)
-    return re.sub(r"\s+for\s+\w+(?:\s+\w+)?$", lambda m: m.group(0), t).strip() or (title or "").strip()

@@ -101,7 +101,7 @@ PRESETS: list[dict] = [
     },
     {
         "key": "dell-unity", "label": "Dell Unity / Unity XT / UnityVSA", "category": "Storage - Unified Arrays",
-        "vendor": "Dell", "match": r"unity",
+        "vendor": "Dell", "match": r"\bunity\b",
         "identifiers": ["a:dell:unity_operating_environment@{v}", "a:dell:emc_unity_operating_environment@{v}",
                         "a:dell:unity_xt_operating_environment@{v}", "a:dell:unityvsa_operating_environment@{v}"],
         "version_hint": "Unity OE, e.g. 5.4.0.0.5.094",
@@ -215,14 +215,14 @@ PRESETS: list[dict] = [
     },
     {
         "key": "fortios", "label": "Fortinet FortiGate (FortiOS)", "category": "Network - Routing & Firewalls",
-        "vendor": "Fortinet", "match": r"forti\s*gate|forti\s*os|\bfortinet\b|\bfgt\b|\bfg-?\d",
+        "vendor": "Fortinet", "match": r"forti\s*gate|forti\s*os|\bfgt\b|\bfg-?\d",
         "identifiers": ["o:fortinet:fortios@{v}"],
         "version_hint": "FortiOS version, e.g. 7.4.3 (Dashboard > System Information > Firmware)",
         "keywords": ["FortiOS"],
     },
     {
         "key": "panos", "label": "Palo Alto Networks firewall (PAN-OS)", "category": "Network - Routing & Firewalls",
-        "vendor": "Palo Alto Networks", "match": r"pan-?os|palo\s*alto|\bpa-\d",
+        "vendor": "Palo Alto Networks", "match": r"pan-?os|\bpa-\d|palo\s*alto.*\b(firewall|ngfw)\b",
         # NVD writes hotfixes as the update part: pan-os:11.1.2:h3
         "identifiers": ["o:paloaltonetworks:pan-os@{v}#{u}"],
         "update_label": "Hotfix",
@@ -231,7 +231,7 @@ PRESETS: list[dict] = [
     },
     {
         "key": "unifi-network", "label": "Ubiquiti UniFi Network Application", "category": "Network - Routing & Firewalls",
-        "vendor": "Ubiquiti", "match": r"\bunifi\b.*\b(network|controller)\b",
+        "vendor": "Ubiquiti", "match": r"\bunifi\b(?!.*(video|recorder|\bnvr\b|protect)).*\b(network\s*(application|server|app)|controller)\b",
         # NVD has used three names for it over the years
         "identifiers": ["a:ui:unifi_network_application@{v}", "a:ui:unifi_network_controller@{v}", "a:ui:unifi_controller@{v}"],
         "version_hint": "The Network app's own version, e.g. 9.0.114 (UniFi Network > Settings > System)",
@@ -240,7 +240,7 @@ PRESETS: list[dict] = [
     {
         "key": "unifi-os", "label": "Ubiquiti UniFi OS (Dream Machine, Cloud Gateway, UniFi consoles)",
         "category": "Network - Routing & Firewalls",
-        "vendor": "Ubiquiti", "match": r"\bunifi\b|\bubiquiti\b|\budm\b|dream machine|cloud gateway|\bucg\b|\buxg\b",
+        "vendor": "Ubiquiti", "match": r"unifi\s*os|\budm\b|udm-|dream\s*(machine|router|wall)|cloud\s*gateway|\bucg\b|\buxg\b|\bunvr\b|network video recorder|\bunifi\s*(console|express)\b",
         # NVD files a few UniFi OS records under the vendor "uni" as well as "ui"
         "identifiers": ["o:ui:unifi_os@{v}", "o:uni:unifi_os@{v}"],
         "version_hint": "The console's UniFi OS version, e.g. 4.3.6 (Settings > Control Plane > Updates)",
@@ -248,7 +248,7 @@ PRESETS: list[dict] = [
     },
     {
         "key": "sdp", "label": "ManageEngine ServiceDesk Plus", "category": "IT Service Management",
-        "vendor": "Zoho ManageEngine", "match": r"service\s*desk\s*plus(?!.*\bmsp\b)|\bsdp\b",
+        "vendor": "Zoho ManageEngine", "match": r"service\s*desk\s*plus(?!.*\bmsp\b)|\bsdp\b(?!.*\bmsp\b)",
         "identifiers": ["a:zohocorp:manageengine_servicedesk_plus@{v}#{u}"],
         "update_label": "Build",
         "version_hint": "Version 14.8 and build 14810 (Help > About shows both)",
@@ -350,7 +350,7 @@ PRESETS: list[dict] = [
     },
     {
         "key": "dell-datadomain", "label": "Dell PowerProtect DD / Data Domain (DD OS)", "category": "Backup - Appliances",
-        "vendor": "Dell", "match": r"data ?domain|powerprotect dd|\bdd\d{4}\b|\bddve\b|dd ?os\b",
+        "vendor": "Dell", "match": r"data ?domain|powerprotect dd|\bdd\d{4}\b|\bddve\b|\bdd[ -]os\b",
         "identifiers": ["o:dell:data_domain_operating_system@{v}", "o:dell:emc_data_domain_os@{v}",
                         "a:dell:powerprotect_data_domain@{v}"],
         "version_hint": "DD OS version, e.g. 7.13.1.90",

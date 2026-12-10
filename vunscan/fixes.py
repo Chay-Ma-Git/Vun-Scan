@@ -19,7 +19,8 @@ import re
 
 from . import versions
 
-V = r"(?<![\d.])v?(\d+(?:\.\d+)+(?:\(\w+\))?[0-9A-Za-z\-]*)"
+# possessive (++, *+: Python 3.11+): a long run of digits can't be re-split in every way (no slow backtracking)
+V = r"(?<![\d.])v?(\d++(?:\.\d++)++(?:\(\w+\))?+[0-9A-Za-z\-]*+)"
 # "Update UniFi Network to Version 7.5.187 or later", "upgrade to version 2.14.12", "fixed in 9.4(3)"
 FIX_RE = re.compile(r"(?:\b(?:upgrade|update)\b[^.;:]{0,80}?\bto\s+(?:version\s+|release\s+)?" + V +
                     r"\.?\s*(?:or\s+(?:later|higher|newer|above|greater)|and\s+later)"

@@ -92,7 +92,9 @@ def asset_identities(asset) -> list[cpe.Identity]:
             continue
         if ident.part != "h" and not ident.version and asset["version"]:
             ident.version = asset["version"]
-            ident.update = ident.update or asset["version_update"]
+            upd = asset["version_update"] or ""
+            # the version typed into the update field as well is not an update: it would hide every match
+            ident.update = ident.update or ("" if upd == asset["version"] else upd)
         out.append(ident)
     return out
 

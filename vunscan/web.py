@@ -852,6 +852,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         data["active"] = 1 if form.get("active", "1") in ("1", "on", "true") else 0
         if not idents and not kws:
             raise ValueError("Add at least one product identifier or keyword - otherwise nothing can be matched")
+        if data.get("version_update") and data["version_update"] == data.get("version"):
+            raise ValueError("The update / build field is the second part of the version, not the version again. "
+                             "Leave it empty if the product has none.")
         return data
 
     @app.post("/assets")
@@ -1186,7 +1189,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     def cpe_check(key: str):
         """Evidence for a picked product: how many vulnerabilities NVD links to it."""
         from .sources.feeds import SearchUnavailable
-        if not re.fullmatch(r"[aoh]:[\w.\-~%!]+:[\w.\-~%!]+", key or ""):
+        if not re.fullmatch(r"[aoh]:[\w.\-~%!\\+]+:[\w.\-~%!\\+]+", key or ""):
             return JSONResponse({"error": "Not a product identifier"}, status_code=400)
         try:
             return {"key": key, "name": names.product_name(key), "cves": Feeds(cfg).count_cves(key)}

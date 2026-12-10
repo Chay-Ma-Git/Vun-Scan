@@ -367,6 +367,9 @@ def plan(database: dbm.Database, filename: str, data: bytes) -> Plan:
             re.match(r"^\s*([A-Za-z][A-Za-z\-]*(?:\s+[A-Za-z][A-Za-z\-]*)*)\s+(?=\d)", v["version"])
         if m and not re.fullmatch(r"v", m.group(1), re.I):
             prefix, rest = m.group(1).strip(), v["version"][m.end():].strip()
+            gen = re.match(r"^(\d+)\s+(?=v?\d+[.(])", rest)
+            if gen:
+                prefix, rest = f"{prefix} {gen.group(1)}", rest[gen.end():].lstrip("vV")
             r.notes.append(f"version read as {rest} (from \"{v['version']}\")")
             v["version"] = rest
         elif re.match(r"^\s*v(?=\d)", v["version"], re.I):
@@ -403,11 +406,24 @@ def plan(database: dbm.Database, filename: str, data: bytes) -> Plan:
             r.errors.append(f"VunScan has no product for \"{what}\" yet. Add one device of it with Add… › Asset (it can "
                             "search NVD for the product), then import again; or fill the identifiers / keywords columns")
         generic = {"version", "ver", "release", "firmware", "fw", "build", "os", "software", "sw", "v"}
-        if preset and prefix and prefix.lower() not in generic and not any(w.lower() in (preset["label"] + " " + " ".join(preset.get("keywords", []))).lower()
-                                         for w in prefix.split()):
+        squash = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())   # noqa: E731
+        if preset and prefix and prefix.lower() not in generic and \
+                squash(prefix) not in squash(preset["label"] + " " + " ".join(preset.get("keywords", []))):
             r.notes.append(f"the version says \"{prefix}\", but this row is checked as \"{preset['label']}\": "
                            "make sure that is the product whose version this is")
         v["_identifiers"], v["_keywords"] = idents, kws
+        # The second part of the version (VMware update, ServiceDesk Plus build, PAN-OS hotfix): a Build column
+        # is it for products that have one; a product without one ignores it; the version typed twice is not one.
+        uses_update = bool(preset) and any("#{u}" in i for i in preset["identifiers"])
+        if uses_update and not v["version_update"] and v["build"]:
+            v["version_update"] = v["build"]
+            v["_given"].add("version_update")
+        if v["version_update"] and v["version_update"] == v["version"]:
+            r.notes.append(f"update {v['version_update']} is the same as the version: left empty")
+            v["version_update"] = ""
+        elif v["version_update"] and preset and not uses_update:
+            r.notes.append(f"\"{v['version_update']}\" ignored: {preset['label']} versions have no update part")
+            v["version_update"] = ""
         v["_preset"] = (preset or {}).get("key", "")
         v["name"] = v["name"] or f"{v['vendor']} {v['model']}".strip()
         v["category"] = v["category"] or (preset or {}).get("category", "Other")
@@ -484,6 +500,12 @@ def apply(database: dbm.Database, p: Plan) -> tuple[int, int]:
                 # entry always stays itself
                 if not fields["preset"] or old["preset"] == selfcheck.PRESET_KEY:
                     fields["preset"] = old["preset"]
+                # a new model that is a different product: check it as that product, not as the old one
+                elif "model" in v["_given"] and fields["preset"] != old["preset"]:
+                    if "identifiers" not in v["_given"]:
+                        fields["identifiers"] = json.dumps(v["_identifiers"])
+                    if "keywords" not in v["_given"]:
+                        fields["keywords"] = json.dumps(v["_keywords"])
                 c.execute(f"UPDATE assets SET {', '.join(k + '=?' for k in fields)}, updated_at=? WHERE id=?",
                           (*fields.values(), now, target))
                 updated += 1
