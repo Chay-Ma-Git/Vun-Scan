@@ -85,7 +85,9 @@ function collect() {
 function geometry() {
   const out = [];
   const name = el => el.tagName.toLowerCase() + (typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.') : '');
-  const skip = el => el.closest('[hidden],dialog:not([open]),script,style,template,.sr-only');
+  // Inside a closed <details> only the summary is drawn: the rest keeps stale boxes that nobody sees.
+  const folded = el => { const d = el.closest('details:not([open])'); return d && !el.closest('summary'); };
+  const skip = el => el.closest('[hidden],dialog:not([open]),script,style,template,.sr-only') || folded(el);
   const layerOf = el => { for (let e = el; e; e = e.parentElement) { const p = getComputedStyle(e).position; if (p === 'fixed' || p === 'sticky' || e.tagName === 'DIALOG') return e; } return document.body; };
   const clipOf = el => {               // the part of el's box that its scrolling / clipping ancestors let through
     let r = el.getBoundingClientRect(); r = { l: r.left, t: r.top, r: r.right, b: r.bottom };

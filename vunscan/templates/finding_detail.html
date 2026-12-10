@@ -22,7 +22,7 @@
       <div class="small mt-1">You run <span class="mono">{{ f.version or 'an unknown version' }}{% if f.version_update %} {{ f.version_update }}{% endif %}</span>{% if fix.code == 'released' %}. Confirm the exact release for your model in the vendor advisory below{% endif %}.</div></section>
     {% if f.confidence != 'confirmed' %}
     <section class="callout">
-      {% if f.confidence == 'platform' %}<strong>Platform unverified.</strong> The CVE applies to this software version only on certain hardware. Open the asset group and add the device's hardware model under “What to match against”, so VunScan can confirm or rule it out on the next scan.
+      {% if f.confidence == 'platform' %}<strong>Platform unverified.</strong> The CVE applies to this software version only on certain hardware. Open the asset group and fill in the device's exact model in the Model field, so VunScan can confirm or rule it out on the next scan.
       {% elif f.confidence == 'version_unknown' %}<strong>Version unknown.</strong> Record the asset's version so the scanner can check the affected range.
       {% else %}<strong>Keyword watch.</strong> NVD has not analysed this CVE yet, so there are no version ranges. It mentions a product you watch; read the advisory and decide.{% endif %}
     </section>

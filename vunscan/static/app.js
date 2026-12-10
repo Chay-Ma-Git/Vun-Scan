@@ -243,7 +243,8 @@
       $$('[data-preset]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
       $('#preset').value = p.key;
       af.category.value = p.category;
-      if (!af.vendor.value) af.vendor.value = p.vendor;
+      const was = PRESETS[$('#preset').dataset.was || ''];
+      if (!af.vendor.value || (was && af.vendor.value === was.vendor)) af.vendor.value = p.vendor;
       $('#version-hint').textContent = p.version_hint || 'As the device or app shows it, e.g. 6.0.17';
       const usesUpdate = (p.identifiers || []).some(i => i.includes('#{u}'));
       $('#update-field').hidden = !usesUpdate && !af.version_update.value;
@@ -255,7 +256,8 @@
       const ids = p.identifiers.filter(t => !t.includes('{hw}') || hw).map(t =>
         t.replace('{hw}', hw).replace('@{v}', '').replace('#{u}', ''));
       (ids.length ? ids : ['']).forEach(v => addRow(v));
-      if (!af.keywords.value) af.keywords.value = p.keywords.join(', ');
+      if (!af.keywords.value || was) af.keywords.value = p.keywords.join(', ');   // replaced, as the confirm said
+      $('#preset').dataset.was = p.key;
     }));
 
     $('#cpe-go').onclick = async () => {
@@ -295,7 +297,6 @@
     }));
     // A message about an earlier try goes away as soon as the person changes something.
     $$('.tab-pane', sheet).forEach(f => f.addEventListener('input', () => { const m = $('[data-msg]', f); if (m && m.className === 'err-msg') m.textContent = ''; }));
-    $$('[data-goto]', sheet).forEach(a => a.addEventListener('click', e => { e.preventDefault(); tab(a.dataset.goto); }));
     $$('[data-close-sheet]', sheet).forEach(b => b.addEventListener('click', () => sheet.close()));
     // Close on a click on the backdrop only: the press must start AND end outside the window. A text
     // selection that starts in a field and is released outside the window fires a click on the dialog
@@ -309,7 +310,8 @@
     let catalog = [], added = false;
     async function open(which = 'asset') {
       if (!sheet.open) sheet.showModal();
-      tab(which);
+      tab(which, false);
+      setTimeout(() => (which === 'asset' && !$('#asset-step2').hidden ? $('#qa-version') : $(`[data-pane=${which}] input:not([type=hidden])`, sheet)).focus(), 30);
       try { catalog = (await api('/api/catalog', null, 'GET')).products; }
       catch (ex) { list.innerHTML = `<div class="empty compact">${esc(ex.message)}</div>`; return; }
       renderProducts();
@@ -320,10 +322,13 @@
     document.addEventListener('keydown', e => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && keyOf(e) === 'k') {
         e.preventDefault();
-        if (!sheet.open) open(); else if (!$('#asset-step1').hidden) q.focus();
+        if (!sheet.open) open(); else ($('#asset-step1').hidden ? $('#qa-version') : q).focus();
       }
     });
-    sheet.addEventListener('close', () => { if (added) location.reload(); });   // show what was added
+    sheet.addEventListener('close', () => {
+      if (added) return location.reload();   // show what was added
+      if (picked && !$('#asset-step2').hidden) { picked = null; $('#asset-step1').hidden = false; $('#asset-step2').hidden = true; $('#qa-save').disabled = true; }
+    });
 
     // ---- asset: 1. what is it?  2. which version? ----
     const q = $('#prod-q'), list = $('#prod-list'), nvdBox = $('#nvd-box'), nvdList = $('#nvd-list'), nvdGo = $('#nvd-go');
@@ -335,10 +340,14 @@
       if (!t) return 1;
       // Whole words only ("pro" must not find "ProLiant"); a long word may be the start of one ("servicedesk").
       const hay = words(`${p.label} ${p.vendor} ${(p.names || []).join(' ')} ${(p.keywords || []).join(' ')}`);
-      let n = 0;
-      for (const w of words(t)) if (hay.some(h => h === w || (w.length >= 6 && h.startsWith(w)))) n += 2;
-      try { if (p.match && new RegExp(p.match, 'i').test(t)) n += 3; } catch (e) { /* a stored pattern JS can't read */ }
-      return n;
+      const ws = words(t);
+      const hits = ws.filter(w => hay.some(h => h === w || (w.length >= 6 && h.startsWith(w)))).length;
+      let pattern = false;
+      try { pattern = !!(p.match && new RegExp(p.match, 'i').test(t)); } catch (e) { /* a stored pattern JS can't read */ }
+      // Every typed word must fit, or the product's own model pattern must: one shared word like
+      // "virtual" is not enough to offer a product (Enter would pick it instead of searching NVD).
+      if (!pattern && hits < ws.length) return 0;
+      return hits * 2 + (pattern ? 3 : 0);
     }
     function renderProducts() {
       const t = q.value.trim();
@@ -434,6 +443,7 @@
     };
     $('#add-asset').addEventListener('submit', async e => {
       e.preventDefault();
+      if (!$('#qa-again').hidden) return;   // already added: Enter in a field must not add it again
       const f = e.target;
       await busy($('#qa-save'), async () => { try {
         let key = picked.key;
@@ -442,6 +452,7 @@
             identifiers: picked.identifiers, keywords: picked.keywords, match: '' });
           key = j.key;
           catalog = (await api('/api/catalog', null, 'GET')).products;
+          picked = catalog.find(p => p.key === key) || picked;   // it exists now: a retry must not create it again
         }
         await api('/api/assets/quick', { product: key, name: f.name.value, model: f.model.value, version: f.version.value,
           version_update: picked.uses_update ? f.version_update.value : '', quantity: f.quantity.value, location: f.location.value,
@@ -487,7 +498,7 @@
           vendor: ([...chosen][0] || '').split(':')[1] || '' });
         catalog = (await api('/api/catalog', null, 'GET')).products;
         chosen.clear(); chips(); f.reset();
-        tab('asset'); pick(j.key);
+        tab('asset'); pick(catalog.find(p => p.key === j.key));
         return false;                    // the form stays open for the next one: give the button back
       } catch (ex) { msg(f, ex.message); return false; } });
     });
@@ -592,7 +603,7 @@
   });
 
   // ---------- truncated text gets its full value as a tooltip (whatever the data length) ----------
-  const TRUNC = '.cell-sub, .ident, .trunc';
+  const TRUNC = '.cell-sub, .trunc';
   function titleTruncated() {
     $$(TRUNC).forEach(el => {
       const cut = el.scrollWidth > el.clientWidth + 1;
@@ -635,7 +646,7 @@
     if (!b) return;
     const src = document.querySelector(b.dataset.copy);
     try { await navigator.clipboard.writeText(src.textContent.trim()); b.textContent = 'Copied'; }
-    catch (ex) { getSelection().selectAllChildren(src); b.textContent = 'Press Ctrl+C'; }
+    catch (ex) { getSelection().selectAllChildren(src); b.textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? 'Press ⌘C' : 'Press Ctrl+C'; }
   });
   // a viewer's locked form: example text in empty fields would read as data
   $$('fieldset:disabled [placeholder]').forEach(el => el.removeAttribute('placeholder'));

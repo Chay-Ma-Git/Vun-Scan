@@ -2,7 +2,7 @@
 {% block title %}Sources{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><div class="eyebrow"><b>$</b> vunscan sources ls</div><h1>Sources</h1><p>Where vulnerability data comes from. Every source is read on each scan. If NVD, CISA KEV or OSV.dev can't be read, the scan fails loudly and changes nothing; the others show a warning on the scan.</p></div>
+  <div><div class="eyebrow"><b>$</b> vunscan sources ls</div><h1>Sources</h1><p>Where vulnerability data comes from. Every source is read on each scan. If NVD can't be read, the scan fails loudly and changes nothing. If another source can't be read (the exploited list, attack-chance scores, OSV.dev, vendor feeds), the scan still finishes with a warning, and what that source said last time is kept.</p></div>
   {% if is_admin %}<div class="actions"><button class="btn primary" type="button" data-open-add="feed">{{ icon('plus') }}Add Feed…</button></div>{% endif %}
 </div>
 

@@ -49,7 +49,7 @@
   <a class="card kpi k-kev" href="/findings?kev=1"><div class="label">{{ icon('flame', 14) }}Exploited in the wild</div><div class="value {{ 'hot' if kev }}">{{ kev }}</div><div class="sub">attackers are using these (CISA list)</div></a>
   <a class="card kpi k-due" href="/findings?overdue=1"><div class="label">Past due date</div><div class="value">{{ overdue }}</div><div class="sub">older than your fix-by target</div></a>
   <a class="card kpi" href="/findings?status=handled"><div class="label">Handled</div><div class="value">{{ (status_counts.get('risk_accepted',0) + status_counts.get('mitigated',0) + status_counts.get('eol',0) + status_counts.get('not_affected',0)) }}</div><div class="sub">accepted · mitigated · not affected · end of life</div></a>
-  <a class="card kpi k-eol" href="/assets"><div class="label">Out of warranty / end of life</div><div class="value">{{ oow }}</div><div class="sub">asset groups</div></a>
+  <a class="card kpi k-eol" href="/assets"><div class="label">Out of support</div><div class="value">{{ oow }}</div><div class="sub">warranty or vendor support ended</div></a>
 </div>
 
 <div class="row r-2-1">

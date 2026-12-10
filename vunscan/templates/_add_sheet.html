@@ -26,7 +26,7 @@
         <div class="grid g2">
           <div class="field"><label for="qa-version">Version</label><input id="qa-version" name="version" class="mono" required><div class="hint" id="qa-hint"></div></div>
           <div class="field" id="qa-update-field" hidden><label for="qa-update" id="qa-update-label">Update</label><input id="qa-update" name="version_update" class="mono"><div class="hint">The second part of the version, if the product has one. Leave empty if you don't know it.</div></div>
-          <div class="field"><label for="qa-qty">How many</label><input id="qa-qty" name="quantity" type="number" min="1" value="1" class="mono"><div class="hint">Identical devices running this version.</div></div>
+          <div class="field"><label for="qa-qty">How many</label><input id="qa-qty" name="quantity" type="number" min="1" max="1000000" value="1" class="mono"><div class="hint">Identical devices running this version.</div></div>
         </div>
         <div class="grid g2">
           <div class="field"><label for="qa-cat">Category</label><select id="qa-cat" name="category" required><option value="">Choose…</option>{% for c in CATEGORIES %}<option>{{ c }}</option>{% endfor %}</select></div>
@@ -36,7 +36,6 @@
           <div class="field"><label for="qa-model">Model <span class="faint">(optional)</span></label><input id="qa-model" name="model"><div class="hint" id="qa-model-hint"></div></div>
           <div class="field"><label for="qa-loc">Location <span class="faint">(optional)</span></label><input id="qa-loc" name="location"></div>
         </div>
-        <input type="hidden" id="qa-build" name="build">
       </div>
       <div class="err-msg" data-msg role="status"></div>
     </div>

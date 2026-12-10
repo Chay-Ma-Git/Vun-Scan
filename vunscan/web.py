@@ -85,7 +85,24 @@ class LoginThrottle:
 
     def tries_left(self, client: str, name: str = "") -> int:
         with self.lock:
-            return max(0, LOGIN_MAX_PER_CLIENT - sum(1 for f in self._recent(client) if f[1] == name.lower()))
+            mine = self._recent(client)
+            return max(0, min(LOGIN_MAX_PER_CLIENT - sum(1 for f in mine if f[1] == name.lower()),
+                              LOGIN_MAX_PER_ADDRESS - len(mine)))
+
+    def account_paused(self, client: str, name: str) -> bool:
+        """True when this account (not the whole address) is what is paused."""
+        with self.lock:
+            return sum(1 for f in self._recent(client) if f[1] == name.lower()) >= LOGIN_MAX_PER_CLIENT
+
+    def forget(self, name: str) -> None:
+        """An admin reset or turned the account back on: its earlier wrong passwords no longer count."""
+        with self.lock:
+            for key in [k for k in self.fails if k != "*"]:
+                kept = [f for f in self.fails[key] if f[1] != name.lower()]
+                if kept:
+                    self.fails[key] = kept
+                else:
+                    self.fails.pop(key, None)
 
     def failed(self, client: str, name: str = "") -> None:
         for key in (client, "*"):
@@ -100,8 +117,11 @@ class LoginThrottle:
                 self.fails[client] = kept
             else:
                 self.fails.pop(client, None)
-            if self.fails.get("*"):
-                self.fails["*"].pop()   # the try counted in attempt() was not a wrong password
+            glob = self.fails.get("*") or []
+            for i in range(len(glob) - 1, -1, -1):   # the try counted in attempt() was not a wrong password:
+                if glob[i][1] == name.lower():        # take back that entry, not the newest one (someone else's)
+                    del glob[i]
+                    break
 
 
 
@@ -204,6 +224,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return name, role, fresh
 
     throttle = LoginThrottle()
+    pw_throttle = LoginThrottle()   # password changes: separate, so a login spray elsewhere can't block them
     cert_until = None
     if cfg.tls_cert:
         from . import tls
@@ -250,7 +271,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             src = request.headers.get("origin") or request.headers.get("referer") or ""
             if urlsplit(src).netloc.lower() not in trusted | {request.url.netloc.lower()}:
                 return PlainTextResponse("Cross-site request refused", status_code=403)
-        if path.startswith("/static") or path in ("/healthz", "/login"):
+        if path.startswith("/static/") or path in ("/healthz", "/login"):
             return await call_next(request)
         who = await run_in_threadpool(current_user, request)   # a database read
         if not who:
@@ -258,10 +279,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 return JSONResponse({"error": "not signed in"}, status_code=401)
             # After signing in again, go back to the page the person was on. A form's POST address is not a
             # page (GET on it is a 405), so for a form use the page it was sent from.
-            back_to = str(request.url.path)
+            back_to = str(request.url.path) + (f"?{request.url.query}" if request.url.query else "")
             if request.method != "GET":
                 ref = urlsplit(request.headers.get("referer", ""))
-                back_to = ref.path if ref.netloc.lower() == request.url.netloc.lower() and ref.path else "/"
+                same = ref.netloc.lower() == request.url.netloc.lower() and ref.path
+                back_to = (ref.path + (f"?{ref.query}" if ref.query else "")) if same else "/"
             q = {"next": back_to}
             if request.cookies.get(COOKIE):
                 q["error"] = "expired"   # they had a session: say why they are asked again
@@ -295,7 +317,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def security_headers(request: Request, call_next):
         resp = await call_next(request)
         for k, v in SECURITY_HEADERS.items():
-            if k == "Cache-Control" and request.url.path.startswith("/static"):
+            if k == "Cache-Control" and request.url.path.startswith("/static/"):
                 continue
             resp.headers.setdefault(k, v)
         if cfg.tls_cert:
@@ -337,8 +359,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                    "wrong1": "Wrong username or password. One more wrong try pauses sign-in to this account "
                              "from your network for 15 minutes.",
                    "wait": f"Too many wrong passwords. Sign-in to this account from your network is paused: try again "
-                           f"in {minutes} minute{'s' if minutes != 1 else ''}, or ask an admin to reset your password.",
+                           f"in {minutes} minute{'s' if minutes != 1 else ''}, or ask an admin to reset your password "
+                           "(that lifts the pause).",
                    "expired": "Your session ended. Sign in again to continue.",
+                   "waitnet": f"Too many wrong passwords from your network. Sign-in from it is paused: try again "
+                              f"in {minutes} minute{'s' if minutes != 1 else ''}.",
+                   "badname": "Use letters, digits, dots, dashes or underscores in the username.",
                    "signedout": "You've signed out on every device and browser.",
                    }.get(error, "")
         # The username comes back in a short-lived cookie, not the address bar (history, proxy logs).
@@ -363,11 +389,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             return again(error="empty")
         resp = RedirectResponse(safe_next(next), status_code=303)
         if cfg.open_access:   # demo / lab: no accounts, a typed name only
+            if not name.isascii() or not re.fullmatch(r"[\w.@\- ]+", name):
+                return again(error="badname")
             return set_session(resp, "~" + name, "")
         client = request.client.host if request.client else "?"
         wait = throttle.attempt(client, name)
         if wait:
-            return again(error="wait", minutes=max(1, round(wait / 60)))
+            return again(error="wait" if throttle.account_paused(client, name) else "waitnet",
+                         minutes=max(1, round(wait / 60)))
         with database.connect() as c:
             u = accounts.authenticate(c, name, password)
         if not u:
@@ -440,12 +469,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if cfg.open_access:
             return fail("Demo mode has no passwords")
         key = "pw:" + request.state.user.lower()
-        if throttle.attempt(key):
+        if pw_throttle.attempt(key):
             return fail("Too many wrong passwords. Wait 15 minutes and try again")
         with database.connect() as c:
             if not accounts.authenticate(c, request.state.user, current):
                 return fail("Your current password is not right")
-            throttle.succeeded(key)
+            pw_throttle.succeeded(key)
             if new != confirm:
                 return fail("The two new passwords are different")
             try:
@@ -467,12 +496,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         """Post/redirect/get: changes answer with a redirect, so reloading the page never repeats them. The
         message (a one-time password included) is kept in memory for this person's next page only: it never
         goes into a URL, log or cookie."""
-        state["flash"][request.state.user.lower()] = msg
+        state["flash"].setdefault(request.state.user.lower(), []).append(msg)
         return RedirectResponse("/people", status_code=303)
 
     @app.get("/people", response_class=HTMLResponse)
     def people(request: Request):
-        return people_page(request, **state["flash"].pop(request.state.user.lower(), {}))
+        msgs = state["flash"].pop(request.state.user.lower(), [])
+        return people_page(request, issued_all=[m["issued"] for m in msgs if "issued" in m],
+                           done_all=[m["done"] for m in msgs if "done" in m], error_all=[m["error"] for m in msgs if "error" in m])
 
     @app.post("/people", response_class=HTMLResponse)
     def people_add(request: Request, name: str = Form(""), role: str = Form("viewer")):
@@ -495,6 +526,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 if action == "reset":
                     pw = accounts.generate_password()
                     accounts.set_password(c, u["name"], pw)
+                    throttle.forget(u["name"])
                     resp = flash_to(request, issued={"name": u["name"], "password": pw})
                     if u["name"].lower() == request.state.user.lower():   # their own: keep this browser signed in
                         me = accounts.find(c, u["name"])
@@ -509,6 +541,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     if action == "disable" and u["name"].lower() == request.state.user.lower():
                         raise accounts.AccountError("You can't turn off your own account")
                     accounts.set_active(c, u["name"], action == "enable")
+                    if action == "enable":
+                        throttle.forget(u["name"])
                     done = (f"{u['name']} can sign in again." if action == "enable"
                             else f"{u['name']}'s account is off. They were signed out everywhere.")
                 else:
@@ -584,13 +618,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             where.append("a.category = ?"); args.append(params["category"])
         if params.get("asset"):
             where.append("a.id = ?"); args.append(params["asset"])
-        if params.get("kev"):
+        if params.get("kev") == "1":
             where.append("cves.kev = 1")
-        if params.get("overdue"):
+        if params.get("overdue") == "1":
             where.append("f.due_date < ?"); args.append(dbm.today())
         if params.get("q"):
-            like = f"%{params['q']}%"
-            where.append("(f.cve_id LIKE ? OR a.name LIKE ? OR a.model LIKE ? OR cves.description LIKE ? OR f.owner LIKE ?)")
+            like = "%" + re.sub(r"([\\%_])", r"\\\1", params["q"]) + "%"
+            where.append("(f.cve_id LIKE ? ESCAPE '\\' OR a.name LIKE ? ESCAPE '\\' OR a.model LIKE ? ESCAPE '\\' "
+                         "OR cves.description LIKE ? ESCAPE '\\' OR f.owner LIKE ? ESCAPE '\\')")
             args += [like] * 5
         sql = f"""SELECT f.*, a.name asset, a.model, a.vendor, a.category, a.quantity, a.version, a.version_update, a.warranty_end,
                          cves.severity, cves.cvss_score, cves.kev, cves.kev_due, cves.epss, cves.description, cves.published,
@@ -608,6 +643,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             if limit is None or params.get("fix") in FIX_FILTERS:
                 rows = with_fix(c.execute(sql, args).fetchall())
                 return (rows, None) if limit is None else (rows[:limit], len(rows))
+            c.execute("BEGIN")   # rows and count read the same snapshot, even while a scan writes
             rows = c.execute(sql + " LIMIT ?", [*args, limit + 1]).fetchall()
             if len(rows) <= limit:
                 return with_fix(rows), len(rows)

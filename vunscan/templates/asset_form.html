@@ -53,7 +53,7 @@
       {% endif %}{% endfor %}
       <p class="small muted preset-none" id="preset-none" hidden>No product matches. Use <strong>Add… › Asset</strong> to search NVD for it, or set what to match on under Advanced below.</p>
     </div>
-    <input type="hidden" name="preset" id="preset" value="{{ a.preset if a else '' }}">
+    <input type="hidden" name="preset" id="preset" value="{{ a.preset if a else '' }}" data-was="{{ a.preset if a and a.preset else '' }}">
   </details>
   <details class="form-section fold" {% if not editing and not ids and not kws %}{% elif error and 'dentifier' in error %}open{% endif %}>
     <summary><h2>Advanced: what VunScan matches on</h2><span class="small muted">{{ ids|length }} NVD identifier{{ 's' if ids|length != 1 }}{% if kws %}, {{ kws|length }} keyword{{ 's' if kws|length != 1 }}{% endif %}. Picking a product fills these in.</span></summary>

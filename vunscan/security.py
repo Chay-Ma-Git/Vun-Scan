@@ -53,6 +53,8 @@ def redact_url(url: str) -> str:
     try:
         p = urlsplit(url)
         host = p.hostname or ""
+        if ":" in host:
+            host = f"[{host}]"   # IPv6
         if p.port:
             host += f":{p.port}"
         return urlunsplit((p.scheme, host, p.path, "", ""))

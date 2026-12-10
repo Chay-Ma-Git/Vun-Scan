@@ -18,9 +18,9 @@
 {% if request.query_params.get('import_expired') %}<div class="banner warn" role="alert">{{ icon('alert') }}<div>That import preview expired (after 30 minutes, or the server restarted), so nothing was saved. Upload the file again.</div></div>{% endif %}
 
 <section class="card">
-  <form class="filters" method="get">
+  <form class="filters" method="get" id="filter-form">
     <input type="search" name="q" value="{{ q }}" placeholder="Search name, model, location…" aria-label="Search">
-    <select name="category" data-autosubmit aria-label="Category"><option value="">All categories</option>{% for c in CATEGORIES %}<option {% if category == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+    <select name="category" aria-label="Category"><option value="">All categories</option>{% for c in CATEGORIES %}<option {% if category == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>
     <span class="muted small push">{{ rows|length }} groups · {{ rows|sum(attribute='quantity') }} devices</span>
   </form>
   {% if rows %}
