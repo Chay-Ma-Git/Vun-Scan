@@ -17,9 +17,9 @@
     {% if f.kev %}
     <section class="callout kev"><strong>Exploited in the wild.</strong> CISA added this to the KEV catalog on {{ f.kev_added }}{% if f.kev_due %} (federal due date {{ f.kev_due }}){% endif %}.{% if f.kev_ransomware == 'Known' %} <strong>Used in ransomware campaigns.</strong>{% endif %}{% if f.kev_action %}<div class="small">{{ f.kev_action }}</div>{% endif %}</section>
     {% endif %}
-    {% if f.fixed_in %}
-    <section class="callout fix"><strong>Fix:</strong> upgrade to <span class="mono">{{ f.fixed_in }}</span> or later (currently <span class="mono">{{ f.version or 'unknown' }}{% if f.version_update %} {{ f.version_update }}{% endif %}</span>). Confirm in the vendor advisory below.</section>
-    {% endif %}
+    {# What to do about it, from the best source available (vunscan/fixes.py) #}
+    <section class="callout {{ 'fix' if fix.tone == 'good' else '' }}" id="fix-state"><strong>{{ fix.label }}.</strong> {{ fix.detail }}
+      <div class="small mt-1">You run <span class="mono">{{ f.version or 'an unknown version' }}{% if f.version_update %} {{ f.version_update }}{% endif %}</span>{% if fix.code == 'released' %}. Confirm the exact release for your model in the vendor advisory below{% endif %}.</div></section>
     {% if f.confidence != 'confirmed' %}
     <section class="callout">
       {% if f.confidence == 'platform' %}<strong>Platform unverified.</strong> The CVE applies to this software version only on certain hardware. Open the asset group and add the device's hardware model under “What to match against”, so VunScan can confirm or rule it out on the next scan.

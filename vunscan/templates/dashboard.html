@@ -3,7 +3,7 @@
 {% block content %}
 {% set here = (request.url.path ~ ('?' ~ request.url.query if request.url.query else ''))|urlencode %}
 <div class="page-head">
-  <div><div class="eyebrow"><b>$</b> vunscan status --fleet</div><h1>Overview</h1><p><span class="mono">{{ assets_total[0] }}</span> asset groups · <span class="mono">{{ assets_total[1] }}</span> devices · <span class="mono">{{ affected }}</span> with open findings</p></div>
+  <div><div class="eyebrow"><b>$</b> vunscan status --fleet</div><h1>Overview</h1><p>VunScan checks the versions your devices run against public vulnerability lists, twice a day, and tells you what to upgrade.</p><p class="small muted"><span class="mono">{{ assets_total[0] }}</span> asset group{{ 's' if assets_total[0] != 1 }} · <span class="mono">{{ assets_total[1] }}</span> device{{ 's' if assets_total[1] != 1 }} · <span class="mono">{{ affected }}</span> with open findings</p></div>
   <div class="actions">
     <a class="btn" href="/findings.csv">{{ icon('download') }}Export CSV</a>
     {% if can_edit %}<button class="btn" type="button" data-open-add>{{ icon('plus') }}Add…</button>
@@ -20,6 +20,26 @@
   {% call step(3, setup.scanned, 'Run the first scan', 'After this, scans run on their own at ' ~ cfg.schedule_times|join(' and ') ~ '.') %}<form method="post" action="/scans/run"><button class="btn sm" {% if running %}disabled{% endif %}>{{ 'Scanning…' if running else 'Scan Now' }}</button></form>{% endcall %}
   {% call step(4, setup.email, 'Set up email', 'New findings and failed scans are emailed to the team.') %}<a class="btn sm" href="/settings">Open Settings</a>{% endcall %}
 </ol></section>
+{% endif %}
+
+{% if plan %}
+<section class="card plan" aria-labelledby="plan-title">
+  <div class="card-head"><h2 id="plan-title">What to upgrade</h2><a class="link" href="/findings?fix=released">Findings with a fix →</a></div>
+  <div class="table-wrap"><table class="data">
+    <thead><tr><th>Asset group</th><th>You run</th><th>Upgrade to</th><th>What that fixes</th></tr></thead>
+    <tbody>
+    {% for a in plan[:10] %}
+      <tr data-href="/findings?asset={{ a.asset_id }}">
+        <td class="col-main"><div class="cell-title"><a href="/findings?asset={{ a.asset_id }}">{{ a.asset }}</a>{% if a.quantity > 1 %} <span class="faint">×{{ a.quantity }}</span>{% endif %}{% if a.kev %} <span class="badge kev" title="On CISA’s list of vulnerabilities attackers are actively using">Exploited</span>{% endif %}</div></td>
+        <td class="small">{% if a.version %}<span class="mono">{{ a.version }}</span>{% else %}<a href="/assets/{{ a.asset_id }}/edit" class="faint">not recorded</a>{% endif %}</td>
+        <td>{% if a.target %}<span class="mono fix-released">{{ a.target }}</span>{% if not a.target_confirmed %} <span class="faint small" title="Named in the vendor's description; NVD hasn't confirmed the version ranges yet">(vendor)</span>{% endif %} <span class="faint small">or later</span>{% elif a.no_fix %}<span class="fix-no_fix">No fixed version yet</span>{% else %}<span class="faint">Check the advisory</span>{% endif %}</td>
+        <td class="small">{% if a.target %}{{ a.fixed_by_target }} of {{ a.open }} finding{{ 's' if a.open != 1 }}{% endif %}{% set rest = [] %}{% if a.no_fix %}{% set _ = rest.append(a.no_fix ~ ' without a fix yet') %}{% endif %}{% if a.check %}{% set _ = rest.append(a.check ~ ' to check') %}{% endif %}{% if a.likely_ok %}{% set _ = rest.append(a.likely_ok ~ ' likely not affected') %}{% endif %}{% if rest %}<div class="faint">{{ rest|join(' · ') }}</div>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% if plan|length > 10 %}<p class="small muted px-card">{{ plan|length - 10 }} more asset groups have open findings: <a href="/findings">see Findings</a>.</p>{% endif %}
+</section>
 {% endif %}
 
 {% set total_open = sev.values()|sum %}

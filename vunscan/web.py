@@ -23,7 +23,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import __version__, accounts, branding, catalog, cpe, db as dbm, health as healthmod, importer, notifier, presets, selfcheck
+from . import __version__, accounts, branding, catalog, cpe, db as dbm, fixes, health as healthmod, importer, notifier, presets, selfcheck
 from .config import Config, load
 from .scanner import Scanner, ScanError, asset_identities
 from .security import SECURITY_HEADERS, WEAK_SECRETS, UnsafeURL, csv_cell, redact_url, safe_next, safe_url, scrub
@@ -32,6 +32,7 @@ from .statuses import CATEGORIES, HANDLED, OPEN, SEV_RANK, SEVERITIES, STATUSES,
 
 HERE = Path(__file__).parent
 COOKIE = "vunscan_user"
+FIX_FILTERS = {"released": {"released", "text_fix"}, "none": {"no_fix"}, "check": {"unknown", "listed", "already", "newer"}}
 PREVIEW_SECONDS = 1800               # an import preview can be confirmed for 30 minutes
 LOGIN_WINDOW = 15 * 60               # wrong passwords are counted over 15 minutes...
 LOGIN_MAX_PER_CLIENT = 5             # ...5 per account from one client address...
@@ -537,6 +538,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                                     ORDER BY f.accepted_until LIMIT 5""").fetchall()
             scans = c.execute("SELECT * FROM scans ORDER BY id DESC LIMIT 14").fetchall()
             advisories = _advisory_rows(c, limit=6)
+            plan_rows = c.execute(f"""SELECT f.asset_id, f.fixed_in, f.confidence, f.matched, a.name asset, a.quantity, a.version,
+                                             cves.severity, cves.kev, cves.description, cves.configurations
+                                      FROM findings f JOIN assets a ON a.id=f.asset_id JOIN cves ON cves.id=f.cve_id
+                                      WHERE f.status IN ({o})""", OPEN).fetchall()
             # first-run checklist (HIG Writing: clear next steps on blank screens); VunScan's own row doesn't count
             mine = c.execute("SELECT COUNT(*), COALESCE(SUM(version=''),0) FROM assets WHERE active=1 AND preset!='vunscan-self'").fetchone()
             ok_scans = c.execute("SELECT COUNT(*) FROM scans WHERE status LIKE 'ok%'").fetchone()[0]
@@ -548,7 +553,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         cats = dict(sorted(cats.items(), key=lambda kv: -sum(kv[1].values())))
         return render(request, "dashboard.html", sev=sev, kev=kev, overdue=overdue, status_counts=status_counts,
                       assets_total=assets_total, affected=affected, oow=oow, attention=attention, cats=cats,
-                      expiring=expiring, scans=list(reversed(scans)), advisories=advisories, setup=setup)
+                      expiring=expiring, scans=list(reversed(scans)), advisories=advisories, setup=setup,
+                      plan=fixes.plan(plan_rows))
 
     # ---------- findings ----------
     PAGE_ROWS = 1000   # a browser table stays quick up to about this; the CSV export has no limit
@@ -581,19 +587,26 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             where.append("(f.cve_id LIKE ? OR a.name LIKE ? OR a.model LIKE ? OR cves.description LIKE ? OR f.owner LIKE ?)")
             args += [like] * 5
         sql = f"""SELECT f.*, a.name asset, a.model, a.vendor, a.category, a.quantity, a.version, a.version_update, a.warranty_end,
-                         cves.severity, cves.cvss_score, cves.kev, cves.kev_due, cves.epss, cves.description, cves.published
+                         cves.severity, cves.cvss_score, cves.kev, cves.kev_due, cves.epss, cves.description, cves.published,
+                         cves.configurations
                   FROM findings f JOIN assets a ON a.id=f.asset_id JOIN cves ON cves.id=f.cve_id
                   {'WHERE ' + ' AND '.join(where) if where else ''}
                   ORDER BY cves.kev DESC, CASE cves.severity WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END,
                            cves.cvss_score DESC, f.first_seen DESC"""
+        def with_fix(rs):
+            # Each row says what to do about it (fixes.state); "fix" filters on that answer.
+            out = [{**dict(r), "fix": fixes.state(r, r["version"])} for r in rs]
+            want = FIX_FILTERS.get(params.get("fix", ""))
+            return [r for r in out if r["fix"]["code"] in want] if want else out
         with database.connect() as c:
-            if limit is None:
-                return c.execute(sql, args).fetchall(), None
+            if limit is None or params.get("fix") in FIX_FILTERS:
+                rows = with_fix(c.execute(sql, args).fetchall())
+                return (rows, None) if limit is None else (rows[:limit], len(rows))
             rows = c.execute(sql + " LIMIT ?", [*args, limit + 1]).fetchall()
             if len(rows) <= limit:
-                return rows, len(rows)
+                return with_fix(rows), len(rows)
             total = c.execute(f"SELECT COUNT(*) FROM ({sql})", args).fetchone()[0]
-            return rows[:limit], total
+            return with_fix(rows[:limit]), total
 
     @app.get("/findings", response_class=HTMLResponse)
     def findings(request: Request):
@@ -636,7 +649,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                                  (f["cve_id"], fid)).fetchall()
         back = safe_next(request.query_params.get("back") or "/findings")
         back_label = {"/": "Overview", "/findings": "Findings"}.get(back.split("?")[0], "Back")
-        return render(request, "finding_detail.html", f=f, hist=hist, siblings=siblings, back=back, back_label=back_label)
+        return render(request, "finding_detail.html", f=f, hist=hist, siblings=siblings, back=back, back_label=back_label,
+                      fix=fixes.state(f, f["version"]))
 
     @app.post("/api/findings/status")
     async def set_status(request: Request):

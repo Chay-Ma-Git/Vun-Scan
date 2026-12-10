@@ -61,7 +61,7 @@ def test_every_styled_class_is_used():
     selectors = re.sub(r"\{[^{}]*\}", "{}", re.sub(r"\{[^{}]*\}", "{}", re.sub(r"url\([^)]*\)", "", NO_COMMENTS)))
     classes = set(re.findall(r"\.([a-zA-Z][\w-]*)", selectors))
     source = "".join(p.read_text(encoding="utf-8") for ext in ("*.html", "*.js", "*.py") for p in ROOT.rglob(ext))
-    dynamic = ("sev-", "st-")  # built as sev-{{ severity }} / st-{{ status }}
+    dynamic = ("sev-", "st-", "fix-")  # built as sev-{{ severity }} / st-{{ status }} / fix-{{ code }}
     unused = sorted(c for c in classes if c not in source and not c.startswith(dynamic))
     assert not unused, f"styled but never used: {unused}"
 
