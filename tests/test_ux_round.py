@@ -108,3 +108,32 @@ def test_form_post_after_session_end_returns_to_the_page_not_the_post_url(site):
                follow_redirects=False)
     loc = r.headers["location"]
     assert "next=%2Faccount&" in loc + "&" and "error=expired" in loc
+
+
+def test_offline_product_search_says_it_did_not_search(site, tmp_path):
+    from vunscan.config import Config
+    from vunscan.sources.feeds import Feeds, SearchUnavailable
+    with pytest.raises(SearchUnavailable):
+        Feeds(Config(data_dir=tmp_path, offline_fixtures=str(tmp_path))).search_cpe("unifi")
+
+
+def test_sidebar_is_not_healthy_when_email_is_off(tmp_path):
+    from vunscan import db as dbm, health
+    database = dbm.Database(tmp_path / "v.db")
+    h = health.check(database, email_on=False)
+    assert "email_off" in h["notes"] and "email_off" not in h["problems"]   # the app says so; monitors aren't paged
+
+
+def test_settings_says_email_is_off_and_test_button_waits(site):
+    app, _ = site
+    page = sign_in(app, "admin", "first-admin-pw").get("/settings").text
+    assert "Email is off" in page and "[email]" in page
+    assert 'disabled title="Turn email on first"' in page
+
+
+def test_test_email_says_it_is_a_test(tmp_path):
+    from vunscan import db as dbm, notifier
+    from vunscan.config import Config
+    database = dbm.Database(tmp_path / "v.db")
+    _, html, _ = notifier.render_digest(Config(data_dir=tmp_path), database, [], {"test": True})
+    assert "not a real alert" in html and "Scheduled scan" not in html

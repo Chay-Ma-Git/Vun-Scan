@@ -15,7 +15,7 @@
   @media (max-width:620px){
     .container{width:100%!important}
     .px{padding-left:22px!important;padding-right:22px!important}
-    .stat{display:block!important;width:100%!important;border-left:0!important;border-top:1px solid #E6E9EE!important}
+    .stat{display:block!important;width:100%!important;box-sizing:border-box!important;border-left:0!important;border-top:1px solid #E6E9EE!important}
     .h1{font-size:26px!important;line-height:32px!important}
   }
   @media (prefers-color-scheme: dark){
@@ -52,7 +52,7 @@
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
 
       <tr><td class="px" style="padding:40px 44px 8px 44px;font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;">
-        <div class="muted" style="font-size:12px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:#5B6472;">Scheduled scan{% if scan.scan_id %} &middot; #{{ scan.scan_id }}{% endif %}</div>
+        <div class="muted" style="font-size:12px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:#5B6472;">{% if scan.test %}Test email from Settings &middot; not a real alert{% elif scan.trigger == 'scheduled' %}Scheduled scan{% elif scan.trigger %}Manual scan{% else %}Scan summary{% endif %}{% if scan.scan_id %} &middot; #{{ scan.scan_id }}{% endif %}</div>
         {% if n %}
         <h1 class="h1 ink" style="margin:10px 0 0 0;font-size:30px;line-height:36px;font-weight:700;color:#11151C;letter-spacing:-0.6px;">{{ n }} new vulnerabilit{{ 'y' if n == 1 else 'ies' }} need{{ 's' if n == 1 else '' }} a look</h1>
         <p class="muted" style="margin:12px 0 0 0;font-size:15px;line-height:23px;color:#4A5260;">
@@ -151,7 +151,7 @@
     <strong>Some optional sources could not be read this time</strong> (findings are still complete):<br>
     {% for w in scan.warnings %}&middot; {{ w }}<br>{% endfor %}
   </td></tr>{% endif %}
-  <tr><td class="px muted" style="padding:20px 8px 0 8px;font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:#7A8291;">
+  <tr><td class="px muted" style="padding:20px 8px 0 8px;font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:#5B6472;">
     Matched against NVD{% if cfg.use_kev %}, CISA KEV{% endif %}{% if cfg.use_epss %} and FIRST EPSS{% endif %} using the versions recorded in your inventory. Keep versions current for accurate results.<br>
     Sent by {{ cfg.app_name }} &middot; internal use only
   </td></tr>

@@ -99,7 +99,7 @@ def render_digest(cfg: Config, database: dbm.Database, finding_ids: list[int], s
     # someone looks), up to LISTED, which only a first scan of a large inventory reaches.
     ctx = dict(cfg=cfg, items=items[:CARDS], rest=items[CARDS:LISTED], more=max(0, n - LISTED), counts=counts, unscored=unscored, kev=kev, n=n, open_total=open_total,
                overdue=overdue, expiring=expiring, colors=SEV_COLORS, subject=subject,
-               when=datetime.now().strftime("%A %d %B, %H:%M"), scan=scan or {}, advisories=advisories)
+               when=datetime.now().astimezone().strftime("%A %d %B %Y, %H:%M %Z").strip(), scan=scan or {}, advisories=advisories)
     html = _env.get_template("email.html").render(**ctx)
     text = _env.get_template("email.txt").render(**ctx)
     return subject, html, text
@@ -107,7 +107,7 @@ def render_digest(cfg: Config, database: dbm.Database, finding_ids: list[int], s
 
 def render_failure(cfg: Config, result: dict, log: str) -> tuple[str, str, str]:
     ctx = dict(cfg=cfg, error=result.get("error", "unknown error"), log=log[-4000:], scan=result,
-               when=datetime.now().strftime("%A %d %B, %H:%M"), subject="Scan FAILED - vulnerability data not refreshed")
+               when=datetime.now().astimezone().strftime("%A %d %B %Y, %H:%M %Z").strip(), subject="Scan FAILED - vulnerability data not refreshed")
     return ctx["subject"], _env.get_template("email_failure.html").render(**ctx), (
         f"VunScan scan #{result.get('scan_id')} FAILED at {ctx['when']}.\n\nError: {ctx['error']}\n\n"
         f"Findings were NOT updated. Open {cfg.base_url}/scans for details.\n\n{ctx['log']}")

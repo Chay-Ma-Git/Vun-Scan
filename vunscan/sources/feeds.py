@@ -30,6 +30,10 @@ def _iso(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
+class SearchUnavailable(Exception):
+    """The product search could not be made (offline copy), as opposed to a search that found nothing."""
+
+
 class Feeds:
     def __init__(self, cfg: Config, log=print):
         self.cfg = cfg
@@ -165,7 +169,8 @@ class Feeds:
 
     def search_cpe(self, keyword: str, interactive: bool = False) -> list[dict]:
         if self.offline:
-            return []
+            # Never answer "nothing found" for a search that was not made.
+            raise SearchUnavailable("NVD search is not available here: this copy of VunScan uses offline test data.")
         # From the web page: one try, no back-off sleeps that would hold a server thread for minutes.
         data = self._nvd_get(NVD_CPES, {"keywordSearch": keyword, "resultsPerPage": 50}, attempts=1 if interactive else 5)
         seen, out = set(), []

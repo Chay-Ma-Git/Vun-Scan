@@ -1,9 +1,16 @@
 {% extends "base.html" %}{% from "_macros.html" import icon %}
 {% block title %}Settings{% endblock %}
 {% block content %}
-<div class="page-head"><div><div class="eyebrow"><b>$</b> vunscan config show</div><h1>Settings</h1><p>Settings live in <span class="mono">config.toml</span> on the server. Restart the service after editing it.</p></div></div>
-{% if sent %}<div class="banner ok">{{ icon('check') }}Test email sent to {{ cfg.mail_to|join(', ') }}.</div>{% endif %}
-{% if error %}<div class="banner err">{{ icon('alert') }}{{ error }}</div>{% endif %}
+<div class="page-head"><div><div class="eyebrow"><b>$</b> vunscan config show</div><h1>Settings</h1><p>Settings live in a file on the server: <span class="mono">{{ cfg.config_path or 'config.toml' }}</span>. Edit it, then restart VunScan for changes to take effect.</p></div></div>
+{% if sent %}<div class="banner ok" role="status">{{ icon('check') }}<div>Test email sent to {{ cfg.mail_to|join(', ') }}. If it doesn't arrive within a few minutes, check the spam folder and the mail relay's log.</div></div>{% endif %}
+{% if error %}<div class="banner err" role="alert">{{ icon('alert') }}<div><strong>The test email could not be sent.</strong> {{ error }}</div></div>{% endif %}
+{% set email_on = cfg.smtp_host and cfg.mail_to %}
+{% if not email_on %}<div class="banner warn" role="status">{{ icon('mail') }}<div><strong>Email is off: nobody is told about new findings or failed scans.</strong> To turn it on, add this to the settings file above (with your relay and addresses), then restart VunScan:
+<pre class="log sm mt-2">[email]
+smtp_host = "smtp.example.com"
+smtp_port = 25
+from = "vunscan@example.com"
+to = ["infra-team@example.com"]</pre></div></div>{% endif %}
 <div class="row r-1-1">
   <section class="card">
     <div class="card-head"><h2>Email</h2></div>
@@ -16,11 +23,11 @@
         <div><dt>Send when</dt><dd>{{ 'every scan' if cfg.send_when == 'always' else 'something new or newly exploited' }}</dd></div>
         <div><dt>Minimum severity</dt><dd>{{ cfg.min_severity|capitalize }}</dd></div>
       </dl>
-      <p class="small muted">Failed scans always send an alert.</p>
+      <p class="small muted">{% if email_on %}Failed scans always send an alert.{% else %}Once email is on, failed scans always send an alert.{% endif %}</p>
       <div class="actions">
-        {% if can_edit %}<form method="post" action="/settings/test-email"><button class="btn primary">{{ icon('mail') }}Send Test Email</button></form>{% endif %}
-        <a class="btn" href="/email/preview" target="_blank">Preview Digest</a>
-        <a class="btn" href="/email/preview?kind=failure" target="_blank">Preview Failure Alert</a>
+        {% if can_edit %}<form method="post" action="/settings/test-email"><button class="btn {{ 'primary' if email_on else '' }}" {% if not email_on %}disabled title="Turn email on first"{% endif %}>{{ icon('mail') }}Send Test Email</button></form>{% endif %}
+        <a class="btn" href="/email/preview" target="_blank">Preview Digest <span class="sr-only">(opens in a new tab)</span>{{ icon('ext', 14) }}</a>
+        <a class="btn" href="/email/preview?kind=failure" target="_blank">Preview Failure Alert <span class="sr-only">(opens in a new tab)</span>{{ icon('ext', 14) }}</a>
       </div>
     </div>
   </section>

@@ -137,7 +137,7 @@ class Scanner:
             if not cur.rowcount:
                 raise ScanError("A scan is already running")
             scan_id = cur.lastrowid
-        result = {"scan_id": scan_id, "status": "failed", "new": [], "closed": 0, "fetched": 0, "kev_new": [],
+        result = {"scan_id": scan_id, "trigger": trigger, "status": "failed", "new": [], "closed": 0, "fetched": 0, "kev_new": [],
                   "advisories_new": [], "warnings": self.warnings}
         try:
             self.log(f"Scan #{scan_id} started ({trigger})")

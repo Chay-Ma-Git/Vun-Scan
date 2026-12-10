@@ -209,7 +209,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     def health():
         days = (cert_until - datetime.now(timezone.utc)).days if cert_until else None
-        return healthmod.check(database, backup_dir=cfg.backup_path, cert_days=days)
+        return healthmod.check(database, backup_dir=cfg.backup_path, cert_days=days,
+                               email_on=bool(cfg.smtp_host and cfg.mail_to))
 
     def put_cookie(resp, value: str):
         resp.set_cookie(COOKIE, value, httponly=True, samesite="lax", max_age=session_s,
@@ -1026,7 +1027,19 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     def scans(request: Request):
         with database.connect() as c:
             rows = c.execute("SELECT * FROM scans ORDER BY id DESC LIMIT 60").fetchall()
-        return render(request, "scans.html", rows=rows, refused=state["scan_refused"])
+        # When the next scheduled scan is due, in the server's local time.
+        now = datetime.now().astimezone()
+        upcoming = []
+        for t in cfg.schedule_times:
+            try:
+                hh, mm = (int(x) for x in str(t).split(":")[:2])
+            except ValueError:
+                continue
+            at = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+            upcoming.append(at if at > now else at + timedelta(days=1))
+        nxt = min(upcoming) if upcoming else None
+        next_scan = (f"{nxt:%H:%M} {'today' if nxt.date() == now.date() else 'tomorrow'}") if nxt else ""
+        return render(request, "scans.html", rows=rows, refused=state["scan_refused"], next_scan=next_scan)
 
     @app.post("/scans/run")
     def scan_run():
@@ -1069,7 +1082,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         with database.connect() as c:
             ids = [r[0] for r in c.execute(f"SELECT id FROM findings WHERE status IN ({','.join('?'*len(OPEN))}) LIMIT 6", OPEN)]
         try:
-            subject, html, text = notifier.render_digest(cfg, database, ids)
+            subject, html, text = notifier.render_digest(cfg, database, ids, {"test": True})
             notifier.send(cfg, "[TEST] " + subject, html, text)
         except Exception as e:  # noqa: BLE001
             return _settings(request, error=scrub(e)[:300])
@@ -1094,10 +1107,16 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         q = q.strip()[:100]
         if len(q) < 2:
             return {"results": []}
+        from .sources.feeds import SearchUnavailable
         try:
             return {"results": Feeds(cfg).search_cpe(q, interactive=True)}
+        except SearchUnavailable as e:
+            return JSONResponse({"error": str(e) + " You can still save the product and watch it by keyword."},
+                                status_code=503)
         except Exception as e:  # noqa: BLE001
-            return JSONResponse({"error": f"NVD lookup failed: {scrub(e)}"}, status_code=502)
+            return JSONResponse({"error": "VunScan couldn't reach NVD just now, so nothing was searched. You can still "
+                                          "save the product and watch it by keyword, and search again later. "
+                                          f"(Details: {scrub(e)})"}, status_code=502)
 
     return app
 

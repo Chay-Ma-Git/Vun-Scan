@@ -1,11 +1,12 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>{{ subject }}</title></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>{{ subject }}</title>
+<style>@media (max-width:620px){.container{width:100%!important}.card{padding:24px 22px!important}}</style></head>
 <body style="margin:0;padding:0;background:#EEF1F4;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#EEF1F4" style="background:#EEF1F4;"><tr><td align="center" style="padding:32px 12px;">
 <!--[if mso]><table role="presentation" width="600"><tr><td><![endif]-->
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;">
+<table role="presentation" class="container" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;">
 <tr><td style="padding:0 8px 18px 8px;font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:15px;font-weight:700;color:#11151C;"><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:#2F3FC6;margin-right:8px;"></span>{{ cfg.app_name }}</td></tr>
-<tr><td bgcolor="#FFFFFF" style="background:#FFFFFF;border:1px solid #E1E5EA;border-top:4px solid #B4123A;border-radius:14px;padding:36px 44px;font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;">
+<tr><td class="card" bgcolor="#FFFFFF" style="background:#FFFFFF;border:1px solid #E1E5EA;border-top:4px solid #B4123A;border-radius:14px;padding:36px 44px;font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;">
   <div style="font-size:12px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:#B4123A;">Scan failed &middot; #{{ scan.scan_id }}</div>
   <h1 style="margin:10px 0 0 0;font-size:26px;line-height:32px;color:#11151C;letter-spacing:-0.4px;">Vulnerability data was not refreshed</h1>
   <p style="margin:12px 0 0 0;font-size:15px;line-height:23px;color:#4A5260;">The {{ when }} scan stopped before finishing. No findings were opened or closed, so the dashboard still shows the previous results.</p>

@@ -27,9 +27,15 @@ MESSAGES = {
     "cert_expiring": f"The HTTPS certificate expires within {CERT_DAYS} days: renew it and restart VunScan Web.",
 }
 
+# Worth a person's attention, but not a reason for a monitor to page anyone: shown in the app, not /healthz.
+NOTES = {
+    "email_off": "Email is not set up, so nobody is told about new findings or failed scans.",
+    "last_scan_warnings": "The last scan finished, but some sources could not be updated: see the Scans page.",
+}
+
 
 def check(database: dbm.Database, now: datetime | None = None, backup_dir: Path | None = None,
-          cert_days: int | None = None) -> dict:
+          cert_days: int | None = None, email_on: bool | None = None) -> dict:
     """backup_dir: where daily backups go (checked once a scan has succeeded); cert_days: days the HTTPS
     certificate has left, worked out once when the server starts."""
     now = now or datetime.now().astimezone()
@@ -66,7 +72,14 @@ def check(database: dbm.Database, now: datetime | None = None, backup_dir: Path 
                 problems.append("backup_missing")
     if cert_days is not None and cert_days < CERT_DAYS:
         problems.append("cert_expiring")
+    notes: list[str] = []
+    if email_on is False:
+        notes.append("email_off")
+    if last is not None and last["finished_at"] and str(last["status"]).startswith("ok") and (last["warnings"] or "").strip():
+        notes.append("last_scan_warnings")
     return {
+        "notes": notes,
+        "note_messages": [NOTES[n] for n in notes],
         "ok": not problems,
         "problems": problems,
         "messages": [MESSAGES[p] for p in problems],
