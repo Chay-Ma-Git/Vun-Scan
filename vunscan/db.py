@@ -316,7 +316,7 @@ def runtime() -> dict:
     fixed = v >= (3, 51, 3) or (3, 50, 7) <= v < (3, 51) or (3, 44, 6) <= v < (3, 45)
     warning = "" if fixed else (
         f"SQLite {sqlite3.sqlite_version} (inside Python {sys.version.split()[0]}) has the WAL-reset bug, which "
-        "can corrupt the database in rare cases. Install the latest Python 3.14 from python.org (for all users), "
+        "can corrupt the database in rare cases. Install the latest Python 3 from python.org (for all users), "
         "then re-run the installer: it rebuilds VunScan's environment on the new Python.")
     return {"python": sys.version.split()[0], "sqlite": sqlite3.sqlite_version, "openssl": ssl.OPENSSL_VERSION,
             "warning": warning}

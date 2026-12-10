@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix: { python: ["3.11", "3.14"] }   # the oldest Python the installer accepts, and the recommended one
+      matrix: { python: ["3.11", "3.15"] }   # the oldest Python the installer accepts, and the recommended one
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -27,7 +27,7 @@ jobs:
       - name: SBOM (CycloneDX) of the pinned packages
         run: pip-audit -r requirements.txt -f cyclonedx-json -o sbom.cdx.json
       - uses: actions/upload-artifact@v4
-        if: matrix.python == '3.14'
+        if: matrix.python == '3.15'
         with: { name: sbom, path: sbom.cdx.json }
 
   ui:
@@ -37,7 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.14" }
+        with: { python-version: "3.15" }
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
       - run: "pip install --require-hashes --only-binary=:all: -r requirements.txt"
@@ -60,7 +60,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.14" }
+        with: { python-version: "3.15" }
       - name: Test suite on Windows
         shell: pwsh
         run: |
