@@ -167,7 +167,7 @@ def _criterion_hits(m: dict, identities: list[Identity]) -> tuple[bool, bool, Id
         if has_range:
             if not known:
                 return True, True, ident
-            if not versions.in_range(ident.version, **rng):
+            if not _in_range(ident, rng):
                 continue
         elif not _wild(ver):
             if not known:
@@ -180,6 +180,24 @@ def _criterion_hits(m: dict, identities: list[Identity]) -> tuple[bool, bool, Id
             continue
         return True, upd_state == "unknown", ident
     return False, False, None
+
+
+_UPD = re.compile(r"[ _-]?(?:update|u)[ _-]?(?=\d)", re.I)
+
+
+def _in_range(ident: Identity, rng: dict) -> bool:
+    (v,), bounds = _with_update(ident, rng)
+    return versions.in_range(v, **bounds)
+
+
+def _with_update(ident: Identity, rng: dict) -> tuple:
+    """NVD writes some ranges with the update level in the bound (vCenter: from 6.0 up to 6.0_u3c). An asset
+    recorded as 6.0 + update U3e is then compared as 6.0_u3e, not as plain 6.0 (which is before 6.0_u3c)."""
+    bounds = {k: _UPD.sub("_u", v) if isinstance(v, str) else v for k, v in rng.items()}
+    num = _UPD.sub("", (ident.update or "").strip().lower(), count=1)
+    if num[:1].isdigit() and any(isinstance(v, str) and "_u" in v for v in bounds.values()):
+        return (f"{ident.version}_u{num}",), bounds
+    return (ident.version,), rng
 
 
 def _eval_node(node: dict, identities: list[Identity]) -> tuple[bool, bool, list[str]]:
@@ -221,6 +239,24 @@ def _hardware_list_vendors(nodes) -> set[str]:
     return out
 
 
+def _family_covers(listed: str, product: str) -> bool:
+    """A platform list can name a series instead of each model: mds_9000 for an mds_9132t, ucs_6400 for a
+    ucs_6454. Such a name may include the asset's model, so it can't rule the asset out. Another line
+    (nexus_9000 for an mds_9132t) still can."""
+    a, b = listed.split("_"), product.split("_")
+    if len(a) < 2 or len(b) < 2 or a[0] != b[0]:
+        return False
+    if any(t in ("series", "family") for t in a[1:]):
+        return True
+    m = re.fullmatch(r"(\d+?)0+", a[1])
+    return bool(m) and b[1].startswith(m.group(1)) and b[1] != a[1]
+
+
+def _listed_hardware(nodes, vendors: set[str]) -> set[str]:
+    return {f[4].lower() for n in nodes for f in (split_cpe(m.get("criteria", "")) for m in n[0].get("cpeMatch", []))
+            if f[2] == "h" and f[3].lower() in vendors}
+
+
 def evaluate(configurations: list[dict], identities: list[Identity],
              known_hardware: set[str] | None = None) -> MatchResult:
     """Decide whether a CVE's configurations apply to an asset's identities.
@@ -249,7 +285,9 @@ def evaluate(configurations: list[dict], identities: list[Identity],
                 continue
             if pf_ok:
                 conf = VERSION_UNKNOWN if unknown else CONFIRMED
-            elif hw and {i.vendor for i in hw} & _hardware_list_vendors([e for e in pf_nodes if not e[1]]):
+            elif hw and (vendors := {i.vendor for i in hw} & _hardware_list_vendors([e for e in pf_nodes if not e[1]])) \
+                    and not any(_family_covers(x, i.product) for x in _listed_hardware([e for e in pf_nodes if not e[1]], vendors)
+                                for i in hw):
                 continue  # asset hardware is known and is not in the CVE's list of that vendor's hardware
             else:
                 conf = PLATFORM_UNVERIFIED

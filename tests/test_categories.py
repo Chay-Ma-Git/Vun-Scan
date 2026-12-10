@@ -127,7 +127,7 @@ def test_upgrade_fixes_identifiers_nvd_never_used(tmp_path):
     with dbm.Database(path).connect() as c:
         idents = json.loads(c.execute("SELECT identifiers FROM assets").fetchone()[0])
     assert "o:dell:unity_operating_environment@5.4.0.0.5.094" not in idents
-    assert "a:dell:unity_operating_environment@5.4.0.0.5.094" in idents
+    assert "a:dell:unity_operating_environment" in idents
     assert "a:custom:thing@1" in idents                       # the team's own additions stay
 
 

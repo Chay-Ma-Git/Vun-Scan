@@ -18,6 +18,7 @@ import hmac
 import re
 import secrets
 import threading
+import time
 
 from . import db as dbm
 
@@ -157,7 +158,10 @@ def set_active(conn, name: str, active: bool) -> None:
     u = _get(conn, name)
     if not active and u["role"] == "admin" and u["active"] and not _admins_left(conn, u["id"]):
         raise AccountError("Keep at least one active admin, or nobody can manage VunScan from the web page")
-    conn.execute("UPDATE users SET active=? WHERE id=?", (int(active), u["id"]))
+    # Turning an account off also ends its sessions, as Sign Out does: otherwise turning it back on would make
+    # cookies copied before (still within their hours) work again.
+    conn.execute("UPDATE users SET active=?, logout_at=CASE WHEN ? THEN logout_at ELSE MAX(?, COALESCE(logout_at, 0) + 1) END "
+                 "WHERE id=?", (int(active), int(active), int(time.time()), u["id"]))
 
 
 def all_users(conn):

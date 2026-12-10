@@ -179,6 +179,7 @@ MIGRATIONS = [
     ("scans", "warnings", "TEXT NOT NULL DEFAULT ''"),   # optional sources that could not be read (scan still ok)
     ("assets", "verified_at", "TEXT"),                    # when someone last confirmed the version is current
     ("findings", "resolved_from", "TEXT"),
+    ("cves", "fetched_at", "TEXT"),                       # when NVD's record was last fetched (refresh of open findings)
     ("users", "logout_at", "INTEGER NOT NULL DEFAULT 0"),  # Sign Out: cookies issued before this stop working                # status before the scanner closed it, restored if it returns
 ]
 
@@ -245,13 +246,23 @@ class Database:
                         continue
                     idents = [i for i in loads(a["identifiers"]) if i.split("@")[0] not in dead]
                     have = {i.split("@")[0] for i in idents}
-                    idents += [i for i in expand(p, a["model"], a["version"], a["version_update"])
+                    idents += [i for i in expand(p, a["model"], "", "")   # no version: they follow the asset's
                                if i.split("@")[0] not in have]
                     kws = loads(a["keywords"])
                     kws += [k for k in p["keywords"] if k.lower() not in {h.lower() for h in kws}]
                     c.execute("UPDATE assets SET identifiers=?, keywords=? WHERE id=?",
                               (json.dumps(idents), json.dumps(kws), a["id"]))
                 c.execute("PRAGMA user_version = 5")
+            if version < 6:   # an earlier v5 upgrade wrote the version of the day into the names it added
+                # ("...@6.10"): such a name never follows a later version change. Pins equal to the asset's
+                # current version add nothing today, so they go: the name follows the asset's version again.
+                for a in c.execute("SELECT id, version, identifiers FROM assets WHERE preset != '' AND version != ''"):
+                    idents = loads(a["identifiers"])
+                    fixed = [i.split("@")[0] if "@" in i and i.split("@", 1)[1].split("#")[0] == a["version"] else i
+                             for i in idents]
+                    if fixed != idents:
+                        c.execute("UPDATE assets SET identifiers=? WHERE id=?", (json.dumps(fixed), a["id"]))
+                c.execute("PRAGMA user_version = 6")
 
     def backup(self, dest_dir: Path, keep: int = 14) -> Path:
         """A consistent copy of the database, taken with SQLite's online backup API, so it is safe while
@@ -320,6 +331,12 @@ def runtime() -> dict:
         "then re-run the installer: it rebuilds VunScan's environment on the new Python.")
     return {"python": sys.version.split()[0], "sqlite": sqlite3.sqlite_version, "openssl": ssl.OPENSSL_VERSION,
             "warning": warning}
+
+
+def chunks(seq, size: int = 500):
+    """Pieces of a list small enough for one "IN (?,?,...)" (SQLite allows 32766 values per statement)."""
+    seq = list(seq)
+    return [seq[i:i + size] for i in range(0, len(seq), size)]
 
 
 def loads(value, default=None):

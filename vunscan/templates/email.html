@@ -82,13 +82,14 @@
         </table>
       </td></tr>
 
+      {% if unscored %}<tr><td class="px muted" style="padding:8px 44px 0 44px;font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;font-size:13px;color:#4A5260;">+ {{ unscored }} not scored yet by NVD (listed below): read them, the score may come late or never.</td></tr>{% endif %}
       <!-- findings -->
       <tr><td class="px" style="padding:18px 44px 0 44px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
         {% for i in items %}
           <tr><td class="line" style="padding:18px 0;border-bottom:1px solid #EEF0F3;font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;">
             <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-              <td style="background:{{ colors[i.severity] }};border-radius:4px;padding:2px 7px;font-size:10px;font-weight:700;letter-spacing:.6px;color:#FFFFFF;">{{ i.severity }}{% if i.score %} {{ '%.1f' % i.score }}{% endif %}</td>
+              <td style="background:{{ colors[i.severity] }};border-radius:4px;padding:2px 7px;font-size:10px;font-weight:700;letter-spacing:.6px;color:#FFFFFF;">{{ i.label }}{% if i.score %} {{ '%.1f' % i.score }}{% endif %}</td>
               {% if i.kev %}<td width="6"></td><td style="background:#11151C;border-radius:4px;padding:2px 7px;font-size:10px;font-weight:700;letter-spacing:.6px;color:#FFFFFF;">EXPLOITED</td>{% endif %}
               <td width="10"></td>
               <td style="font-size:14px;font-weight:700;"><a href="{{ cfg.base_url }}/findings?q={{ i.cve }}" class="ink" style="color:#11151C;text-decoration:none;">{{ i.cve }}</a></td>
@@ -102,7 +103,7 @@
         {% endfor %}
         {% if rest %}<tr><td style="padding:16px 0 0 0;font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;">
           <div class="muted" style="font-size:12px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:#5B6472;">Also new</div>
-          {% for i in rest %}<div class="ink" style="margin-top:6px;font-size:13px;line-height:19px;color:#11151C;"><span style="color:{{ colors[i.severity] }};font-weight:700;">{{ i.severity[:4] }}</span>{% if i.kev %} <strong>EXPLOITED</strong>{% endif %} <a href="{{ cfg.base_url }}/findings?q={{ i.cve }}" class="ink" style="color:#11151C;">{{ i.cve }}</a> <span class="muted" style="color:#4A5260;">{{ i.assets|join(', ') }}</span></div>{% endfor %}
+          {% for i in rest %}<div class="ink" style="margin-top:6px;font-size:13px;line-height:19px;color:#11151C;"><span style="color:{{ colors[i.severity] }};font-weight:700;">{{ i.label if i.label == 'NOT SCORED' else i.label[:4] }}</span>{% if i.kev %} <strong>EXPLOITED</strong>{% endif %} <a href="{{ cfg.base_url }}/findings?q={{ i.cve }}" class="ink" style="color:#11151C;">{{ i.cve }}</a> <span class="muted" style="color:#4A5260;">{{ i.assets|join(', ') }}</span></div>{% endfor %}
         </td></tr>{% endif %}
         {% if more %}<tr><td class="muted" style="padding:14px 0 0 0;font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:13px;color:#5B6472;">+ {{ more }} more in the dashboard</td></tr>{% endif %}
         </table>
@@ -113,7 +114,7 @@
       <tr><td class="px" style="padding:26px 44px 0 44px;font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;">
         <div class="muted" style="font-size:12px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:#5B6472;">Vendor advisories</div>
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-        {% for a in advisories[:10] %}
+        {% for a in advisories %}
           <tr><td class="line" style="padding:14px 0;border-bottom:1px solid #EEF0F3;">
             <a href="{{ a.link|safe_url }}" class="ink" style="font-size:14px;line-height:20px;font-weight:600;color:#11151C;text-decoration:none;">{{ a.title }}</a>
             <div class="muted" style="margin-top:4px;font-size:12px;line-height:18px;color:#5B6472;">{{ a.feed }} &middot; mentions {{ a.assets|join(', ') }}{% if a.cves %} &middot; {{ a.cves[:4]|join(', ') }}{% endif %}</div>

@@ -27,8 +27,11 @@ def guess(database: dbm.Database, vendor: str, model: str, products: list[dict] 
     text = f"{vendor} {model}".lower()
     # custom products first: the team's own definitions win
     for p in sorted(products if products is not None else all_products(database), key=lambda p: p["builtin"]):
-        if p.get("match") and re.search(p["match"], text):
-            return p
+        try:
+            if p.get("match") and re.search(p["match"], text):
+                return p
+        except re.error:  # a stored pattern from an older version that does not compile: skip it
+            continue
     return None
 
 

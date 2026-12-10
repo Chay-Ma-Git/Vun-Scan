@@ -50,14 +50,14 @@ def upsert_cve(conn, cve: dict) -> None:
     refs = [{"url": r["url"], "tags": r.get("tags", [])} for r in cve.get("references", [])][:40]
     conn.execute(
         """INSERT INTO cves (id, published, last_modified, vuln_status, description, cvss_score, severity,
-                             vector, cwe, configurations, refs)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                             vector, cwe, configurations, refs, fetched_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(id) DO UPDATE SET published=excluded.published, last_modified=excluded.last_modified,
              vuln_status=excluded.vuln_status, description=excluded.description, cvss_score=excluded.cvss_score,
              severity=excluded.severity, vector=excluded.vector, cwe=excluded.cwe,
-             configurations=excluded.configurations, refs=excluded.refs""",
+             configurations=excluded.configurations, refs=excluded.refs, fetched_at=excluded.fetched_at""",
         (cve["id"], cve.get("published"), cve.get("lastModified"), cve.get("vulnStatus"), desc, score, sev,
-         vector, cwe, json.dumps(cve.get("configurations", [])), json.dumps(refs)),
+         vector, cwe, json.dumps(cve.get("configurations", [])), json.dumps(refs), dbm.now()),
     )
 
 
@@ -128,6 +128,9 @@ class Scanner:
         # A scan row left unfinished by a crash stops blocking after STUCK_AFTER.
         stale = (datetime.now(timezone.utc) - STUCK_AFTER).replace(microsecond=0).isoformat()
         with self.db.connect() as c:
+            # A scan killed at the 4-hour limit never finished its row: it is over, say so.
+            c.execute("UPDATE scans SET finished_at=?, status='failed', log=log || ? WHERE finished_at IS NULL "
+                      "AND started_at <= ?", (dbm.now(), "\nStopped before it finished (killed or crashed).", stale))
             cur = c.execute("""INSERT INTO scans (started_at, trigger) SELECT ?, ?
                                WHERE NOT EXISTS (SELECT 1 FROM scans WHERE finished_at IS NULL AND started_at > ?)""",
                             (dbm.now(), trigger, stale))
@@ -145,11 +148,14 @@ class Scanner:
                     selfcheck.ensure_asset(c)
                 assets = [a for a in c.execute("SELECT * FROM assets WHERE active=1").fetchall()
                           if self.cfg.self_monitor or a["preset"] != selfcheck.PRESET_KEY]
+            with self.db.connect() as c:   # "newly exploited" only for CVEs this database already knew
+                known = {r[0] for r in c.execute("SELECT id FROM cves")}
             result["fetched"] = self._sync(assets)
+            self._refresh_open()
             extra = self._self_packages(assets)
             for aid, found in self._cisco(assets).items():
                 extra.setdefault(aid, {}).update(found)
-            self._enrich()
+            self._enrich(known)
             result["advisories_new"] = self._advisories(assets)
             new, closed = self._match(assets, extra)
             result["new"], result["closed"] = new, closed
@@ -243,6 +249,38 @@ class Scanner:
         self.log(f"  {len(cves)} records")
         return len(cves)
 
+    REFRESH_DAYS = 7
+
+    def _refresh_open(self) -> None:
+        """Fetch again, by id, the NVD records behind open findings not fetched for REFRESH_DAYS. The product
+        and keyword searches only return records that still name the product: a record NVD corrected (the
+        product taken out of its configurations or its text) or rejected is never returned by them again, so
+        without this its finding would stay open forever. A few per scan, oldest first."""
+        limit = 100 if self.cfg.nvd_api_key else 15   # about 1.5 minutes either way, at NVD's rate limits
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=self.REFRESH_DAYS)).replace(microsecond=0).isoformat()
+        with self.db.connect() as c:
+            ids = [r[0] for r in c.execute(
+                """SELECT DISTINCT f.cve_id FROM findings f JOIN cves ON cves.id = f.cve_id
+                   WHERE f.status NOT IN ('resolved','not_affected') AND f.cve_id LIKE 'CVE-%'
+                     AND cves.vuln_status NOT IN ('OSV', 'Cisco') AND COALESCE(cves.fetched_at, '') < ?
+                   ORDER BY COALESCE(cves.fetched_at, '') LIMIT ?""", (cutoff, limit))]
+        changed = 0
+        for cid in ids:
+            try:
+                rec = self.feeds.cve_by_id(cid)
+            except Exception as e:  # noqa: BLE001 - upkeep: the next scan tries again
+                self.warn(f"NVD records of open findings could not be refreshed ({e}); the next scan tries again.")
+                return
+            with self.db.connect() as c:
+                if rec:
+                    old = c.execute("SELECT last_modified FROM cves WHERE id=?", (cid,)).fetchone()
+                    changed += bool(old and old[0] != rec.get("lastModified"))
+                    upsert_cve(c, rec)
+                else:   # not in NVD (yet): don't ask again every scan
+                    c.execute("UPDATE cves SET fetched_at=? WHERE id=?", (dbm.now(), cid))
+        if ids:
+            self.log(f"Refreshed {len(ids)} NVD records of open findings ({changed} changed)")
+
     def _advisories(self, assets) -> list[int]:
         from .sources import advisories as adv
         with self.db.connect() as c:
@@ -262,14 +300,15 @@ class Scanner:
             with self.db.connect() as c:
                 ids = adv.store(c, f["id"], items, assets, f["vendor"])
                 if f["last_ok"] is None and ids:  # first fetch = baseline, don't email history
-                    c.execute(f"UPDATE advisories SET notified=1 WHERE id IN ({','.join('?'*len(ids))})", ids)
+                    for part in dbm.chunks(ids):
+                        c.execute(f"UPDATE advisories SET notified=1 WHERE id IN ({','.join('?'*len(part))})", part)
                     ids = []
                 c.execute("UPDATE feeds SET last_ok=?, last_error='' WHERE id=?", (dbm.now(), f["id"]))
             new += ids
             self.log(f"Feed {f['name']}: {len(items)} items, {len(ids)} new matching your inventory")
         return new
 
-    def _enrich(self) -> list[str]:
+    def _enrich(self, known: set[str] | None = None) -> list[str]:
         kev_new: list[str] = []
         kev = None
         if self.cfg.use_kev:
@@ -288,7 +327,9 @@ class Scanner:
                         c.execute("""UPDATE cves SET kev=1, kev_added=?, kev_due=?, kev_ransomware=?, kev_action=?
                                      WHERE id=?""", (k.get("dateAdded"), k.get("dueDate"),
                                                     k.get("knownRansomwareCampaignUse"), k.get("requiredAction"), cid))
-                        if cid not in was:
+                        # A CVE fetched for the first time (a new asset group, a new identifier) that CISA
+                        # listed long ago is not newly exploited: it shows as exploited in its own finding.
+                        if cid not in was and (known is None or cid in known):
                             kev_new.append(cid)
                             c.execute("INSERT OR IGNORE INTO kev_pending VALUES (?)", (cid,))
                             # CISA's due date wins over the SLA date for findings that already exist
@@ -334,6 +375,16 @@ class Scanner:
             for name, version, vuln in vulns:
                 cid, match = selfcheck.store_vuln(c, vuln, name, version)
                 wanted[cid] = match
+                # OSV often adds a CVE alias to a GHSA advisory later, and the finding's id moves to the CVE.
+                # Carry the existing finding over (with its triage) instead of closing it and starting again.
+                aliases = sorted({vuln.get("id", ""), *vuln.get("aliases", [])} - {cid, ""})
+                if aliases and not c.execute("SELECT 1 FROM findings WHERE asset_id=? AND cve_id=?", (me["id"], cid)).fetchone():
+                    old = c.execute(f"SELECT id, cve_id FROM findings WHERE asset_id=? AND cve_id IN ({','.join('?'*len(aliases))}) "
+                                    "ORDER BY id LIMIT 1", (me["id"], *aliases)).fetchone()
+                    if old:
+                        c.execute("UPDATE findings SET cve_id=? WHERE id=?", (cid, old["id"]))
+                        c.execute("INSERT INTO history (finding_id, at, actor, action, note) VALUES (?,?,?,?,?)",
+                                  (old["id"], dbm.now(), "scanner", "Now tracked as " + cid, f"OSV lists {old['cve_id']} as {cid}"))
         self.log(f"  {len(wanted)} known vulnerabilities in VunScan's own packages")
         return {me["id"]: wanted}
 
@@ -406,8 +457,20 @@ class Scanner:
         now = dbm.now()
         new_ids: list[int] = []
         closed = 0
-        with self.db.connect() as c:
-            for a in assets:
+        held_since = time.monotonic()
+        for a in assets:
+            if time.monotonic() - held_since > 0.25:
+                # A waiting web save retries on its own back-off (up to 100 ms apart): without a pause it can miss
+                # every gap between two asset transactions and time out after 30 seconds.
+                time.sleep(0.15)
+            held_since = time.monotonic()
+            # One short transaction per asset group, not one for the whole match: the web UI's saves wait for
+            # the scan's write lock, and a whole-inventory transaction can outlast their 30 seconds. IMMEDIATE:
+            # the findings read below can't change before this asset's updates are written (no lost triage).
+            with self.db.connect() as c:
+                c.execute("BEGIN IMMEDIATE")
+                if not c.execute("SELECT 1 FROM assets WHERE id=?", (a["id"],)).fetchone():
+                    continue   # deleted in the web UI while this scan ran
                 idents = asset_identities(a)
                 keys = [i.key for i in idents] + [f"kw:{k.strip().lower()}" for k in dbm.loads(a["keywords"]) if k.strip()]
                 unwatched = not keys and a["id"] not in extra   # nothing left to match: its findings close
@@ -418,6 +481,7 @@ class Scanner:
                                      WHERE cp.product_key IN ({q}) AND cves.vuln_status != 'Rejected'
                                      GROUP BY cves.id""", keys).fetchall()
                 wanted: dict[str, tuple[str, list[str], str]] = {}
+                candidates = {r["id"]: r for r in rows}
                 parsed = [(r, dbm.loads(r["configurations"])) for r in rows]
                 known_hw = set().union(*(cpe.hardware_names(cf) for _, cf in parsed)) if parsed else set()
                 for r, configs in parsed:
@@ -462,9 +526,10 @@ class Scanner:
                                   (f["id"], now, "scanner", "Matches again - previous status restored"))
                     elif f["status"] == "resolved":
                         # a new clock from today: it was fixed, so it is not overdue the moment it comes back
+                        # first_seen too: the due date is worked out from it on every later scan
                         c.execute("UPDATE findings SET status='new', status_at=?, status_by='scanner', notified=0, "
-                                  "due_date=?, accepted_until=NULL, resolved_from=NULL WHERE id=?",
-                                  (now, self._due(c, cid, date.today()), f["id"]))
+                                  "due_date=?, accepted_until=NULL, resolved_from=NULL, first_seen=? WHERE id=?",
+                                  (now, self._due(c, cid, date.today()), now, f["id"]))
                         c.execute("INSERT INTO history (finding_id, at, actor, action) VALUES (?,?,?,?)",
                                   (f["id"], now, "scanner", "Reopened - matches again"))
                         new_ids.append(f["id"])
@@ -478,12 +543,19 @@ class Scanner:
                         continue
                     if unwatched:
                         self._auto_resolve(c, f, now, "The asset group no longer has product identifiers or keywords to watch.")
+                    elif cid not in candidates:
+                        # The identifier or keyword that found it was taken off this group: NVD said nothing new,
+                        # so if it is put back, the team's decision comes back with it.
+                        self._auto_resolve(c, f, now, "The identifier or keyword that matched it was removed from the asset group.")
+                    elif not dbm.loads(candidates[cid]["configurations"]):
+                        self._auto_resolve(c, f, now, "NVD's record no longer names this product.", remember=False)
                     else:
                         self._auto_resolve(c, f, now, "The current version no longer matches the affected ranges."
                                            + (f" If it matches again, it comes back as new: the earlier decision "
                                               f"({f['status'].replace('_', ' ')}) was for the earlier version."
                                               if f["status"] in HANDLED else ""), remember=False)
                     closed += 1
+        with self.db.connect() as c:
             # asset groups switched off (decommissioned): their findings stop counting. If the group is switched
             # back on, the next scan reopens whatever still applies.
             for f in c.execute("""SELECT f.* FROM findings f JOIN assets a ON a.id = f.asset_id
@@ -507,7 +579,8 @@ class Scanner:
         # EPSS for brand-new CVEs
         if self.cfg.use_epss and new_ids:
             with self.db.connect() as c:
-                ids = [r[0] for r in c.execute(f"SELECT DISTINCT cve_id FROM findings WHERE id IN ({','.join('?'*len(new_ids))})", new_ids)]
+                ids = sorted({r[0] for part in dbm.chunks(new_ids) for r in c.execute(
+                    f"SELECT cve_id FROM findings WHERE id IN ({','.join('?'*len(part))})", part)})
             try:   # findings are already committed: a missing score is a warning, not a failed scan
                 scores = self.feeds.epss(ids)
             except Exception as e:  # noqa: BLE001

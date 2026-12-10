@@ -294,6 +294,12 @@ def test_sqlite_with_the_wal_reset_bug_is_named(monkeypatch, version, fixed):
 
 
 # ---------- second pass of the reliability review ----------
+def known_before_kev(cfg, database, monkeypatch):
+    """A scan in which the CVEs are already known but not yet on CISA's list (so the next scan's KEV flags are new)."""
+    s = Scanner(cfg, database)
+    monkeypatch.setattr(s.feeds, "kev", lambda: {})
+    s.run(notify=False)
+
 def test_scan_that_stops_while_emailing_is_reported_as_stuck(env):
     from datetime import datetime, timedelta
     _, database = env
@@ -308,6 +314,7 @@ def test_partly_sent_email_does_not_report_newly_exploited_cves_again(env, monke
     cfg.smtp_host, cfg.mail_to = "relay", ["team@corp.local", "gone@corp.local"]
     add_asset(database, "esxi", ["o:vmware:esxi"], "8.0")   # CVE-2099-1301 is on the KEV list
     monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+    known_before_kev(cfg, database, monkeypatch)
     r = Scanner(cfg, database).run()
     assert r["status"] == "ok_email_failed" and r["kev_new"]
     with database.connect() as c:
@@ -317,9 +324,10 @@ def test_partly_sent_email_does_not_report_newly_exploited_cves_again(env, monke
     assert FakeSMTP.sent == []   # nothing new: no second digest with the same exploited CVEs
 
 
-def test_kev_still_reported_when_no_email_is_configured(env):
+def test_kev_still_reported_when_no_email_is_configured(env, monkeypatch):
     cfg, database = env
     add_asset(database, "esxi", ["o:vmware:esxi"], "8.0")
+    known_before_kev(cfg, database, monkeypatch)
     assert Scanner(cfg, database).run()["kev_new"]
     with database.connect() as c:
         assert c.execute("SELECT COUNT(*) FROM kev_pending").fetchone()[0] == 0

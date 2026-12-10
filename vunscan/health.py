@@ -22,7 +22,7 @@ MESSAGES = {
     "scan_overdue": f"No successful scan in the last {STALE_HOURS} hours: check the \"VunScan Scan\" scheduled task.",
     "scan_stuck": f"A scan has been running for more than {STUCK_HOURS} hours.",
     "email_failing": "The last scan worked but its email could not be sent: check the mail relay in Settings.",
-    "backup_missing": f"No database backup in the last {STALE_HOURS} hours: run \"vunscan.cmd backup\" to see why.",
+    "backup_missing": f"No database backup in the last {STALE_HOURS + STUCK_HOURS} hours: run \"vunscan.cmd backup\" to see why.",
     "source_failing": "An optional source (advisory feed, Cisco, KEV, EPSS, OSV) failed on each of the last 3 scans: see the warnings on the Scans page.",
     "cert_expiring": f"The HTTPS certificate expires within {CERT_DAYS} days: renew it and restart VunScan Web.",
 }
@@ -93,7 +93,9 @@ def failing_sources(warnings: str | None) -> set[str]:
 
 
 def _recent_backup(backup_dir: Path, now: datetime) -> bool:
-    cutoff = (now - timedelta(hours=STALE_HOURS)).timestamp()
+    # The day's backup is written after its first scan, which may take up to the 4-hour limit: a backup
+    # 26 hours old is normal while that scan runs. Missing for more than a day plus that is not.
+    cutoff = (now - timedelta(hours=STALE_HOURS + STUCK_HOURS)).timestamp()
     try:
         return any(p.stat().st_mtime >= cutoff for p in Path(backup_dir).glob("vunscan-*.db"))
     except OSError:

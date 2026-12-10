@@ -1,21 +1,21 @@
 {{ cfg.app_name }} - {{ subject }}
 {{ when }}{% if scan.scan_id %} (scan #{{ scan.scan_id }}){% endif %}
 
-{% if n %}Critical {{ counts.CRITICAL }} | High {{ counts.HIGH }} | Medium {{ counts.MEDIUM }} | Low {{ counts.LOW }}{% if kev %}
+{% if n %}Critical {{ counts.CRITICAL }} | High {{ counts.HIGH }} | Medium {{ counts.MEDIUM }} | Low {{ counts.LOW }}{% if unscored %} | Not scored yet {{ unscored }}{% endif %}{% if kev %}
 {{ kev }} actively exploited (CISA KEV) - start there.{% endif %}
 
-{% for i in items %}- {{ i.cve }} [{{ i.severity }}{% if i.score %} {{ i.score }}{% endif %}]{% if i.kev %} [EXPLOITED]{% endif %}
+{% for i in items %}- {{ i.cve }} [{{ i.label }}{% if i.score %} {{ i.score }}{% endif %}]{% if i.kev %} [EXPLOITED]{% endif %}
   {{ i.assets|join(', ') }}
   {{ i.desc }}
   {% if i.fix_varies %}Fix varies by asset (shown after each one). {% elif i.fixed_in %}Fix: upgrade to {{ i.fixed_in }} or later. {% endif %}Due {{ i.due }}.
 {% endfor %}{% if rest %}
 Also new:
-{% for i in rest %}- {{ i.cve }} [{{ i.severity }}]{% if i.kev %} [EXPLOITED]{% endif %} {{ i.assets|join(', ') }}
+{% for i in rest %}- {{ i.cve }} [{{ i.label }}]{% if i.kev %} [EXPLOITED]{% endif %} {{ i.assets|join(', ') }}
 {% endfor %}{% endif %}{% if more %}+ {{ more }} more in the dashboard
 {% endif %}{% else %}No new vulnerabilities matched your inventory.
 {% endif %}{% if advisories %}
 Vendor advisories:
-{% for a in advisories[:10] %}- {{ a.title }} ({{ a.feed }}; mentions {{ a.assets|join(', ') }})
+{% for a in advisories %}- {{ a.title }} ({{ a.feed }}; mentions {{ a.assets|join(', ') }})
   {{ a.link }}
 {% endfor %}{% endif %}
 {% if scan.warnings %}Some optional sources could not be read this time (findings are still complete):

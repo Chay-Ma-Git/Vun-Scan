@@ -262,9 +262,9 @@ Deleting the `-wal` and `-shm` files matters: they belong to the database being 
 
 ### Upgrade and roll back
 
-**Upgrade:** copy the new version's folder to the server and run the same installer command again (options you leave out keep their current values). It backs up the database, stops the tasks, keeps `config.toml` and `data\`, moves the old program to `C:\VunScan\previous\`, and starts the web UI again. If pip fails, it stops before changing anything. *Upgrading from the shared-password version:* the old team password becomes the password of a new `admin` account; sign in as `admin` and add everyone on the People page, then remove `password` from `config.toml`.
+**Upgrade:** copy the new version's folder to the server and run the same installer command again (options you leave out keep their current values). It backs up the database (it prints the backup's file name: note it), stops the tasks, keeps `config.toml` and `data\`, moves the old program to `C:\VunScan\previous\`, and starts the web UI again. If pip fails, it stops before changing anything. If a later step fails, or you press Ctrl+C, it puts the previous program back and switches the tasks on again.
 
-**Roll back:** run the *previous* release's installer from its own folder (keep the folder you installed from), then restore the backup the upgrade made (the newest `vunscan-*.db` from just before the upgrade, as above), because a newer version may have changed the database.
+**Roll back:** run the *previous* release's installer from its own folder (keep the folder you installed from), then restore the backup the upgrade made (as above), because a newer version may have changed the database. Use the file the upgrade printed, or the `vunscan-*.db` dated just *before* the upgrade: not simply the newest one, since each day's first scan adds a newer copy made by the new version.
 
 **Uninstall:** `powershell -ExecutionPolicy Bypass -File .\scripts\uninstall-windows.ps1` (as Administrator) removes the tasks and the firewall rule, and keeps `C:\VunScan` with your data. It prints what is left to delete by hand.
 

@@ -23,6 +23,9 @@ OSV_VULN = "https://api.osv.dev/v1/vulns/"
 UA = "VunScan/0.1 (internal vulnerability inventory)"
 
 
+PAGE_OVERLAP = 50
+
+
 def _iso(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
@@ -123,6 +126,12 @@ class Feeds:
         params = {"keywordSearch": keyword, "keywordExactMatch": ""} | ({"noRejected": ""} if by == "pub" else {})
         return self._paged(params, since, by=by)
 
+    def cve_by_id(self, cve_id: str) -> dict | None:
+        if self.offline:
+            return next(iter(self._offline_cves(lambda v: v.get("id") == cve_id)), None)
+        data = self._nvd_get(NVD_CVES, {"cveId": cve_id})
+        return next((v["cve"] for v in data.get("vulnerabilities", [])), None)
+
     def _paged(self, base: dict, since: datetime | None, by: str = "mod") -> list[dict]:
         windows: list[tuple[datetime, datetime] | None] = [None]
         if since:
@@ -143,10 +152,16 @@ class Feeds:
                 params.update(startIndex=start_index, resultsPerPage=2000)
                 data = self._nvd_get(NVD_CVES, params)
                 out.extend(v["cve"] for v in data.get("vulnerabilities", []))
-                start_index += data.get("resultsPerPage", 0)
-                if not data.get("resultsPerPage") or start_index >= data.get("totalResults", 0):
+                per_page = data.get("resultsPerPage", 0)
+                if not per_page or start_index + per_page >= data.get("totalResults", 0):
                     break
-        return out
+                # Pages overlap a little: a record changed while the pages are read moves out of this date
+                # window, and every later record moves up one place; without the overlap one would be skipped.
+                start_index += max(per_page - PAGE_OVERLAP, 1)
+        unique = {}
+        for cve in out:
+            unique[cve["id"]] = cve
+        return list(unique.values())
 
     def search_cpe(self, keyword: str, interactive: bool = False) -> list[dict]:
         if self.offline:

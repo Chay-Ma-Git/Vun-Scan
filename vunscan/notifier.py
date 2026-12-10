@@ -4,6 +4,7 @@ from __future__ import annotations
 import smtplib
 from datetime import date, datetime, timedelta
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -19,23 +20,24 @@ _env = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"),
 _env.filters["safe_url"] = safe_url
 
 CARDS, LISTED = 25, 500
+UNSCORED_SENT = 2   # findings.notified: emailed while NVD had no score; emailed again once it has one
 SEV_COLORS = {"CRITICAL": "#B4123A", "HIGH": "#C2410C", "MEDIUM": "#A16207", "LOW": "#1D5FBF", "NONE": "#5B6472"}
 
 
 def _digest_rows(database: dbm.Database, finding_ids: list[int]) -> list[dict]:
     if not finding_ids:
         return []
-    q = ",".join("?" * len(finding_ids))
     with database.connect() as c:
-        rows = c.execute(f"""SELECT f.id, f.cve_id, f.confidence, f.fixed_in, f.due_date, a.name AS asset, a.quantity,
+        rows = [r for part in dbm.chunks(finding_ids) for r in c.execute(f"""SELECT f.id, f.cve_id, f.confidence, f.fixed_in, f.due_date, a.name AS asset, a.quantity,
                                     a.model, a.version, cves.severity, cves.cvss_score, cves.description, cves.kev,
                                     cves.epss
                              FROM findings f JOIN assets a ON a.id=f.asset_id JOIN cves ON cves.id=f.cve_id
-                             WHERE f.id IN ({q})""", finding_ids).fetchall()
+                             WHERE f.id IN ({','.join('?' * len(part))})""", part)]
     grouped: dict[str, dict] = {}
     for r in rows:
         g = grouped.setdefault(r["cve_id"], {
             "cve": r["cve_id"], "severity": r["severity"] or "NONE", "score": r["cvss_score"], "kev": r["kev"],
+            "label": "NOT SCORED" if r["cvss_score"] is None and (r["severity"] or "NONE") == "NONE" else (r["severity"] or "NONE"),
             "epss": r["epss"], "desc": (r["description"] or "")[:220] + ("..." if len(r["description"] or "") > 220 else ""),
             "fixed_in": r["fixed_in"], "fixes": [], "assets": [], "due": r["due_date"], "units": 0,
             "confidence": cpe.CONFIDENCE_LABELS.get(r["confidence"], r["confidence"]),
@@ -60,8 +62,9 @@ def _advisories(database: dbm.Database, ids: list[int]) -> list[dict]:
     import json
     with database.connect() as c:
         names = {r["id"]: r["name"] for r in c.execute("SELECT id, name FROM assets")}
-        rows = c.execute(f"""SELECT a.*, f.name feed FROM advisories a JOIN feeds f ON f.id=a.feed_id
-                             WHERE a.id IN ({','.join('?'*len(ids))}) ORDER BY a.id DESC""", ids).fetchall()
+        rows = sorted((r for part in dbm.chunks(ids) for r in c.execute(
+            f"""SELECT a.*, f.name feed FROM advisories a JOIN feeds f ON f.id=a.feed_id
+                WHERE a.id IN ({','.join('?'*len(part))})""", part)), key=lambda r: -r["id"])
     return [{"title": r["title"], "link": r["link"], "feed": r["feed"], "cves": [x for x in r["cves"].split(",") if x],
              "assets": [names[i] for i in json.loads(r["asset_ids"]) if i in names]} for r in rows]
 
@@ -72,6 +75,7 @@ def render_digest(cfg: Config, database: dbm.Database, finding_ids: list[int], s
     advisories = _advisories(database, advisory_ids or [])
     counts = {s: sum(1 for i in items if i["severity"] == s) for s in ("CRITICAL", "HIGH", "MEDIUM", "LOW")}
     kev = sum(1 for i in items if i["kev"])
+    unscored = sum(1 for i in items if i["label"] == "NOT SCORED")
     with database.connect() as c:
         open_total = c.execute(f"SELECT COUNT(*) FROM findings WHERE status IN ({','.join('?'*len(OPEN))})", OPEN).fetchone()[0]
         overdue = c.execute(f"SELECT COUNT(*) FROM findings WHERE status IN ({','.join('?'*len(OPEN))}) AND due_date < ?",
@@ -87,7 +91,7 @@ def render_digest(cfg: Config, database: dbm.Database, finding_ids: list[int], s
         subject = "No new vulnerabilities - scan summary"
     # The first CARDS in full; every other new CVE still gets a line (an email can be the only place
     # someone looks), up to LISTED, which only a first scan of a large inventory reaches.
-    ctx = dict(cfg=cfg, items=items[:CARDS], rest=items[CARDS:LISTED], more=max(0, n - LISTED), counts=counts, kev=kev, n=n, open_total=open_total,
+    ctx = dict(cfg=cfg, items=items[:CARDS], rest=items[CARDS:LISTED], more=max(0, n - LISTED), counts=counts, unscored=unscored, kev=kev, n=n, open_total=open_total,
                overdue=overdue, expiring=expiring, colors=SEV_COLORS, subject=subject,
                when=datetime.now().strftime("%A %d %B, %H:%M"), scan=scan or {}, advisories=advisories)
     html = _env.get_template("email.html").render(**ctx)
@@ -111,6 +115,9 @@ def send(cfg: Config, subject: str, html: str, text: str, to: list[str] | None =
     msg["Subject"] = f"{cfg.app_name}: {subject}"
     msg["From"] = cfg.mail_from
     msg["To"] = ", ".join(to)
+    # Some relays add these and some don't; spam filters mark mail without them.
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=cfg.mail_from.rpartition("@")[2] or None)
     msg.set_content(text)
     msg.add_alternative(html, subtype="html")
     ctx = tls_context(cfg.ca_bundle)
@@ -147,14 +154,22 @@ def after_scan(cfg: Config, database: dbm.Database, result: dict) -> bool:
         send(cfg, *render_failure(cfg, result, log))
         return True
     with database.connect() as c:
-        rows = c.execute(f"""SELECT f.id, cves.severity FROM findings f JOIN cves ON cves.id=f.cve_id
-                             WHERE f.notified=0 AND f.status IN ({','.join('?'*len(OPEN))})""", OPEN).fetchall()
-        ids = [r["id"] for r in rows if severity_ok(r["severity"], cfg.min_severity)]
-        if result.get("kev_new"):
-            q = ",".join("?" * len(result["kev_new"]))
-            ids += [r[0] for r in c.execute(f"SELECT id FROM findings WHERE cve_id IN ({q}) AND status NOT IN ('resolved','not_affected')",
-                                            result["kev_new"]) if r[0] not in ids]
-        adv_ids = [r[0] for r in c.execute("SELECT id FROM advisories WHERE notified=0 AND asset_ids != '[]'")]
+        rows = c.execute(f"""SELECT f.id, f.notified, cves.severity, cves.cvss_score FROM findings f
+                             JOIN cves ON cves.id=f.cve_id
+                             WHERE f.notified IN (0, {UNSCORED_SENT}) AND f.status IN ({','.join('?'*len(OPEN))})""",
+                         OPEN).fetchall()
+        # Not scored yet (NVD's backlog, a keyword match, a Cisco stand-in): unknown is not "low". It is
+        # emailed now, as "not scored" (waiting for a score that may never come would mean nobody hears of
+        # it), and once more when NVD scores it at or above min_severity.
+        scored = {r["id"] for r in rows if r["cvss_score"] is not None}
+        ids = [r["id"] for r in rows if (r["notified"] == 0 and r["cvss_score"] is None)
+               or (r["id"] in scored and severity_ok(r["severity"], cfg.min_severity))]
+        seen = set(ids)
+        for part in dbm.chunks(result.get("kev_new") or []):
+            ids += [r[0] for r in c.execute(f"SELECT id FROM findings WHERE cve_id IN ({','.join('?'*len(part))}) "
+                                            "AND status NOT IN ('resolved','not_affected')", part) if r[0] not in seen]
+            seen = set(ids)
+        adv_ids = [r[0] for r in c.execute("SELECT id FROM advisories WHERE notified=0 AND dismissed=0 AND asset_ids != '[]'")]
     if not ids and not adv_ids and cfg.send_when != "always":
         return False
     partly = None
@@ -165,11 +180,15 @@ def after_scan(cfg: Config, database: dbm.Database, result: dict) -> bool:
         partly = e
     with database.connect() as c:
         if adv_ids:
-            c.execute(f"UPDATE advisories SET notified=1 WHERE id IN ({','.join('?'*len(adv_ids))})", adv_ids)
-        # Only what this email listed. A finding below min_severity (or not scored yet) stays pending, so
-        # it is emailed once NVD scores it high enough.
+            for part in dbm.chunks(adv_ids):
+                c.execute(f"UPDATE advisories SET notified=1 WHERE id IN ({','.join('?'*len(part))})", part)
+        # Only what this email listed. A finding scored below min_severity stays pending, so it is
+        # emailed if NVD later scores it higher.
         if ids:
-            c.execute(f"UPDATE findings SET notified=1 WHERE id IN ({','.join('?'*len(ids))})", ids)
+            for part in dbm.chunks(ids):
+                c.execute(f"UPDATE findings SET notified=CASE WHEN id IN (SELECT f.id FROM findings f JOIN cves "
+                          f"ON cves.id=f.cve_id WHERE cves.cvss_score IS NULL) THEN {UNSCORED_SENT} ELSE 1 END "
+                          f"WHERE id IN ({','.join('?'*len(part))})", part)
     if partly:
         raise partly
     return True

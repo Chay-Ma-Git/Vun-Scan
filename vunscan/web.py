@@ -43,25 +43,25 @@ class LoginThrottle:
 
     def __init__(self, now=time.monotonic):
         self.now = now
-        self.fails: dict[str, list[float]] = {}
+        self.fails: dict[str, list[tuple[float, str]]] = {}   # key -> [(when, account name tried)]
         self.lock = threading.Lock()
 
-    def _recent(self, key: str) -> list[float]:
+    def _recent(self, key: str) -> list[tuple[float, str]]:
         cutoff = self.now() - LOGIN_WINDOW
-        kept = [t for t in self.fails.get(key, []) if t > cutoff]
+        kept = [f for f in self.fails.get(key, []) if f[0] > cutoff]
         if kept:
             self.fails[key] = kept
         else:
             self.fails.pop(key, None)
         return kept
 
-    def attempt(self, client: str) -> int:
+    def attempt(self, client: str, name: str = "") -> int:
         """Check and count one try in a single step, so parallel requests cannot all slip past the limit.
         Returns seconds to wait (0 = go ahead; the try is already counted as a failure until it succeeds)."""
         with self.lock:
             wait = self.wait(client)
             if not wait:
-                self.failed(client)
+                self.failed(client, name)
             return wait
 
     def wait(self, client: str) -> int:
@@ -70,18 +70,24 @@ class LoginThrottle:
         the whole team out just by failing on purpose."""
         mine, everyone = self._recent(client), self._recent("*")
         if len(mine) >= LOGIN_MAX_PER_CLIENT:
-            return int(mine[0] + LOGIN_WINDOW - self.now()) + 1
+            return int(mine[0][0] + LOGIN_WINDOW - self.now()) + 1
         if mine and len(everyone) >= LOGIN_MAX_TOTAL:
-            return int(everyone[0] + LOGIN_WINDOW - self.now()) + 1
+            return int(everyone[0][0] + LOGIN_WINDOW - self.now()) + 1
         return 0
 
-    def failed(self, client: str) -> None:
+    def failed(self, client: str, name: str = "") -> None:
         for key in (client, "*"):
-            self.fails[key] = [*self._recent(key), self.now()]
+            self.fails[key] = [*self._recent(key), (self.now(), name.lower())]
 
-    def succeeded(self, client: str) -> None:
+    def succeeded(self, client: str, name: str = "") -> None:
+        """Forgets this client's wrong passwords for the account it just signed in to, and only those:
+        signing in to your own account must not wipe the guesses you made at someone else's."""
         with self.lock:
-            self.fails.pop(client, None)
+            kept = [f for f in self.fails.get(client, []) if f[1] != name.lower()]
+            if kept:
+                self.fails[client] = kept
+            else:
+                self.fails.pop(client, None)
             if self.fails.get("*"):
                 self.fails["*"].pop()   # the try counted in attempt() was not a wrong password
 
@@ -232,7 +238,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 return PlainTextResponse("Cross-site request refused", status_code=403)
         if path.startswith("/static") or path in ("/healthz", "/login"):
             return await call_next(request)
-        who = current_user(request)
+        who = await run_in_threadpool(current_user, request)   # a database read
         if not who:
             if path.startswith("/api/"):
                 return JSONResponse({"error": "not signed in"}, status_code=401)
@@ -250,8 +256,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 return JSONResponse({"error": msg}, status_code=403)
             return PlainTextResponse(msg, status_code=403)
         resp = await call_next(request)
-        if fresh and request.url.path != "/logout" and COOKIE not in resp.headers.get("set-cookie", ""):
-            put_cookie(resp, fresh)   # not over a cookie the page itself set (password change, Sign Out)
+        # Not over a cookie the page itself set (password change, Sign Out), and only if the cookie is still
+        # good now: a slow request that started before a password change or Sign Out must not bring it back.
+        if fresh and request.url.path != "/logout" and COOKIE not in resp.headers.get("set-cookie", "") \
+                and await run_in_threadpool(current_user, request):
+            put_cookie(resp, fresh)
         return resp
 
     @app.middleware("http")
@@ -308,7 +317,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if cfg.open_access:   # demo / lab: no accounts, a typed name only
             return set_session(resp, "~" + name, "")
         client = request.client.host if request.client else "?"
-        wait = throttle.attempt(client)
+        wait = throttle.attempt(client, name)
         if wait:
             return RedirectResponse("/login?" + urlencode({"error": "wait", "minutes": max(1, round(wait / 60)), **back}),
                                     status_code=303)
@@ -316,7 +325,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             u = accounts.authenticate(c, name, password)
         if not u:
             return RedirectResponse("/login?" + urlencode({"error": "wrong", **back}), status_code=303)
-        throttle.succeeded(client)
+        throttle.succeeded(client, name)
         return set_session(resp, str(u["id"]), u["pw_hash"], u["logout_at"] or 0)
 
     @app.get("/api/whoami")
@@ -372,7 +381,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 return fail(str(e))
             u = accounts.find(c, request.state.user)
         # keep this browser signed in (the old cookie stopped working with the old password)
-        return set_session(RedirectResponse("/account?done=1", status_code=303), str(u["id"]), u["pw_hash"])
+        return set_session(RedirectResponse("/account?done=1", status_code=303), str(u["id"]), u["pw_hash"],
+                           u["logout_at"] or 0)
 
     # ---------- people (admins only: see required_role) ----------
     def people_page(request: Request, **ctx):
@@ -408,7 +418,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     resp = people_page(request, issued={"name": u["name"], "password": pw})
                     if u["name"].lower() == request.state.user.lower():   # their own: keep this browser signed in
                         me = accounts.find(c, u["name"])
-                        set_session(resp, str(me["id"]), me["pw_hash"])
+                        set_session(resp, str(me["id"]), me["pw_hash"], me["logout_at"] or 0)
                     return resp
                 if action == "role":
                     accounts.set_role(c, u["name"], role)
@@ -553,6 +563,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.post("/api/findings/status")
     async def set_status(request: Request):
         body = await _json(request)
+        return await run_in_threadpool(_set_status, request, body)   # SQLite waits for the scan's writes: not on the event loop
+
+    def _set_status(request, body):
         if not isinstance(body.get("ids", []), list):
             return JSONResponse({"error": "Bad request"}, status_code=400)
         try:
@@ -681,11 +694,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return q
 
     def _clean_asset(form) -> dict:
+        form = {k: v for k, v in form.items() if isinstance(v, str)}  # an uploaded file in a text field is ignored
         idents = []
         for line in (form.get("identifiers") or "").splitlines():
             if line.strip():
                 idents.append(str(cpe.Identity.parse(line)))
-        kws = [k.strip() for k in (form.get("keywords") or "").replace("\n", ",").split(",") if k.strip()]
+        kws = [k.strip() for k in re.split(r"[,;\n]", form.get("keywords") or "") if k.strip()]
         data = {k: (form.get(k) or "").strip() for k in
                 ("name", "category", "vendor", "model", "version", "version_update", "build", "location", "owner",
                  "warranty_end", "eol_date", "notes", "preset")}
@@ -703,6 +717,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.post("/assets")
     async def asset_create(request: Request):
         form = dict(await request.form())
+        return await run_in_threadpool(_asset_create, request, form)   # SQLite waits for the scan's writes: not on the event loop
+
+    def _asset_create(request, form):
         try:
             data = _clean_asset(form)
         except ValueError as e:
@@ -716,6 +733,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.post("/assets/{aid:int}")
     async def asset_update(request: Request, aid: int):
         form = dict(await request.form())
+        return await run_in_threadpool(_asset_update, request, form, aid)   # SQLite waits for the scan's writes: not on the event loop
+
+    def _asset_update(request, form, aid):
         try:
             data = _clean_asset(form)
         except ValueError as e:
@@ -796,6 +816,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.post("/api/assets/quick")
     async def api_asset_quick(request: Request):
         b = await _json(request)
+        return await run_in_threadpool(_api_asset_quick, request, b)   # SQLite waits for the scan's writes: not on the event loop
+
+    def _api_asset_quick(request, b):
         prod = catalog.find(database, _text(b, "product"))
         if not prod:
             return JSONResponse({"error": "Pick a product type first"}, status_code=400)
@@ -826,6 +849,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.post("/api/products")
     async def api_product_create(request: Request):
         b = await _json(request)
+        return await run_in_threadpool(_api_product_create, request, b)   # SQLite waits for the scan's writes: not on the event loop
+
+    def _api_product_create(request, b):
         label = _text(b, "label")
         if not label:
             return JSONResponse({"error": "Give the product a name"}, status_code=400)
@@ -837,7 +863,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if not idents and not kws:
             return JSONResponse({"error": "Add at least one identifier or keyword"}, status_code=400)
         # "Matches model text": plain words separated by |, never a user regex (ReDoS).
-        match = "|".join(re.escape(m.strip().lower()) for m in _text(b, "match").split("|") if m.strip())[:300]
+        # Whole escaped words only: cutting the escaped text could leave a lone backslash (an invalid pattern).
+        parts = []
+        for m in _text(b, "match").split("|"):
+            m = re.escape(m.strip().lower())
+            if m and len("|".join(parts + [m])) <= 300:
+                parts.append(m)
+        match = "|".join(parts)
         key = catalog.slug(label)
         with database.connect() as c:
             if c.execute("SELECT 1 FROM products WHERE key=?", (key,)).fetchone() or catalog.find(database, key):
@@ -857,13 +889,16 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.post("/api/feeds")
     async def api_feed_create(request: Request):
-        from .sources import advisories as adv
         b = await _json(request)
+        return await run_in_threadpool(_api_feed_create, request, b)   # SQLite waits for the scan's writes: not on the event loop
+
+    def _api_feed_create(request, b):
+        from .sources import advisories as adv
         url = _text(b, "url")[:1000]
         if not url.startswith("https://"):
             return JSONResponse({"error": "Feed URL must start with https://"}, status_code=400)
         try:
-            items = adv.parse(await run_in_threadpool(Feeds(cfg).fetch_url, url))   # slow sites must not freeze the UI
+            items = adv.parse(Feeds(cfg).fetch_url(url))   # already off the event loop (a worker thread)
         except UnsafeURL as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         except httpx.HTTPStatusError as e:
@@ -1007,7 +1042,8 @@ def _advisory_rows(c, limit=6, include_dismissed=False):
 def _form_back(form: dict, aid) -> dict:
     """Re-display a rejected form with what the user typed."""
     ids = [l.strip() for l in (form.get("identifiers") or "").splitlines() if l.strip()]
-    kws = [k.strip() for k in (form.get("keywords") or "").split(",") if k.strip()]
+    form = {k: v for k, v in form.items() if isinstance(v, str)}
+    kws = [k.strip() for k in re.split(r"[,;\n]", form.get("keywords") or "") if k.strip()]
     return {**form, "id": aid, "identifiers": json.dumps(ids), "keywords": json.dumps(kws),
             "active": form.get("active") == "1"}
 

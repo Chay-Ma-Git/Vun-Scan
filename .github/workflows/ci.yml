@@ -109,7 +109,11 @@ jobs:
           Pop-Location
           if ($o -match "SHADOWED") { throw "vunscan.cmd ran code from the current folder" }
           # NETWORK SERVICE may write only data\ and logs\
-          (Get-Acl C:\VunScan).Access | Format-Table IdentityReference, FileSystemRights -AutoSize | Out-String | Write-Host
+          $acl = Get-Acl C:\VunScan
+          $acl.Access | Format-Table IdentityReference, FileSystemRights, IsInherited -AutoSize | Out-String | Write-Host
+          if (-not $acl.AreAccessRulesProtected) { throw "the install folder inherits access from its parent" }
+          $who = @($acl.Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique)
+          if (($who -join ",") -ne "S-1-5-18,S-1-5-20,S-1-5-32-544") { throw "unexpected entries on the install folder: $who" }
       - name: Upgrade in place on another port
         shell: powershell
         run: |
@@ -143,6 +147,19 @@ jobs:
           $failed = $false
           try { & .\scripts\install-windows.ps1 -InstallDir C:\VunScan -AllowFrom "10.20.0.0/16,not-an-address" } catch { $failed = "$_" -match "AllowFrom" }
           if (-not $failed) { throw "a bad -AllowFrom was accepted" }
+          foreach ($bad in "10.20", "10.20.0.0/33", "10.20.0.1/24-10.20.0.9") {   # parse as addresses, but are not what was meant
+            $failed = $false
+            try { & .\scripts\install-windows.ps1 -InstallDir C:\VunScan -AllowFrom $bad } catch { $failed = "$_" -match "AllowFrom" }
+            if (-not $failed) { throw "-AllowFrom $bad was accepted" }
+          }
+          $failed = $false
+          try { & .\scripts\install-windows.ps1 -InstallDir C:\VunScan -FirewallProfile Domian } catch { $failed = "$_" -match "FirewallProfile" }
+          if (-not $failed) { throw "a misspelt -FirewallProfile was accepted" }
+          # a second copy in another folder would take over the same task names
+          $failed = $false
+          try { & .\scripts\install-windows.ps1 -InstallDir C:\VunScan2 } catch { $failed = "$_" -match "already installed in C:\\VunScan" }
+          if (-not $failed) { throw "an install into a second folder was not refused" }
+          if (Test-Path C:\VunScan2) { throw "the refused install created C:\VunScan2" }
           if ((Get-ScheduledTask -TaskPath "\VunScan\" -TaskName "VunScan Web").State -ne "Running") { throw "the web task was stopped" }
           # a file that someone other than an administrator put in the install folder
           Set-Content C:\VunScan\vunscan\planted.py "print('planted')"
@@ -168,6 +185,30 @@ jobs:
             try { $code = (Invoke-WebRequest -UseBasicParsing http://localhost:8081/healthz).StatusCode } catch { if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode } }
           }
           if ($code -notin 200, 503) { throw "the web UI did not come back on 8081 after the failed upgrade" }
+      - name: A failed upgrade puts the previous version back
+        shell: powershell
+        run: |
+          # A program running from the old environment (someone's vunscan.cmd, say) stops the upgrade after the
+          # new code is in place. The previous code and environment must come back, and the tasks on.
+          Set-Content C:\VunScan\vunscan\_old_marker.py "# the installed version"
+          $p = Start-Process -PassThru -WindowStyle Hidden C:\VunScan\.venv\Scripts\python.exe -ArgumentList "-c", "import time; time.sleep(900)"
+          Start-Sleep 2
+          $failed = $false
+          try { & .\scripts\install-windows.ps1 -InstallDir C:\VunScan } catch { $failed = $true; Write-Host "stopped as expected: $_" }
+          Stop-Process -Id $p.Id -Force; Start-Sleep 2
+          if (-not $failed) { throw "the upgrade did not stop although the old environment was in use" }
+          if (-not (Test-Path C:\VunScan\vunscan\_old_marker.py)) { throw "the previous code was not put back" }
+          if (-not (Test-Path C:\VunScan\.venv\Scripts\python.exe)) { throw "no working environment left" }
+          if (Test-Path C:\VunScan\.venv-old) { throw ".venv-old left behind" }
+          foreach ($t in "VunScan Web", "VunScan Scan") {
+            if ((Get-ScheduledTask -TaskPath "\VunScan\" -TaskName $t).State -eq "Disabled") { throw "$t was left switched off" }
+          }
+          & C:\VunScan\vunscan.cmd user list
+          if ($LASTEXITCODE -ne 0) { throw "the restored version does not run" }
+          Remove-Item C:\VunScan\vunscan\_old_marker.py
+          # ...and the next upgrade goes through
+          & .\scripts\install-windows.ps1 -InstallDir C:\VunScan
+          if (Test-Path C:\VunScan\.venv-old) { throw ".venv-old left after a good upgrade" }
       - name: Uninstall
         shell: powershell
         run: |

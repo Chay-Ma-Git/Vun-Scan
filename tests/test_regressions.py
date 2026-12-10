@@ -162,6 +162,9 @@ def test_epss_failure_after_matching_is_a_warning(env, monkeypatch):
 def test_kev_alert_survives_a_scan_that_fails_later(env, monkeypatch):
     cfg, database = env
     _add(database, "esxi", ["o:vmware:esxi"], "8.0")
+    first = Scanner(cfg, database)          # the CVE is known before CISA lists it
+    monkeypatch.setattr(first.feeds, "kev", lambda: {})
+    assert first.run(notify=False)["status"] == "ok"
     s = Scanner(cfg, database)
     monkeypatch.setattr(s, "_advisories", lambda assets: (_ for _ in ()).throw(RuntimeError("feed down")))
     assert s.run(notify=False)["status"] == "failed"

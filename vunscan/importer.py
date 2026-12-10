@@ -22,13 +22,14 @@ import zipfile
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
-from . import catalog, cpe, db as dbm, presets
+from . import catalog, cpe, db as dbm, presets, selfcheck
 from .statuses import CATEGORIES, known_category
 
 MAX_BYTES = 5 * 1024 * 1024            # an inventory is kilobytes; 5 MB leaves room for big workbooks
 MAX_UNZIPPED = 60 * 1024 * 1024        # guard against zip bombs before openpyxl unzips anything
 MAX_ROWS = 20000
 
+MAX_COLS = 64   # an inventory sheet has about 17; anything past this is ignored
 COLUMNS = ["id", "name", "category", "vendor", "model", "quantity", "version", "version_update", "build",
            "location", "owner", "warranty_end", "eol_date", "identifiers", "keywords", "notes"]
 TEXT_COLUMNS = {"version", "version_update", "build", "model"}   # kept as typed: never numbers or dates
@@ -148,7 +149,9 @@ def _read_xlsx(data: bytes):
         notes = []
         # the first sheet whose header row (within the first 10 rows) names a vendor or model column
         for ws in wb.worksheets:
-            rows = ws.iter_rows(values_only=True)
+            # the size a file declares can be wrong (or 16384 columns wide): measure it, and read at most MAX_COLS
+            ws.reset_dimensions()
+            rows = ws.iter_rows(values_only=True, max_col=MAX_COLS)
             head, skipped = None, 0
             for n, cells in enumerate(rows, start=1):
                 if n > 10:
@@ -364,8 +367,10 @@ def plan(database: dbm.Database, filename: str, data: bytes) -> Plan:
             if match:
                 v["category"] = match
             else:
-                r.notes.append(f"category \"{v['category']}\" is not one of VunScan's; the product's category is used")
+                r.notes.append(f"category \"{v['category']}\" is not one of VunScan's; a new group takes the "
+                               "product's category, an existing one keeps its own")
                 v["category"] = ""
+                v["_given"].discard("category")
 
         # what it is: the product preset fills in identifiers / keywords that were left blank
         preset = catalog.guess(database, v["vendor"], v["model"], products)
@@ -407,6 +412,7 @@ def plan(database: dbm.Database, filename: str, data: bytes) -> Plan:
             if key in first_of:                                   # same group twice in the file: add up quantities
                 first = first_of[key]
                 first.values["quantity"] += v["quantity"]
+                first.values["_given"].add("quantity")    # the sum replaces the current quantity
                 r.action, r.target = "merge", first.line
             elif key in by_key:
                 r.action, r.target = "update", by_key[key]
@@ -424,6 +430,12 @@ def _group_key(a: dict) -> tuple:
     name = a.get("name") or f"{a.get('vendor', '')} {a.get('model', '')}".strip()
     return tuple(str(x or "").strip().lower() for x in (name, a.get("vendor"), a.get("model"), a.get("version"),
                                                        a.get("version_update"), a.get("location")))
+
+
+def _cell(x):
+    """Control characters (pasted from a terminal, say) make openpyxl refuse the whole export."""
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+    return ILLEGAL_CHARACTERS_RE.sub("", x) if isinstance(x, str) else x
 
 
 def apply(database: dbm.Database, p: Plan) -> tuple[int, int]:
@@ -448,6 +460,10 @@ def apply(database: dbm.Database, p: Plan) -> tuple[int, int]:
                 for k in list(fields):
                     if ("model" if k == "preset" else k) not in v["_given"]:
                         fields[k] = old[k]
+                # a model VunScan has no product for does not clear the product picked before; this server's own
+                # entry always stays itself
+                if not fields["preset"] or old["preset"] == selfcheck.PRESET_KEY:
+                    fields["preset"] = old["preset"]
                 c.execute(f"UPDATE assets SET {', '.join(k + '=?' for k in fields)}, updated_at=? WHERE id=?",
                           (*fields.values(), now, target))
                 updated += 1
@@ -482,8 +498,8 @@ def workbook(rows: list[dict], examples: bool) -> bytes:
                                               "notes": 40, "category": 16, "id": 7}.get(col, 14)
     ws.freeze_panes = "A2"
     for r in rows:
-        ws.append([r.get(k) if k not in ("identifiers", "keywords") else "; ".join(dbm.loads(r.get(k) or "[]"))
-                   for k in COLUMNS])
+        ws.append([_cell(r.get(k)) if k not in ("identifiers", "keywords")
+                   else _cell("; ".join(dbm.loads(r.get(k) or "[]"))) for k in COLUMNS])
     last = max(ws.max_row, 500)
     for i, col in enumerate(COLUMNS, start=1):
         letter = get_column_letter(i)
