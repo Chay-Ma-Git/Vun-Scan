@@ -272,7 +272,7 @@ Deleting the `-wal` and `-shm` files matters: they belong to the database being 
 
 | What you see | What to do |
 |---|---|
-| The installer says an earlier upgrade stopped | Rare: an upgrade failed and a file in use kept it from putting the previous version back. `C:\VunScan\UPGRADE-STOPPED.txt` lists the steps to do by hand; then run the installer again. |
+| The installer says an earlier upgrade did not finish | Rare: an upgrade was cut off (a power cut, the window closed) or a file in use kept it from putting the previous version back. `C:\VunScan\UPGRADE-STOPPED.txt` lists the steps to do by hand; then run the installer again. |
 | The installer stops | Its last red line says why and what to do. Most common: Python installed for one user only; the port is used by another program (`-Port 8443`); pip cannot reach the internet (set `HTTPS_PROXY`, or use `-WheelDir`). Nothing is half-installed: run it again once fixed. |
 | The page doesn't load | Task Scheduler › VunScan › **VunScan Web**: is it *Running*? Read `C:\VunScan\logs\web.log`. From the server itself, try `http://localhost:8080/healthz`. Works there but not from your PC? The firewall: the rule is for the Domain profile only, and for the `-AllowFrom` addresses if given. |
 | A red "The last scan failed" message | Click **See what went wrong**: the scan log names the source that could not be reached. Usually proxy or firewall; run `C:\VunScan\vunscan check`. |

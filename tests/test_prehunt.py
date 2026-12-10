@@ -683,7 +683,8 @@ def match(e, extra):
 def hit(cid):
     return {cid: ("confirmed", [CISCO_MARK + "x: nx-os 9.4(2) is affected"], "9.4(3)")}
 
-def test_cisco_identifier_removed_forgets_decision(e):
+def test_cisco_only_finding_comes_back_for_review_after_its_identifier_returns(e):
+    # Conservative by design: only an NVD software identifier is certain enough to bring a decision back.
     aid = e.add("sw", ["o:cisco:nx-os", "h:cisco:mds_9132t"], "9.4(2)")
     with e.db.connect() as c:
         store_cisco_cve(c, "CVE-2099-7001", ADV)
@@ -695,8 +696,8 @@ def test_cisco_identifier_removed_forgets_decision(e):
     note = e.q("SELECT note FROM history WHERE action='Resolved automatically'")[0]["note"]
     e.x("UPDATE assets SET identifiers=? WHERE id=?", json.dumps(["o:cisco:nx-os", "h:cisco:mds_9132t"]), aid)
     match(e, {aid: hit("CVE-2099-7001")})
-    assert f["resolved_from"] == "risk_accepted", (f, note)
-    assert e.q("SELECT status, accepted_until FROM findings") == [{"status": "risk_accepted", "accepted_until": "2099-01-01"}]
+    assert f["resolved_from"] is None, (f, note)
+    assert e.q("SELECT status FROM findings") == [{"status": "new"}]
 
 def test_cisco_version_change_restores_decision(e):
     # NVD knows the CVE but links it to a product key this asset does not name (another asset does)
@@ -769,7 +770,7 @@ def test_cisco_data_change_plus_unrelated_key_removal_keeps_decision(e):
     f = e.q("SELECT resolved_from FROM findings")[0]
     assert f["resolved_from"] is None, (f, notes(e))
 
-def test_removal_seen_in_scan_where_finding_was_held_loses_decision(e):
+def test_held_cisco_finding_closing_later_does_not_keep_a_decision(e):
     # Cisco errored in the scan that saw the removal: its earlier findings are kept (as _cisco does)
     aid = e.add("sw", ["o:cisco:nx-os", "o:cisco:nx-os_extra", "h:cisco:mds_9132t"], "9.4(2)")
     with e.db.connect() as c:
@@ -777,9 +778,9 @@ def test_removal_seen_in_scan_where_finding_was_held_loses_decision(e):
     match(e, {aid: hit("CVE-2099-7001")}); accept(e)
     e.x("UPDATE assets SET identifiers=? WHERE id=?", json.dumps(["o:cisco:nx-os_extra", "h:cisco:mds_9132t"]), aid)
     match(e, {aid: hit("CVE-2099-7001")})                     # held over from before (Cisco error)
-    match(e, {aid: {}})                                       # now it goes, but watched already moved on
+    match(e, {aid: {}})                                       # now it goes
     f = e.q("SELECT resolved_from FROM findings")[0]
-    assert f["resolved_from"] == "risk_accepted", (f, notes(e))
+    assert f["resolved_from"] is None, (f, notes(e))
 
 def test_identifier_removed_and_version_changed_note(e):
     aid = e.add("srv", ["o:dell:idrac9_firmware", "o:dell:emc_idrac9_firmware"], "6.10")
@@ -788,3 +789,43 @@ def test_identifier_removed_and_version_changed_note(e):
     e.x("UPDATE assets SET identifiers=?, version='6.20' WHERE id=?", json.dumps(["o:dell:emc_idrac9_firmware"]), aid)
     e.scan()
     assert "NVD" not in notes(e)[0], notes(e)
+
+
+# ---------- fifth look: Cisco ASA, several Cisco OSes, long hardware names ----------
+def chit(cid, os="asa 9.16.1"):
+    return {cid: ("confirmed", [CISCO_MARK + f"x: {os} is affected"], "9.16.4")}
+
+def test_asa_cisco_data_change_is_not_a_removal(e):
+    # NVD's ASA/FTD/FMC CPEs are part "a", not "o": Cisco line never counts as present
+    aid = e.add("fw", ["a:cisco:adaptive_security_appliance_software"], "9.16.1")
+    with e.db.connect() as c:
+        store_cisco_cve(c, "CVE-2099-7101", ADV)
+    match(e, {aid: chit("CVE-2099-7101")}); accept(e)
+    match(e, {aid: {}})          # Cisco revised: not affected (nothing removed from the group)
+    f = e.q("SELECT resolved_from FROM findings")[0]
+    assert f["resolved_from"] is None, (f, notes(e))
+
+def test_cisco_os_removed_while_other_cisco_os_stays_is_reviewed_again(e):
+    aid = e.add("sw", ["o:cisco:ios_xe", "o:cisco:ios"], "17.3.1")
+    with e.db.connect() as c:
+        store_cisco_cve(c, "CVE-2099-7102", ADV)
+    match(e, {aid: chit("CVE-2099-7102", "iosxe 17.3.1")}); accept(e)
+    e.x("UPDATE assets SET identifiers=? WHERE id=?", json.dumps(["o:cisco:ios"]), aid)
+    match(e, {aid: {}})          # ios_xe query gone: a Cisco-only finding is not judged a removal (conservative)
+    f = e.q("SELECT resolved_from FROM findings")[0]
+    assert f["resolved_from"] is None, (f, notes(e))
+
+HW = "cpe:2.3:h:cisco:mds_9132t_32-gbps_multilayer_fabric_switch:-:*:*:*:*:*:*:*"
+
+def test_hardware_long_name_nvd_change_is_not_a_removal(e):
+    e.add("mds", ["o:cisco:nx-os", "h:cisco:mds_9132t"], "9.4(2)")
+    e.set_cves([cve("CVE-2099-7103", one(HW))])
+    e.scan()
+    assert e.q("SELECT matched FROM findings")[0]["matched"] == HW
+    accept(e)
+    e.set_cves([cve("CVE-2099-7103", one("cpe:2.3:o:cisco:ios_xe:*:*:*:*:*:*:*:*", versionEndExcluding="17.9"),
+                    lm="2099-03-01T00:00:00.000")])
+    e.x("UPDATE cves SET fetched_at=?", (datetime.now(timezone.utc) - timedelta(days=8)).isoformat())
+    e.scan()
+    f = e.q("SELECT status, resolved_from FROM findings")[0]
+    assert f["resolved_from"] is None, (f, notes(e))

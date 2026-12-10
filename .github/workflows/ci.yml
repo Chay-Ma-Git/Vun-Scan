@@ -206,7 +206,7 @@ jobs:
             if ($err -notmatch $case.says) { throw "broken $($case.file): the upgrade did not stop where expected" }
             if (-not (Test-Path C:\VunScan\vunscan\_old_marker.py)) { throw "broken $($case.file): the previous code was not put back" }
             if ((Get-Content C:\VunScan\vunscan\$($case.file) -Raw) -match "broken build") { throw "broken $($case.file): the broken file is still installed" }
-            foreach ($left in ".venv-old", ".venv-new") { if (Test-Path "C:\VunScan\$left") { throw "broken $($case.file): $left left behind" } }
+            foreach ($left in ".venv-old", ".venv-new", "UPGRADE-STOPPED.txt", "config.toml.before-upgrade") { if (Test-Path "C:\VunScan\$left") { throw "broken $($case.file): $left left behind" } }
             if ((Get-Content C:\VunScan\config.toml -Raw) -ne $cfgBefore) { throw "broken $($case.file): config.toml was not put back" }
             foreach ($t in "VunScan Web", "VunScan Scan") {
               if ((Get-ScheduledTask -TaskPath "\VunScan\" -TaskName $t).State -eq "Disabled") { throw "broken $($case.file): $t was left switched off" }
@@ -221,9 +221,17 @@ jobs:
             if ($code -notin 200, 503) { throw "broken $($case.file): the previous web UI is not answering on 8081" }
             Remove-Item C:\VunScan\vunscan\_old_marker.py
           }
+          # an upgrade that was cut off (power cut) leaves its note: the next run refuses and changes nothing
+          Set-Content C:\VunScan\UPGRADE-STOPPED.txt "test"
+          $err = ""
+          try { & .\scripts\install-windows.ps1 -InstallDir C:\VunScan } catch { $err = "$_" }
+          if ($err -notmatch "did not finish") { throw "an install over a cut-off upgrade was not refused: $err" }
+          if ((Get-ScheduledTask -TaskPath "\VunScan\" -TaskName "VunScan Web").State -eq "Disabled") { throw "the refusal switched the web task off" }
+          Remove-Item C:\VunScan\UPGRADE-STOPPED.txt
           # ...and the next good upgrade goes through and cleans up
           & .\scripts\install-windows.ps1 -InstallDir C:\VunScan
           if (Test-Path C:\VunScan\.venv-old) { throw ".venv-old left after a good upgrade" }
+          foreach ($left in "UPGRADE-STOPPED.txt", "config.toml.before-upgrade") { if (Test-Path "C:\VunScan\$left") { throw "$left left after a good upgrade" } }
           if (Get-ChildItem -Force -Directory C:\VunScan -Filter ".venv-remove-*") { throw "old environment left after a good upgrade" }
       - name: Uninstall
         shell: powershell

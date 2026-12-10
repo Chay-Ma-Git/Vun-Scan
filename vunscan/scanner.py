@@ -619,22 +619,21 @@ KEV_RECENT_DAYS = 14
 
 
 def sources_removed(conn, f, watching: set[str]) -> bool:
-    """True when everything that produced finding f is off its asset group now (``watching``: the group's
-    product keys and kw: keys). Worked out from the finding's own record of why it matched, so a change
-    elsewhere on the group, or in NVD's or Cisco's data, never counts as a removal."""
-    present = []   # one entry per source: is it still on the group?
+    """True only when the finding was matched by NVD software identifiers alone and every one of them is off
+    its asset group now. Then the team's decision is kept for when the identifier is put back. Anything less
+    certain (a Cisco advisory, a hardware name, a keyword) counts as not removed: the finding then comes back
+    as new, to be looked at again, rather than an old risk acceptance silently applying to something else."""
+    products = []
     for line in (f["matched"] or "").split("\n"):
-        if line.startswith(CISCO_MARK):
-            present.append(any(k.startswith("o:cisco:") and k.split(":")[2] in cisco.OS_TYPES for k in watching))
-        elif line.startswith("cpe:2.3:"):
-            p = line.lower().split(":")
-            present.append(f"{p[2]}:{p[3]}:{p[4]}" in watching)
-    if f["confidence"] == cpe.KEYWORD:
-        linked = [r[0] for r in conn.execute("SELECT product_key FROM cve_products WHERE cve_id=? AND product_key "
-                                             "LIKE 'kw:%'", (f["cve_id"],))]
-        if linked:   # none left: NVD's text changed (the link was dropped), not the group
-            present.append(any(k in watching for k in linked))
-    return bool(present) and not any(present)
+        if not line:
+            continue
+        p = cpe.split_cpe(line) if line.startswith("cpe:2.3:") else None
+        if not p or p[2] not in ("o", "a"):
+            return False
+        products.append(f"{p[2]}:{p[3]}:{p[4]}".lower())
+    return bool(products) and f["confidence"] != cpe.KEYWORD and not any(k in watching for k in products)
+
+
 CISCO_MARK = "Cisco advisory "   # start of the "why it matched" line for openVuln matches
 
 

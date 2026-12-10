@@ -240,13 +240,27 @@ foreach ($d in $serviceDirs) {   # the only folders the service account may writ
 
 # 4. The new Python environment, built next to the running one: if pip fails, nothing has changed yet.
 $oldVenv = Join-Path $InstallDir ".venv"; $keptVenv = Join-Path $InstallDir ".venv-old"
-# An earlier upgrade whose rollback could not finish leaves this note: what is where is then not known for
-# sure, so nothing is moved or deleted automatically. The note says what to do by hand.
+# Written before an upgrade moves anything, removed once it has finished or been rolled back and checked.
+# Still there: an upgrade was cut off (power cut, window closed) or could not roll back, so what is where is
+# not known for sure. Nothing is then moved or deleted automatically; the note says what to do by hand.
 $stuckNote = Join-Path $InstallDir "UPGRADE-STOPPED.txt"
-if (Test-Path $stuckNote) {
-  throw "An earlier upgrade stopped and could not put the previous version back completely. Follow $stuckNote, delete it, then re-run."
+$cfgBefore = Join-Path $InstallDir "config.toml.before-upgrade"
+function Write-StopNote([string]$Why) {
+  Write-Utf8 $stuckNote ("A VunScan upgrade started $(Get-Date -Format s) $Why`r`n`r`n" +
+    "To put the previous version back by hand, in an elevated PowerShell:`r`n" +
+    "  1. Stop-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web'; Stop-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Scan'`r`n" +
+    "     (restart the server if a file stays in use)`r`n" +
+    "  2. For each of vunscan, scripts, docs that is in $prev : delete $InstallDir\<name>, then move $prev\<name> back into $InstallDir`r`n" +
+    "  3. If $keptVenv exists: delete $oldVenv, then rename $keptVenv to .venv`r`n" +
+    "  4. If $cfgBefore exists: copy it over $cfg, then delete it`r`n" +
+    "  5. Delete this file, then: Start-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web'`r`n" +
+    "Then run the installer again for the upgrade.`r`n")
 }
-# Leftovers of a finished run whose clean-up hit a file in use: never a working copy (that would have the note).
+$prev = Join-Path $InstallDir "previous"
+if (Test-Path $stuckNote) {
+  throw "An earlier upgrade did not finish, and the previous version may not be fully in place. Follow $stuckNote, then re-run."
+}
+# Leftovers of a finished run whose clean-up hit a file in use: with no note, never a working copy.
 if ((Test-Path (Join-Path $InstallDir ".venv-old")) -and -not (Test-Path $venvPy)) {   # e.g. a power cut mid-upgrade
   throw "$InstallDir\.venv-old may be the only working Python environment ($InstallDir\.venv is incomplete). Delete $InstallDir\.venv, rename .venv-old to .venv, then re-run."
 }
@@ -278,8 +292,7 @@ if ($upgrade -and (Test-Path (Join-Path $dataDir "vunscan.db"))) {
 # fails (port in use, a copy or a step failing, the new version not answering, or Ctrl+C), the finally
 # block puts the previous program, environment and config.toml back, turns the tasks on and starts the web
 # UI, so a failed upgrade never leaves VunScan switched off or half-replaced.
-$script:tasksOff = @(); $script:moved = @(); $script:venvMoved = $false; $script:cfgSaved = $null; $finished = $false
-$prev = Join-Path $InstallDir "previous"
+$script:tasksOff = @(); $script:moved = @(); $script:venvMoved = $false; $script:noted = $false; $finished = $false
 try {
   foreach ($t in "VunScan Web", "VunScan Scan") {
     $task = Get-ScheduledTask -TaskPath "\VunScan\" -TaskName $t -ErrorAction SilentlyContinue
@@ -294,6 +307,11 @@ try {
   if ($listener) {
     $proc = (Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue).ProcessName
     throw "Port $Port is already used by '$proc' (process $($listener.OwningProcess)). Re-run with another port, e.g. -Port 8443."
+  }
+  if ($upgrade) {   # from here on, things move: the note and the config copy first
+    if (Test-Path $cfg) { Copy-Item -Force $cfg $cfgBefore }
+    Write-StopNote "and was cut off before it finished (a power cut, or the window was closed)."
+    $script:noted = $true
   }
   $sameFolder = (Resolve-Path $src).Path.TrimEnd("\") -ieq (Resolve-Path $InstallDir).Path.TrimEnd("\")
   if (-not $sameFolder) {
@@ -327,7 +345,6 @@ try {
   Rename-Item $newVenv ".venv"
 
   # 6. Config: created once; afterwards only -Port / -ScanTimes change it. No password is ever stored in it.
-  if (Test-Path $cfg) { $script:cfgSaved = Read-Utf8 $cfg }   # put back if the upgrade stops
   if (-not (Test-Path $cfg)) {
     $text = (Read-Utf8 (Join-Path $InstallDir "config.example.toml")) `
       -replace 'CHANGE-ME-to-a-long-random-string', (New-RandomString 48) `
@@ -410,6 +427,7 @@ try {
     -Principal $principal -Settings $scanSettings `
     -Description "Vulnerability scan. Last Run Result 0x1 = scan failed (see web UI > Scans); 0x2 = another scan was running; 0x3 = email failed. Output: $logs\scan.log" -Force | Out-Null
   $finished = $true
+  if ($script:noted) { Remove-Item -Force $stuckNote, $cfgBefore -ErrorAction SilentlyContinue }
 } finally {
   if (-not $finished) {
     $undone = $script:moved.Count -gt 0 -or $script:venvMoved
@@ -434,9 +452,16 @@ try {
       if (Test-Path $oldVenv) { $stuck += $oldVenv } else { Rename-Item $keptVenv ".venv" -ErrorAction SilentlyContinue }
     }
     if (Test-Path $newVenv) { Remove-Item -Recurse -Force $newVenv -ErrorAction SilentlyContinue }
-    if ($null -ne $script:cfgSaved) {
-      try { Write-Utf8 $cfg $script:cfgSaved } catch { $stuck += $cfg }
+    if (Test-Path $cfgBefore) {
+      Copy-Item -Force $cfgBefore $cfg -ErrorAction SilentlyContinue
+      if ((Read-Utf8 $cfg) -ne (Read-Utf8 $cfgBefore)) { $stuck += $cfg }
     }
+    # Checked, not assumed: each step above can fail quietly.
+    foreach ($dir in $script:moved) {
+      if ((Test-Path (Join-Path $prev $dir)) -or -not (Test-Path (Join-Path $InstallDir $dir))) { $stuck += (Join-Path $InstallDir $dir) }
+    }
+    if ($script:venvMoved -and ((Test-Path $keptVenv) -or -not (Test-Path $venvPy))) { $stuck += $oldVenv }
+    $stuck = @($stuck | Select-Object -Unique)
     foreach ($t in $script:tasksOff) {
       Enable-ScheduledTask -TaskPath "\VunScan\" -TaskName $t -ErrorAction SilentlyContinue | Out-Null
     }
@@ -444,20 +469,14 @@ try {
       Start-ScheduledTask -TaskPath "\VunScan\" -TaskName "VunScan Web" -ErrorAction SilentlyContinue
     }
     if ($stuck) {
-      Write-Utf8 $stuckNote ("VunScan upgrade of $(Get-Date -Format s) stopped, and the previous version could not be put back fully:`r`n" +
-        "$($stuck -join ', ') could not be removed (a file in use?).`r`n`r`nTo put the previous version back by hand, in an elevated PowerShell:`r`n" +
-        "  1. Stop-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web'; Stop-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Scan'`r`n" +
-        "     (restart the server if a file stays in use)`r`n" +
-        "  2. For each of vunscan, scripts, docs that is in $prev : delete $InstallDir\<name> and move $prev\<name> back to $InstallDir`r`n" +
-        "  3. If $keptVenv exists: delete $oldVenv and rename $keptVenv to .venv`r`n" +
-        "  4. Delete this file, then Start-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web'`r`n" +
-        "Then run the installer again for the upgrade.`r`n")
-      Write-Host "The upgrade stopped, and $($stuck -join ', ') could not be removed (a file in use?), so the previous version could not be put back fully. What to do: $stuckNote" -ForegroundColor Red
+      Write-StopNote "and stopped; putting the previous version back did not finish: $($stuck -join ', ') (a file in use?)."
+      Write-Host "The upgrade stopped, and $($stuck -join ', ') could not be put back (a file in use?). What to do: $stuckNote" -ForegroundColor Red
     } elseif ($undone) {
       Write-Host "The upgrade stopped; the previous version and config.toml were put back and the tasks switched on again. The new version had already opened the database: if the previous one does not start, restore the backup this run made (README > Upgrade and roll back)." -ForegroundColor Yellow
     } elseif ($script:tasksOff) {
       Write-Host "The upgrade stopped; the scheduled tasks were switched back on." -ForegroundColor Yellow
     }
+    if (-not $stuck -and $script:noted) { Remove-Item -Force $stuckNote, $cfgBefore -ErrorAction SilentlyContinue }   # put back and checked
   }
 }
 if (Test-Path $keptVenv) {   # upgraded: no longer needed. Renamed first, so a delete that stops halfway is never
