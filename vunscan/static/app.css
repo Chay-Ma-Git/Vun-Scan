@@ -201,8 +201,12 @@ kbd{font:500 var(--fs-caption2) var(--mono);padding:1px var(--sp-1h);border-radi
 .is-dim{opacity:.5}
 .text-bad{color:var(--red-ink)}
 .grid{display:grid;gap:var(--sp-3)}
-.g2{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:repeat(3,minmax(0,1fr))}.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
-.span-2{grid-column:span 2}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.span-3{grid-column:1/-1}
+.fold>summary{display:flex;flex-direction:column;gap:var(--sp-1);list-style:none}
+.fold>summary::-webkit-details-marker{display:none}
+.fold>summary h2::before{content:'›';display:inline-block;margin-right:var(--sp-2);transition:transform var(--dur-fast)}
+.fold[open]>summary h2::before{transform:rotate(90deg)}
 
 /* =========================================================================================
    3. COMPONENTS
@@ -668,7 +672,7 @@ details summary{cursor:pointer;font-weight:500}
   :root{--control-h:44px;--control-h-sm:44px}
   input[type=checkbox],input[type=radio]{width:22px;height:22px}
   .nav a{padding:var(--sp-3) var(--sp-2h)}
-  .g3,.g4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .g3{grid-template-columns:repeat(2,minmax(0,1fr))}
   .ident-row{grid-template-columns:1fr 1fr}
   .status-picker{grid-template-columns:1fr}
   .facts{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -694,7 +698,7 @@ details summary{cursor:pointer;font-weight:500}
 /* people who ask the OS for less transparency or more contrast get solid surfaces */
 /* 400% zoom / 320 px: one column, the CPE search on its own row */
 @media (max-width:480px){
-  .g2,.g3,.g4{grid-template-columns:minmax(0,1fr)}
+  .g2,.g3{grid-template-columns:minmax(0,1fr)}
   .cpe-find{min-width:0;flex-basis:100%;max-width:none}
 }
 @media (prefers-reduced-transparency:reduce),(prefers-contrast:more){

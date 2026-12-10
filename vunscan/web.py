@@ -755,8 +755,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     def asset_form(request: Request, asset=None, error: str = ""):
         prods = catalog.all_products(database)
-        return render(request, "asset_form.html", a=asset, error=error, presets=prods,
-                      presets_map={p["key"]: p for p in prods})
+        for p in prods:
+            p["uses_update"] = any("#{u}" in i for i in p.get("identifiers") or [])
+        by_key = {p["key"]: p for p in prods}
+        preset_key = (asset["preset"] if "preset" in asset.keys() else "") if asset else ""   # a Row, or a form sent back
+        current = by_key.get(preset_key) if preset_key else None
+        return render(request, "asset_form.html", a=asset, error=error, presets=prods, presets_map=by_key, current=current,
+                      status_code=400 if error else 200)
 
     @app.get("/assets/new", response_class=HTMLResponse)
     def asset_new(request: Request):
@@ -833,7 +838,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         try:
             data = _clean_asset(form)
         except ValueError as e:
-            return asset_form(request, _form_back(form, aid), str(e))
+            with database.connect() as c:   # keep what the form doesn't carry (when the version was last confirmed)
+                stored = c.execute("SELECT * FROM assets WHERE id=?", (aid,)).fetchone()
+            return asset_form(request, {**(dict(stored) if stored else {}), **_form_back(form, aid)}, str(e))
         with database.connect() as c:
             cur = c.execute(f"UPDATE assets SET {', '.join(k + '=?' for k in data)}, updated_at=? WHERE id=?",
                             (*data.values(), dbm.now(), aid))

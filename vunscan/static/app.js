@@ -179,6 +179,7 @@
   }
 
   // ---------- asset form ----------
+  const formErr = $('#form-error'); if (formErr) formErr.focus();   // a rejected save: read out what to fix
   const af = $('#asset-form');
   const presetsEl = $('#presets-data');
   const PRESETS = presetsEl ? JSON.parse(presetsEl.textContent) : {};
@@ -220,6 +221,8 @@
     });
 
     const pf = $('#preset-filter');
+    // Enter in the filter box filters; it used to submit (and save) the whole form.
+    if (pf) pf.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
     if (pf) pf.addEventListener('input', () => {
       const t = pf.value.trim().toLowerCase();
       let any = false;
@@ -233,11 +236,18 @@
     });
     $$('[data-preset]').forEach(b => b.addEventListener('click', () => {
       const p = PRESETS[b.dataset.preset];
-      $$('[data-preset]').forEach(x => x.classList.toggle('on', x === b));
+      // On an existing group, a product change replaces what it is checked against: ask first.
+      const have = $$('.ident-row', box).filter(r => (r.children[1].value || '').trim()).length;
+      if (af.action.match(/\/assets\/\d+$/) && have && $('#preset').value !== p.key
+          && !confirm(`Change this group's product to “${p.label}”? What VunScan checks it against is replaced.`)) return;
+      $$('[data-preset]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
       $('#preset').value = p.key;
       af.category.value = p.category;
       if (!af.vendor.value) af.vendor.value = p.vendor;
-      $('#version-hint').textContent = p.version_hint;
+      $('#version-hint').textContent = p.version_hint || 'As the device or app shows it, e.g. 6.0.17';
+      const usesUpdate = (p.identifiers || []).some(i => i.includes('#{u}'));
+      $('#update-field').hidden = !usesUpdate && !af.version_update.value;
+      $('#update-label').textContent = p.update_label || 'Update / patch level';
       box.innerHTML = '';
       const model = af.model.value.toLowerCase();
       let hw = '';
@@ -255,10 +265,10 @@
       out.innerHTML = '<p class="muted small">Searching NVD…</p>';
       let j;
       try { j = await api(`/api/cpe-search?q=${encodeURIComponent(q)}`, null, 'GET'); }
-      catch (ex) { out.innerHTML = `<div class="banner err">${esc(ex.message)}</div>`; return; }
-      if (!j.results.length) { out.innerHTML = '<p class="muted small">No matches in the NVD dictionary.</p>'; return; }
+      catch (ex) { out.innerHTML = `<div class="banner warn">${esc(ex.message)}</div>`; return; }
+      if (!j.results.length) { out.innerHTML = '<p class="muted small">NVD has no product by that name. Try the vendor\'s own product name, with fewer words.</p>'; return; }
       out.innerHTML = '<div class="cpe-results">' + j.results.map(x =>
-        `<button type="button" data-k="${esc(x.key)}"><span class="mono">${esc(x.key)}</span><div class="small muted">${esc(x.title)}</div></button>`).join('') + '</div>';
+        `<button type="button" data-k="${esc(x.key)}"><span>${esc(x.name)}</span><div class="small muted">${esc(x.kind)} · <span class="mono">${esc(x.key)}</span></div></button>`).join('') + '</div>';
       $$('button', out).forEach(b => b.onclick = () => { addRow(b.dataset.k); out.innerHTML = ''; });
     };
     $('#cpe-q').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#cpe-go').click(); } });

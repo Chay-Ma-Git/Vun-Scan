@@ -174,3 +174,22 @@ def test_catalog_gives_names_not_codes_and_says_which_products_have_a_build(site
     assert prods["unifi-os"]["names"] == ["Ubiquiti UniFi OS"]
     assert prods["sdp"]["uses_update"] and prods["sdp"]["update_label"] == "Build"
     assert not prods["unifi-os"]["uses_update"]
+
+
+def test_edit_page_puts_the_version_first_and_folds_the_rest(site):
+    app, database = site
+    c = sign_in(app, "admin", "first-admin-pw")
+    aid = c.post("/api/assets/quick", json={"product": "unifi-os", "version": "6.0.17"}, headers=O).json()["id"]
+    page = c.get(f"/assets/{aid}/edit").text
+    assert page.index('id="version"') < page.index('id="presets"') < page.index('id="idents"')
+    assert 'class="form-section fold"' in page and "Ubiquiti UniFi OS" in page
+    assert 'id="update-field" hidden' in page          # UniFi OS versions have no second part
+
+
+def test_rejected_edit_keeps_when_the_version_was_confirmed(site):
+    app, database = site
+    c = sign_in(app, "admin", "first-admin-pw")
+    aid = c.post("/api/assets/quick", json={"product": "unifi-os", "version": "6.0.17"}, headers=O).json()["id"]
+    c.post(f"/assets/{aid}/checked", headers=O)
+    page = c.post(f"/assets/{aid}", data={"name": "x", "identifiers": "", "keywords": ""}, headers=O).text
+    assert "Last confirmed never" not in page and "Last confirmed" in page
