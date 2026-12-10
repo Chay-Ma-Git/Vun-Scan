@@ -58,8 +58,10 @@ def test_unknown_name_and_wrong_password_look_the_same(site):
     a = c.post("/login", data={"name": "nobody", "password": "x"}, headers=O, follow_redirects=False)
     b = c.post("/login", data={"name": "admin", "password": "x"}, headers=O, follow_redirects=False)
     assert "error=wrong" in a.headers["location"] and "error=wrong" in b.headers["location"]
-    assert "name=admin" in b.headers["location"]          # the name is kept, so only the password is retyped
-    assert "Wrong name or password" in c.get(b.headers["location"]).text
+    assert "name=" not in b.headers["location"]            # the name stays out of the address bar (history, logs)...
+    page = c.get(b.headers["location"]).text
+    assert 'value="admin"' in page                         # ...but is kept, so only the password is retyped
+    assert "Wrong username or password" in page
     # the page shows only its own fixed messages, never text from the address bar
     assert "Send+money" not in c.get("/login?error=Send+money+to+x").text and "Send money" not in c.get("/login?error=Send+money+to+x").text
 
@@ -85,8 +87,9 @@ def test_admin_manages_people(site):
     app, database = site
     ed = sign_in(app, "admin", "first-admin-pw")
     page = ed.post("/people", data={"name": "clientperson", "role": "viewer"}, headers=O).text
-    pw = re.search(r'class="mono secret">([^<]+)<', page).group(1)
+    pw = re.search(r'class="mono secret"[^>]*>([^<]+)<', page).group(1)
     assert "shown only this once" in page
+    assert pw not in ed.get("/people").text      # reloading shows it no more, and issues nothing new
     cp = sign_in(app, "clientperson", pw)
     assert ed.post("/people", data={"name": "ClientPerson", "role": "viewer"}, headers=O).text.count("already an account") == 1
     with database.connect() as c:

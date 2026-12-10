@@ -441,7 +441,9 @@ table.data td.log-cell{background:var(--bg-3);padding:var(--sp-3) var(--sp-4h)}
 td.cve,.cve{font:500 var(--fs-footnote) var(--mono);white-space:nowrap;color:var(--label)}
 .cell-title{font-weight:500;color:var(--label)}
 .cell-sub{font-size:var(--fs-caption);color:var(--label-3);max-width:300px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cell-sub.wide{max-width:none} .cell-sub.mid{max-width:420px} .cell-sub.narrow{max-width:200px}
+.cell-sub.wide{max-width:none} .cell-sub.wrap{max-width:none;white-space:normal;overflow:visible}
+.add-person{display:flex;flex-wrap:wrap;gap:var(--sp-3);align-items:flex-end;margin-bottom:var(--sp-3)}
+.add-person>.field{flex:1 1 220px;margin:0} .cell-sub.mid{max-width:420px} .cell-sub.narrow{max-width:200px}
 .col-name{min-width:170px} .col-main{min-width:240px}
 /* In tables, cut text takes the width its column gets instead of setting it (width 0, stretched to the cell):
    however long a value is, it can never push the table wider than its card. */
@@ -687,7 +689,6 @@ details summary{cursor:pointer;font-weight:500}
 @media (max-width:480px){
   .g2,.g3,.g4{grid-template-columns:minmax(0,1fr)}
   .cpe-find{min-width:0;flex-basis:100%;max-width:none}
-  .field>.spacer{display:none}   /* only lines a button up with fields beside it */
 }
 @media (prefers-reduced-transparency:reduce),(prefers-contrast:more){
   :root{--glass-strong:var(--sheet);--glass-side:var(--bg-2);--glass-border:var(--sep)}

@@ -80,6 +80,8 @@ def check_name(name: str) -> str:
 
 
 def check_password(password: str) -> str:
+    if not (password or "").strip():
+        raise AccountError("A password can't be only spaces")
     if len(password or "") < MIN_PASSWORD:
         raise AccountError(f"A password needs at least {MIN_PASSWORD} characters")
     if len(password) > 200:

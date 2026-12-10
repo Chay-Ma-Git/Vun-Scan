@@ -8,7 +8,7 @@
     <div class="brand-mark xl"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l8 3.5v5.5c0 4.4-3.3 8.1-8 9-4.7-.9-8-4.6-8-9V6.5L12 3z" class="shield"/><path d="M8.5 12l2.4 2.4L15.5 9.8" class="tick" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
     <h1>{{ cfg.app_name }}</h1>
     <p class="lede">{% if need_password %}Sign in with your own account. Your username is recorded on every change, so each risk decision has an owner.{% else %}Demo mode: type any username. It is recorded on every change.{% endif %}</p>
-    {% if error %}<div class="banner err" role="alert"><div>{{ error }}</div></div>{% endif %}
+    {% if error %}<div class="banner {{ 'ok' if info else 'err' }}" role="{{ 'status' if info else 'alert' }}"><div>{{ error }}</div></div>{% endif %}
     <div class="field"><label for="name">Username</label><input id="name" name="name" autocomplete="username" required {% if not name %}autofocus{% endif %} value="{{ name }}" placeholder="jdoe"></div>
     {% if need_password %}<div class="field"><label for="pw">Password</label><input id="pw" type="password" name="password" autocomplete="current-password" required {% if name %}autofocus{% endif %}></div>{% endif %}
     <input type="hidden" name="next" value="{{ next }}">

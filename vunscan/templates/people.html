@@ -3,20 +3,20 @@
 {% block content %}
 <div class="page-head"><div><div class="eyebrow"><b>$</b> vunscan user list</div><h1>People</h1><p>Everyone signs in with their own username and password, and that username goes on every change they make. <strong>Admins</strong> can change everything, including people and accepted risks. <strong>Operators</strong> run scans, keep the inventory and triage findings. <strong>Viewers</strong> can only look.</p></div></div>
 {% if error %}<div class="banner err" role="alert">{{ icon('alert') }}<div>{{ error }}</div></div>{% endif %}
-{% if issued %}<div class="banner ok" role="status">{{ icon('check') }}<div><strong>{{ 'Account created' if issued.new else 'Password reset' }} for {{ issued.name }}.</strong> Their password is <span class="mono secret">{{ issued.password }}</span>. Give it to them now: it is shown only this once. They can change it under their name at the bottom of the sidebar.</div></div>{% endif %}
+{% if done %}<div class="banner ok" role="status">{{ icon('check') }}<div>{{ done }}</div></div>{% endif %}
+{% if issued %}<div class="banner ok" role="status">{{ icon('check') }}<div><strong>{{ 'Account created' if issued.new else 'Password reset' }} for {{ issued.name }}.</strong> Their password is <span class="mono secret" id="issued-pw">{{ issued.password }}</span> <button class="btn sm" type="button" data-copy="#issued-pw">Copy</button>. Give it to them now: it is shown only this once. They can change it under their name at the bottom of the sidebar.</div></div>{% endif %}
 <section class="card">
   <div class="table-wrap"><table class="data">
-    <thead><tr><th>Username</th><th>Role</th><th>Last sign-in</th><th class="right">Actions</th></tr></thead>
+    <thead><tr><th>Username</th><th>Role</th><th class="right"><span class="sr-only">Actions</span></th></tr></thead>
     <tbody>
     {% for p in people %}
       <tr{% if not p.active %} class="dim"{% endif %}>
-        <td><div class="cell-title">{{ p.name }}{% if p.name|lower == user|lower %} <span class="faint">(you)</span>{% endif %}{% if not p.active %} <span class="badge">off</span>{% endif %}</div><div class="cell-sub">Added {{ p.created_at|d }}{% if p.pw_changed_at %} · password set {{ p.pw_changed_at|d }}{% endif %}</div></td>
-        <td><form method="post" action="/people/{{ p.id }}" class="inline"><input type="hidden" name="action" value="role"><select name="role" aria-label="Role for {{ p.name }}">{% for k, v in ROLES.items() %}<option value="{{ k }}" {% if p.role == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select><button class="btn sm">Change</button></form></td>
-        <td class="nowrap">{{ p.last_login|ago if p.last_login else 'never' }}</td>
+        <td><div class="cell-title">{{ p.name }}{% if p.name|lower == user|lower %} <span class="faint">(you)</span>{% endif %}{% if not p.active %} <span class="badge">off</span>{% endif %}</div><div class="cell-sub wrap">Last sign-in {{ p.last_login|ago if p.last_login else 'never' }} · added {{ p.created_at|d }}{% if p.pw_changed_at %} · password set {{ p.pw_changed_at|d }}{% endif %}</div></td>
+        {% set me = p.name|lower == user|lower %}<td><form method="post" action="/people/{{ p.id }}" class="inline"{% if me %} data-confirm="Change your own role? If you stop being an admin you lose access to this page straight away."{% endif %}><input type="hidden" name="action" value="role"><select name="role" aria-label="Role for {{ p.name }}">{% for k, v in ROLES.items() %}<option value="{{ k }}" {% if p.role == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select><button class="btn sm" aria-label="Change role for {{ p.name }}">Change</button></form></td>
         <td class="right nowrap">
-          <form method="post" action="/people/{{ p.id }}" class="inline" data-confirm="Give {{ p.name }} a new password? Their old one stops working and they are signed out."><input type="hidden" name="action" value="reset"><button class="btn sm">Reset Password</button></form>
-          {% if p.active %}<form method="post" action="/people/{{ p.id }}" class="inline" data-confirm="Turn off {{ p.name }}'s account? They are signed out and can't sign in until it is turned back on. Their history stays."><input type="hidden" name="action" value="disable"><button class="btn sm danger">Turn Off</button></form>
-          {% else %}<form method="post" action="/people/{{ p.id }}" class="inline"><input type="hidden" name="action" value="enable"><button class="btn sm">Turn On</button></form>{% endif %}
+          <form method="post" action="/people/{{ p.id }}" class="inline" data-confirm="Give {{ p.name }} a new password? Their old one stops working and they are signed out."><input type="hidden" name="action" value="reset"><button class="btn sm" aria-label="Reset password for {{ p.name }}">Reset Password</button></form>
+          {% if me %}{% elif p.active %}<form method="post" action="/people/{{ p.id }}" class="inline" data-confirm="Turn off {{ p.name }}'s account? They are signed out and can't sign in until it is turned back on. Their history stays."><input type="hidden" name="action" value="disable"><button class="btn sm danger" aria-label="Turn off {{ p.name }}">Turn Off</button></form>
+          {% else %}<form method="post" action="/people/{{ p.id }}" class="inline"><input type="hidden" name="action" value="enable"><button class="btn sm" aria-label="Turn on {{ p.name }}">Turn On</button></form>{% endif %}
         </td>
       </tr>
     {% endfor %}
@@ -25,11 +25,11 @@
 </section>
 <div class="section-title"><h2>Add a person</h2></div>
 <form method="post" action="/people" class="card"><div class="card-body">
-  <div class="grid g3">
+  <div class="add-person">
     <div class="field"><label for="p-name">Username</label><input id="p-name" name="name" required maxlength="32" value="{{ form.name if form else '' }}" placeholder="jdoe" autocomplete="off"></div>
     <div class="field"><label for="p-role">Role</label><select id="p-role" name="role">{% for k, v in ROLES.items() %}<option value="{{ k }}" {% if (form.role if form else 'viewer') == k %}selected{% endif %}>{{ v }}{{ {'admin': ' (everything)', 'operator': ' (daily work)', 'viewer': ' (look only)'}[k] }}</option>{% endfor %}</select></div>
-    <div class="field"><label class="spacer" aria-hidden="true">&nbsp;</label><button class="btn primary">{{ icon('plus') }}Add Person</button></div>
+    <button class="btn primary">{{ icon('plus') }}Add Person</button>
   </div>
-  <p class="small muted mb-0">VunScan makes up a password and shows it once. Locked out of every admin account? An administrator of this server runs <span class="mono">vunscan user reset-password &lt;name&gt;</span> (<span class="mono">vunscan.cmd</span> in the VunScan folder, e.g. <span class="mono">C:\VunScan\vunscan</span>).</p>
+  <p class="small muted mb-0">VunScan makes up a password and shows it once. Locked out of every admin account? An administrator of this server runs <span class="mono">vunscan user reset-password &lt;name&gt;</span>.</p>
 </div></form>
 {% endblock %}

@@ -34,7 +34,8 @@ HERE = Path(__file__).parent
 COOKIE = "vunscan_user"
 PREVIEW_SECONDS = 1800               # an import preview can be confirmed for 30 minutes
 LOGIN_WINDOW = 15 * 60               # wrong passwords are counted over 15 minutes...
-LOGIN_MAX_PER_CLIENT = 5             # ...5 per client address...
+LOGIN_MAX_PER_CLIENT = 5             # ...5 per account from one client address...
+LOGIN_MAX_PER_ADDRESS = 20           # ...20 for all accounts from one address (colleagues behind one proxy share it)...
 LOGIN_MAX_TOTAL = 30                 # ...and 30 from everywhere together (a shared password is one secret)
 
 
@@ -60,21 +61,30 @@ class LoginThrottle:
         """Check and count one try in a single step, so parallel requests cannot all slip past the limit.
         Returns seconds to wait (0 = go ahead; the try is already counted as a failure until it succeeds)."""
         with self.lock:
-            wait = self.wait(client)
+            wait = self.wait(client, name)
             if not wait:
                 self.failed(client, name)
             return wait
 
-    def wait(self, client: str) -> int:
-        """Seconds until this client may try again (0 = now). When many addresses are guessing at once
-        (the total limit), only addresses that have failed themselves are held back, so nobody can lock
-        the whole team out just by failing on purpose."""
+    def wait(self, client: str, name: str = "") -> int:
+        """Seconds until this client may try this account again (0 = now). Wrong passwords for one account
+        hold back that account from this address; a colleague behind the same proxy signing in to their own
+        account is only held back if the address as a whole is spraying guesses. When many addresses are
+        guessing at once (the total limit), only addresses that have failed themselves are held back, so
+        nobody can lock the whole team out just by failing on purpose."""
         mine, everyone = self._recent(client), self._recent("*")
-        if len(mine) >= LOGIN_MAX_PER_CLIENT:
+        this = [f for f in mine if f[1] == name.lower()]
+        if len(this) >= LOGIN_MAX_PER_CLIENT:
+            return int(this[0][0] + LOGIN_WINDOW - self.now()) + 1
+        if len(mine) >= LOGIN_MAX_PER_ADDRESS:
             return int(mine[0][0] + LOGIN_WINDOW - self.now()) + 1
         if mine and len(everyone) >= LOGIN_MAX_TOTAL:
             return int(everyone[0][0] + LOGIN_WINDOW - self.now()) + 1
         return 0
+
+    def tries_left(self, client: str, name: str = "") -> int:
+        with self.lock:
+            return max(0, LOGIN_MAX_PER_CLIENT - sum(1 for f in self._recent(client) if f[1] == name.lower()))
 
     def failed(self, client: str, name: str = "") -> None:
         for key in (client, "*"):
@@ -146,7 +156,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     tpl.env.filters["redact_url"] = redact_url
     tpl.env.globals["runtime_warning"] = dbm.runtime()["warning"]   # the Python in use cannot change while running
     tpl.env.globals["qs"] = lambda params, **kw: urlencode({k: v for k, v in {**params, **kw}.items() if v not in (None, "")})
-    state = {"scan_thread": None, "scan_refused": ""}
+    state = {"scan_thread": None, "scan_refused": "", "flash": {}}   # flash: signed-in name -> one message for their next page
 
     # ---------- auth: named accounts (accounts.py); open_access = demo only ----------
     def _key(pw_hash: str) -> bytes:
@@ -243,7 +253,16 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if not who:
             if path.startswith("/api/"):
                 return JSONResponse({"error": "not signed in"}, status_code=401)
-            return RedirectResponse("/login?" + urlencode({"next": str(request.url.path)}), status_code=303)
+            # After signing in again, go back to the page the person was on. A form's POST address is not a
+            # page (GET on it is a 405), so for a form use the page it was sent from.
+            back_to = str(request.url.path)
+            if request.method != "GET":
+                ref = urlsplit(request.headers.get("referer", ""))
+                back_to = ref.path if ref.netloc.lower() == request.url.netloc.lower() and ref.path else "/"
+            q = {"next": back_to}
+            if request.cookies.get(COOKIE):
+                q["error"] = "expired"   # they had a session: say why they are asked again
+            return RedirectResponse("/login?" + urlencode(q), status_code=303)
         request.state.user, request.state.role, fresh = who
         if cfg.open_access and path.startswith("/people"):
             # Demo mode: anyone is an admin, so nobody may create real accounts that outlive the demo.
@@ -300,33 +319,51 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return JSONResponse(body, status_code=200 if h["ok"] else 503, headers={"Cache-Control": "no-store"})
 
     @app.get("/login", response_class=HTMLResponse)
-    def login_page(request: Request, next: str = "/", error: str = "", name: str = "", minutes: int = 15):
+    def login_page(request: Request, next: str = "/", error: str = "", minutes: int = 15):
+        if current_user(request):   # already signed in: go where they were heading
+            return RedirectResponse(safe_next(next), status_code=303)
         # Only fixed messages: the page never shows text taken from the address bar.
         minutes = max(1, min(minutes, 15))
-        message = {"empty": "Enter your username", "wrong": "Wrong name or password",
-                   "wait": f"Too many wrong passwords. Try again in {minutes} minute{'s' if minutes != 1 else ''}."
+        message = {"empty": "Enter your username.",
+                   "wrong": "Wrong username or password.",
+                   "wrong1": "Wrong username or password. One more wrong try pauses sign-in to this account "
+                             "from your network for 15 minutes.",
+                   "wait": f"Too many wrong passwords. Sign-in to this account from your network is paused: try again "
+                           f"in {minutes} minute{'s' if minutes != 1 else ''}, or ask an admin to reset your password.",
+                   "expired": "Your session ended. Sign in again to continue.",
+                   "signedout": "You've signed out on every device and browser.",
                    }.get(error, "")
-        return tpl.TemplateResponse(request, "login.html", {"next": safe_next(next), "error": message, "name": name[:60],
+        # The username comes back in a short-lived cookie, not the address bar (history, proxy logs).
+        name = request.cookies.get("vunscan_login_name", "")[:60]
+        resp = tpl.TemplateResponse(request, "login.html", {"next": safe_next(next), "error": message, "name": name,
+                                                            "info": error in ("expired", "signedout"),
                                                             "need_password": not cfg.open_access})
+        resp.delete_cookie("vunscan_login_name", path="/login")
+        return resp
 
     @app.post("/login")
     def login(request: Request, name: str = Form(...), password: str = Form(""), next: str = Form("/")):
         name = name.strip()[:60].replace("|", "")
-        back = {"next": next, "name": name}
+        back = {"next": next}
+
+        def again(**q):
+            r = RedirectResponse("/login?" + urlencode({**q, **back}), status_code=303)
+            r.set_cookie("vunscan_login_name", name, max_age=120, path="/login", httponly=True, samesite="lax",
+                         secure=bool(cfg.tls_cert))
+            return r
         if not name:
-            return RedirectResponse("/login?" + urlencode({"error": "empty", **back}), status_code=303)
+            return again(error="empty")
         resp = RedirectResponse(safe_next(next), status_code=303)
         if cfg.open_access:   # demo / lab: no accounts, a typed name only
             return set_session(resp, "~" + name, "")
         client = request.client.host if request.client else "?"
         wait = throttle.attempt(client, name)
         if wait:
-            return RedirectResponse("/login?" + urlencode({"error": "wait", "minutes": max(1, round(wait / 60)), **back}),
-                                    status_code=303)
+            return again(error="wait", minutes=max(1, round(wait / 60)))
         with database.connect() as c:
             u = accounts.authenticate(c, name, password)
         if not u:
-            return RedirectResponse("/login?" + urlencode({"error": "wrong", **back}), status_code=303)
+            return again(error="wrong1" if throttle.tries_left(client, name) == 1 else "wrong")
         throttle.succeeded(client, name)
         return set_session(resp, str(u["id"]), u["pw_hash"], u["logout_at"] or 0)
 
@@ -374,7 +411,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 # than that cookie: move past the last stamp too, or the cookie would outlive this Sign Out.
                 c.execute("UPDATE users SET logout_at=MAX(?, COALESCE(logout_at, 0) + 1) WHERE name=? COLLATE NOCASE",
                           (int(time.time()), request.state.user))
-        resp = RedirectResponse("/login", status_code=303)
+        resp = RedirectResponse("/login?error=signedout" if not cfg.open_access else "/login", status_code=303)
         resp.delete_cookie(COOKIE)
         return resp
 
@@ -418,9 +455,16 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             people = accounts.all_users(c)
         return render(request, "people.html", people=people, ROLES=accounts.ROLES, **ctx)
 
+    def flash_to(request: Request, **msg) -> RedirectResponse:
+        """Post/redirect/get: changes answer with a redirect, so reloading the page never repeats them. The
+        message (a one-time password included) is kept in memory for this person's next page only: it never
+        goes into a URL, log or cookie."""
+        state["flash"][request.state.user.lower()] = msg
+        return RedirectResponse("/people", status_code=303)
+
     @app.get("/people", response_class=HTMLResponse)
     def people(request: Request):
-        return people_page(request)
+        return people_page(request, **state["flash"].pop(request.state.user.lower(), {}))
 
     @app.post("/people", response_class=HTMLResponse)
     def people_add(request: Request, name: str = Form(""), role: str = Form("viewer")):
@@ -430,8 +474,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 u = accounts.add(c, name, pw, role)
         except accounts.AccountError as e:
             return people_page(request, error=str(e), form={"name": name, "role": role})
-        # Shown once, on this response only (never in a URL, log or email).
-        return people_page(request, issued={"name": u["name"], "password": pw, "new": True})
+        # Shown once, on the next page only (never in a URL, log or email).
+        return flash_to(request, issued={"name": u["name"], "password": pw, "new": True})
 
     @app.post("/people/{uid:int}", response_class=HTMLResponse)
     def people_change(request: Request, uid: int, action: str = Form(""), role: str = Form("")):
@@ -443,22 +487,27 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 if action == "reset":
                     pw = accounts.generate_password()
                     accounts.set_password(c, u["name"], pw)
-                    resp = people_page(request, issued={"name": u["name"], "password": pw})
+                    resp = flash_to(request, issued={"name": u["name"], "password": pw})
                     if u["name"].lower() == request.state.user.lower():   # their own: keep this browser signed in
                         me = accounts.find(c, u["name"])
                         set_session(resp, str(me["id"]), me["pw_hash"], me["logout_at"] or 0)
                     return resp
                 if action == "role":
                     accounts.set_role(c, u["name"], role)
+                    done = f"{u['name']} is now {accounts.ROLES.get(role, role)}."
+                    if u["name"].lower() == request.state.user.lower() and role != "admin":
+                        return RedirectResponse("/", status_code=303)   # no longer allowed on People
                 elif action in ("disable", "enable"):
                     if action == "disable" and u["name"].lower() == request.state.user.lower():
                         raise accounts.AccountError("You can't turn off your own account")
                     accounts.set_active(c, u["name"], action == "enable")
+                    done = (f"{u['name']} can sign in again." if action == "enable"
+                            else f"{u['name']}'s account is off. They were signed out everywhere.")
                 else:
                     raise HTTPException(400)
             except accounts.AccountError as e:
-                return people_page(request, error=str(e))
-        return RedirectResponse("/people", status_code=303)
+                return flash_to(request, error=str(e))
+        return flash_to(request, done=done)
 
     # ---------- dashboard ----------
     @app.get("/", response_class=HTMLResponse)

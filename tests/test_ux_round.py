@@ -66,3 +66,45 @@ def test_content_is_centred_and_inline_controls_have_a_gap():
     main = next(l for l in CSS.splitlines() if l.startswith("main{"))
     assert "margin-inline:auto" in main
     assert "form.inline{display:inline-flex;align-items:center;gap:" in CSS
+
+
+def test_blank_password_is_refused():
+    from vunscan import accounts
+    with pytest.raises(accounts.AccountError):
+        accounts.check_password(" " * 12)
+
+
+def test_reloading_after_reset_does_not_issue_another_password(site):
+    app, database = site
+    from vunscan import accounts
+    ed = sign_in(app, "admin", "first-admin-pw")
+    with database.connect() as c:
+        uid = accounts.find(c, "zoe")["id"]
+        before = accounts.find(c, "zoe")["pw_hash"]
+    r = ed.post(f"/people/{uid}", data={"action": "reset"}, headers=O, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/people"   # a reload repeats the GET, not the reset
+    with database.connect() as c:
+        after = accounts.find(c, "zoe")["pw_hash"]
+    ed.get("/people")
+    with database.connect() as c:
+        assert accounts.find(c, "zoe")["pw_hash"] == after != before
+
+
+def test_colleague_on_the_same_address_is_not_locked_out():
+    from vunscan.web import LoginThrottle
+    th = LoginThrottle()
+    for _ in range(5):
+        th.attempt("10.0.0.5", "omar")
+    assert th.wait("10.0.0.5", "omar") > 0
+    assert th.wait("10.0.0.5", "dana") == 0
+
+
+def test_form_post_after_session_end_returns_to_the_page_not_the_post_url(site):
+    app, _ = site
+    from fastapi.testclient import TestClient
+    c = TestClient(app)
+    c.cookies.set("vunscan_user", "stale")
+    r = c.post("/account/password", data={"current": "x"}, headers={**O, "referer": "http://testserver/account"},
+               follow_redirects=False)
+    loc = r.headers["location"]
+    assert "next=%2Faccount&" in loc + "&" and "error=expired" in loc

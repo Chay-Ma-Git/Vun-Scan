@@ -520,6 +520,14 @@
     if (row && !e.target.closest('a, button, input, select')) window.open(row.dataset.href, '_blank', 'noopener');
   });
   document.addEventListener('change', e => { if (e.target.matches('[data-autosubmit]')) e.target.form.submit(); });
+  // Copy buttons (one-time passwords): copy, then say so on the button itself.
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-copy]');
+    if (!b) return;
+    const src = document.querySelector(b.dataset.copy);
+    try { await navigator.clipboard.writeText(src.textContent.trim()); b.textContent = 'Copied'; }
+    catch (ex) { getSelection().selectAllChildren(src); b.textContent = 'Press Ctrl+C'; }
+  });
   // a viewer's locked form: example text in empty fields would read as data
   $$('fieldset:disabled [placeholder]').forEach(el => el.removeAttribute('placeholder'));
   document.addEventListener('submit', e => {
