@@ -37,11 +37,20 @@ def _digest_rows(database: dbm.Database, finding_ids: list[int]) -> list[dict]:
         g = grouped.setdefault(r["cve_id"], {
             "cve": r["cve_id"], "severity": r["severity"] or "NONE", "score": r["cvss_score"], "kev": r["kev"],
             "epss": r["epss"], "desc": (r["description"] or "")[:220] + ("..." if len(r["description"] or "") > 220 else ""),
-            "fixed_in": r["fixed_in"], "assets": [], "due": r["due_date"], "units": 0,
+            "fixed_in": r["fixed_in"], "fixes": [], "assets": [], "due": r["due_date"], "units": 0,
             "confidence": cpe.CONFIDENCE_LABELS.get(r["confidence"], r["confidence"]),
         })
         g["assets"].append(f"{r['asset']} ({r['version']})" if r["version"] else r["asset"])
+        g["fixes"].append(r["fixed_in"] or "")
         g["units"] += r["quantity"]
+        g["due"] = min(filter(None, (g["due"], r["due_date"])), default=None)   # the soonest, not the first row's
+    for g in grouped.values():
+        # One CVE, assets on different firmware trains: each may need a different fix. Then every asset
+        # gets its own "-> fix", and there is no common "upgrade to" line that would be wrong for some.
+        g["fix_varies"] = len(set(g["fixes"])) > 1
+        if g["fix_varies"]:
+            g["assets"] = [f"{a} -> {f or 'fix not known'}" for a, f in zip(g["assets"], g["fixes"])]
+            g["fixed_in"] = ""
     return sorted(grouped.values(), key=lambda g: (not g["kev"], SEV_RANK.get(g["severity"], 4), -(g["score"] or 0)))
 
 

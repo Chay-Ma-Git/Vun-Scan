@@ -291,3 +291,66 @@ def test_sqlite_with_the_wal_reset_bug_is_named(monkeypatch, version, fixed):
     import sqlite3
     monkeypatch.setattr(sqlite3, "sqlite_version_info", version)
     assert bool(dbm.runtime()["warning"]) is not fixed
+
+
+# ---------- second pass of the reliability review ----------
+def test_scan_that_stops_while_emailing_is_reported_as_stuck(env):
+    from datetime import datetime, timedelta
+    _, database = env
+    with database.connect() as c:   # status already set, no finished_at: the process died during the email
+        c.execute("INSERT INTO scans (started_at, trigger, status) VALUES (?, 'scheduled', 'ok')",
+                  ((datetime.now().astimezone() - timedelta(hours=8)).isoformat(),))
+    assert "scan_stuck" in health.check(database)["problems"]
+
+
+def test_partly_sent_email_does_not_report_newly_exploited_cves_again(env, monkeypatch):
+    cfg, database = env
+    cfg.smtp_host, cfg.mail_to = "relay", ["team@corp.local", "gone@corp.local"]
+    add_asset(database, "esxi", ["o:vmware:esxi"], "8.0")   # CVE-2099-1301 is on the KEV list
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+    r = Scanner(cfg, database).run()
+    assert r["status"] == "ok_email_failed" and r["kev_new"]
+    with database.connect() as c:
+        assert c.execute("SELECT COUNT(*) FROM kev_pending").fetchone()[0] == 0
+    FakeSMTP.sent.clear()
+    Scanner(cfg, database).run()
+    assert FakeSMTP.sent == []   # nothing new: no second digest with the same exploited CVEs
+
+
+def test_kev_still_reported_when_no_email_is_configured(env):
+    cfg, database = env
+    add_asset(database, "esxi", ["o:vmware:esxi"], "8.0")
+    assert Scanner(cfg, database).run()["kev_new"]
+    with database.connect() as c:
+        assert c.execute("SELECT COUNT(*) FROM kev_pending").fetchone()[0] == 0
+
+
+def test_digest_does_not_give_one_fix_for_assets_on_different_trains(env):
+    cfg, database = env
+    a = add_asset(database, "Switch A", ["o:cisco:nx-os"], "9.4(2)")
+    b = add_asset(database, "Switch B", ["o:cisco:nx-os"], "10.2(3)")
+    with database.connect() as c:
+        c.execute("INSERT INTO cves (id, published, last_modified, severity, description) "
+                  "VALUES ('CVE-2099-8001','2099-01-01','2099-01-01','HIGH','x')")
+        ids = [c.execute("""INSERT INTO findings (asset_id, cve_id, confidence, fixed_in, first_seen, last_seen, due_date)
+                            VALUES (?,'CVE-2099-8001','confirmed',?,'2099-01-01','2099-01-01',?)""",
+                         (aid, fix, due)).lastrowid
+               for aid, fix, due in ((a, "9.4(3)", "2099-03-01"), (b, "10.2(5)", "2099-02-01"))]
+    _, html, text = notifier.render_digest(cfg, database, ids)
+    assert "upgrade to 9.4(3)" not in text and "Fix varies by asset" in text and "Fix varies by asset" in html
+    assert "Switch A (9.4(2)) -> 9.4(3)" in text and "Switch B (10.2(3)) -> 10.2(5)" in text
+    assert "Due 2099-02-01" in text   # the soonest of the two
+
+
+def test_digest_gives_the_common_fix_when_all_assets_share_it(env):
+    cfg, database = env
+    a = add_asset(database, "Switch A", ["o:cisco:nx-os"], "9.4(2)")
+    b = add_asset(database, "Switch B", ["o:cisco:nx-os"], "9.4(1)")
+    with database.connect() as c:
+        c.execute("INSERT INTO cves (id, published, last_modified, severity, description) "
+                  "VALUES ('CVE-2099-8002','2099-01-01','2099-01-01','HIGH','x')")
+        ids = [c.execute("""INSERT INTO findings (asset_id, cve_id, confidence, fixed_in, first_seen, last_seen)
+                            VALUES (?,'CVE-2099-8002','confirmed','9.4(3)','2099-01-01','2099-01-01')""", (aid,)).lastrowid
+               for aid in (a, b)]
+    _, _, text = notifier.render_digest(cfg, database, ids)
+    assert "Fix: upgrade to 9.4(3) or later" in text and "->" not in text

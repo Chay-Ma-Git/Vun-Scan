@@ -167,19 +167,27 @@ class Scanner:
         self._record(scan_id, result, finished=not notify)
         if notify:
             from . import notifier
-            sent = False
+            sent = reported = False
             try:
                 sent = notifier.after_scan(self.cfg, self.db, result)
-                if result["status"] == "ok" and result["kev_new"]:   # reported (or no email configured): done
-                    with self.db.connect() as c:
-                        c.executemany("DELETE FROM kev_pending WHERE cve_id=?", [(k,) for k in result["kev_new"]])
+                reported = True                  # sent, or nothing to send / no email configured
+            except notifier.PartlySent as e:     # the others got it: count it as reported, but say so
+                sent = reported = True
+                self._email_failed(result, e)
             except Exception as e:  # noqa: BLE001
-                self.log(f"Email failed: {e}")
-                if result["status"] == "ok":
-                    result["status"] = "ok_email_failed"
+                self._email_failed(result, e)
+            try:
+                if reported and result["kev_new"] and result["status"].startswith("ok"):
+                    with self.db.connect() as c:   # newly exploited CVEs reported: not again next scan
+                        c.executemany("DELETE FROM kev_pending WHERE cve_id=?", [(k,) for k in result["kev_new"]])
             finally:
                 self._record(scan_id, result, finished=True, emailed=bool(sent))
         return result
+
+    def _email_failed(self, result: dict, e: Exception) -> None:
+        self.log(f"Email failed: {e}")
+        if result["status"] == "ok":
+            result["status"] = "ok_email_failed"
 
     def _record(self, scan_id: int, result: dict, finished: bool, emailed: bool | None = None) -> None:
         # Retried: the scan row must be finished, or every later scan is refused for hours.

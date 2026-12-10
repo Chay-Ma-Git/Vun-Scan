@@ -47,8 +47,10 @@ def check(database: dbm.Database, now: datetime | None = None, backup_dir: Path 
         if last is None:
             problems.append("never_scanned")
         else:
-            finished = [r for r in (last,) if r["status"] != "running"]
-            if last["status"] == "running" and datetime.fromisoformat(last["started_at"]) < now - timedelta(hours=STUCK_HOURS):
+            # Unfinished = no finished_at, whatever the status says: a scan stays unfinished (holding the scan
+            # lock) while its email goes out, with its status already set, and can stop right there.
+            finished = [r for r in (last,) if r["finished_at"]]
+            if not finished and datetime.fromisoformat(last["started_at"]) < now - timedelta(hours=STUCK_HOURS):
                 problems.append("scan_stuck")
             if finished and last["status"] == "failed":
                 problems.append("last_scan_failed")

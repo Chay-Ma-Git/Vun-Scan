@@ -96,7 +96,7 @@
             <div class="ink" style="margin-top:8px;font-size:14px;line-height:20px;color:#11151C;font-weight:600;">{{ i.assets|join(', ') }}{% if i.units > 1 %} <span class="muted" style="color:#5B6472;font-weight:400;">&middot; {{ i.units }} units</span>{% endif %}</div>
             <div class="muted" style="margin-top:4px;font-size:13px;line-height:20px;color:#4A5260;">{{ i.desc }}</div>
             <div class="muted" style="margin-top:8px;font-size:12px;line-height:18px;color:#5B6472;">
-              {% if i.fixed_in %}<strong style="color:#11151C;" class="ink">Fix:</strong> upgrade to {{ i.fixed_in }} or later &nbsp;&middot;&nbsp; {% endif %}Due {{ i.due }}{% if i.epss %} &nbsp;&middot;&nbsp; EPSS {{ '%.1f' % (i.epss * 100) }}%{% endif %} &nbsp;&middot;&nbsp; {{ i.confidence }}
+              {% if i.fix_varies %}<strong style="color:#11151C;" class="ink">Fix varies by asset</strong> (shown after each one) &nbsp;&middot;&nbsp; {% elif i.fixed_in %}<strong style="color:#11151C;" class="ink">Fix:</strong> upgrade to {{ i.fixed_in }} or later &nbsp;&middot;&nbsp; {% endif %}Due {{ i.due }}{% if i.epss %} &nbsp;&middot;&nbsp; EPSS {{ '%.1f' % (i.epss * 100) }}%{% endif %} &nbsp;&middot;&nbsp; {{ i.confidence }}
             </div>
           </td></tr>
         {% endfor %}
