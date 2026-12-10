@@ -243,7 +243,7 @@ VunScan cannot email you if the server itself is off, so let your monitoring wat
 
 ### Backup and restore
 
-The first scan each day writes a checked, consistent copy of the database to `C:\VunScan\data\backups\vunscan-<date>-<time>.db` and keeps the last 14 (`backup_dir`, `backup_keep` in `config.toml`). `C:\VunScan\vunscan backup` makes one now. These copies are on the same disk: also copy that folder and `config.toml` (it holds the cookie-signing key and any SMTP/Cisco secrets) off the server with your usual file backup.
+The first scan each day writes a checked, consistent copy of the database to `C:\VunScan\data\backups\vunscan-<date>-<time>.db` and keeps the last 14 (`backup_dir`, `backup_keep` in `config.toml`). `C:\VunScan\vunscan backup` makes one now. `data_dir` and `backup_dir` may point outside `C:\VunScan`: give each a folder of its own on this server's disks (not a drive root, a network share, or a folder holding other files): the installer limits it to administrators and the service. These copies are on the same disk: also copy that folder and `config.toml` (it holds the cookie-signing key and any SMTP/Cisco secrets) off the server with your usual file backup.
 
 To restore, as Administrator:
 
@@ -262,7 +262,7 @@ Deleting the `-wal` and `-shm` files matters: they belong to the database being 
 
 ### Upgrade and roll back
 
-**Upgrade:** copy the new version's folder to the server and run the same installer command again (options you leave out keep their current values). It backs up the database (it prints the backup's file name: note it), stops the tasks, keeps `config.toml` and `data\`, moves the old program to `C:\VunScan\previous\`, and starts the web UI again. If pip fails, it stops before changing anything. If a later step fails, or you press Ctrl+C, it puts the previous program back and switches the tasks on again.
+**Upgrade:** copy the new version's folder to the server and run the same installer command again (options you leave out keep their current values). It backs up the database (it prints the backup's file name: note it), stops the tasks, keeps `config.toml` and `data\`, moves the old program to `C:\VunScan\previous\`, and starts the web UI again. If pip fails, it stops before changing anything. If a later step fails, the new version does not answer, or you press Ctrl+C, it puts the previous program, its Python environment and `config.toml` back and switches the tasks on again.
 
 **Roll back:** run the *previous* release's installer from its own folder (keep the folder you installed from), then restore the backup the upgrade made (as above), because a newer version may have changed the database. Use the file the upgrade printed, or the `vunscan-*.db` dated just *before* the upgrade: not simply the newest one, since each day's first scan adds a newer copy made by the new version.
 

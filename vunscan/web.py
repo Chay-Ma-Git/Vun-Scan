@@ -1041,8 +1041,8 @@ def _advisory_rows(c, limit=6, include_dismissed=False):
 
 def _form_back(form: dict, aid) -> dict:
     """Re-display a rejected form with what the user typed."""
-    ids = [l.strip() for l in (form.get("identifiers") or "").splitlines() if l.strip()]
     form = {k: v for k, v in form.items() if isinstance(v, str)}
+    ids = [l.strip() for l in (form.get("identifiers") or "").splitlines() if l.strip()]
     kws = [k.strip() for k in re.split(r"[,;\n]", form.get("keywords") or "") if k.strip()]
     return {**form, "id": aid, "identifiers": json.dumps(ids), "keywords": json.dumps(kws),
             "active": form.get("active") == "1"}

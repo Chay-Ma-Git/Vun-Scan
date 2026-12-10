@@ -329,7 +329,9 @@ class Scanner:
                                                     k.get("knownRansomwareCampaignUse"), k.get("requiredAction"), cid))
                         # A CVE fetched for the first time (a new asset group, a new identifier) that CISA
                         # listed long ago is not newly exploited: it shows as exploited in its own finding.
-                        if cid not in was and (known is None or cid in known):
+                        # One CISA listed in the last two weeks is news, whether or not it is new here.
+                        recent = (k.get("dateAdded") or "") >= (date.today() - timedelta(days=KEV_RECENT_DAYS)).isoformat()
+                        if cid not in was and (known is None or cid in known or recent):
                             kev_new.append(cid)
                             c.execute("INSERT OR IGNORE INTO kev_pending VALUES (?)", (cid,))
                             # CISA's due date wins over the SLA date for findings that already exist
@@ -543,11 +545,15 @@ class Scanner:
                         continue
                     if unwatched:
                         self._auto_resolve(c, f, now, "The asset group no longer has product identifiers or keywords to watch.")
-                    elif cid not in candidates:
-                        # The identifier or keyword that found it was taken off this group: NVD said nothing new,
-                        # so if it is put back, the team's decision comes back with it.
+                    elif cid not in candidates and (st := c.execute("SELECT vuln_status FROM cves WHERE id=?",
+                                                                    (cid,)).fetchone()) and st[0] == "Rejected":
+                        self._auto_resolve(c, f, now, "NVD rejected this CVE record.", remember=False)
+                    elif cid not in candidates and c.execute("SELECT 1 FROM cve_products WHERE cve_id=? LIMIT 1",
+                                                             (cid,)).fetchone():
+                        # NVD still links it to a product, but not to one this group names now: the identifier or
+                        # keyword that found it was taken off. If it is put back, the team's decision comes back.
                         self._auto_resolve(c, f, now, "The identifier or keyword that matched it was removed from the asset group.")
-                    elif not dbm.loads(candidates[cid]["configurations"]):
+                    elif cid in candidates and not dbm.loads(candidates[cid]["configurations"]):
                         self._auto_resolve(c, f, now, "NVD's record no longer names this product.", remember=False)
                     else:
                         self._auto_resolve(c, f, now, "The current version no longer matches the affected ranges."
@@ -608,6 +614,7 @@ def keyword_still_matches(c, cve_row) -> bool:
     return ok
 
 
+KEV_RECENT_DAYS = 14
 CISCO_MARK = "Cisco advisory "   # start of the "why it matched" line for openVuln matches
 
 

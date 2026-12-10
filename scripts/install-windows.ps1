@@ -90,13 +90,29 @@ foreach ($t in $ScanTimes) {
 }
 $https = $old -match '(?m)^tls_cert\s*=\s*["''][^"'']+["'']'   # either TOML quote style
 # data_dir may point elsewhere in config.toml: back it up and let the service write there too.
-$dataDir = Join-Path $InstallDir "data"
-if ($old -match '(?m)^data_dir\s*=\s*["'']([^"'']+)["'']') {
-  $dataDir = if ([IO.Path]::IsPathRooted($Matches[1])) { $Matches[1] } else { Join-Path $InstallDir $Matches[1] }
+# Full paths ("..\VunScanData" is outside the install folder, though its text starts with it).
+function Resolve-Full([string]$Path) {
+  if (-not [IO.Path]::IsPathRooted($Path)) { $Path = Join-Path $InstallDir $Path }
+  return [IO.Path]::GetFullPath($Path).TrimEnd("\")
 }
+function Test-Inside([string]$Path) { return $Path.StartsWith($InstallDir + "\", [StringComparison]::OrdinalIgnoreCase) }
+$dataDir = Join-Path $InstallDir "data"
+if ($old -match '(?m)^data_dir\s*=\s*["'']([^"'']+)["'']') { $dataDir = Resolve-Full $Matches[1] }
 $backupDir = Join-Path $dataDir "backups"
-if ($old -match '(?m)^backup_dir\s*=\s*["'']([^"'']+)["'']') {
-  $backupDir = if ([IO.Path]::IsPathRooted($Matches[1])) { $Matches[1] } else { Join-Path $InstallDir $Matches[1] }
+if ($old -match '(?m)^backup_dir\s*=\s*["'']([^"'']+)["'']') { $backupDir = Resolve-Full $Matches[1] }
+# A folder outside the install folder is locked down below (it holds the database or copies of it). Refuse
+# the places where that would change permissions that are not VunScan's to change.
+foreach ($d in @($dataDir, $backupDir) | Where-Object { -not (Test-Inside $_) -and $_ -ine $InstallDir }) {
+  if ($d.StartsWith("\\")) {
+    throw "$d is a network share. Keep data_dir and backup_dir on this server's own disks (SQLite is not safe on a share), and copy the backups off the server with your file backup."
+  }
+  if ([IO.Path]::GetPathRoot($d).TrimEnd("\") -ieq $d) { throw "$d is a whole drive. Point data_dir / backup_dir in config.toml to a folder of its own, e.g. $d\VunScanData." }
+  if (Test-Path $d) {
+    $foreign = @(Get-ChildItem -Force -LiteralPath $d | Where-Object { $_.Name -notmatch '^(vunscan.*|backups)$' })
+    if ($foreign) {
+      throw "$d also holds things that are not VunScan's ($(($foreign | Select-Object -First 3 | ForEach-Object Name) -join ', ')). Its permissions are about to be limited to administrators and the service: point data_dir / backup_dir in config.toml to a folder of its own."
+    }
+  }
 }
 # Firewall addresses: checked now, before anything changes, so a typo cannot leave the server half-upgraded.
 $AllowFrom = @($AllowFrom | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -108,7 +124,9 @@ function Test-Address([string]$Text, [bool]$PrefixAllowed) {
   $v6 = $ip.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetworkV6
   if (-not $v6 -and $addr -notmatch '^\d{1,3}(\.\d{1,3}){3}$') { return $false }
   if ($null -eq $prefix) { return $true }
-  if (-not $PrefixAllowed -or $prefix -notmatch '^\d{1,3}$') { return $false }
+  if (-not $PrefixAllowed) { return $false }
+  if (-not $v6 -and $prefix -match '^\d{1,3}(\.\d{1,3}){3}$') { return [Net.IPAddress]::TryParse($prefix, [ref]$ip) }   # 255.255.0.0, as Windows shows it
+  if ($prefix -notmatch '^\d{1,3}$') { return $false }
   return [int]$prefix -le $(if ($v6) { 128 } else { 32 })
 }
 foreach ($a in $AllowFrom) {
@@ -141,54 +159,74 @@ $oldPython = [version]$ver -lt [version]"3.14"
 if ($oldPython) { Write-Host "Python $ver no longer gets Windows installers with security fixes. Install the latest Python 3 from python.org (for all users) and re-run this script; it moves VunScan onto it." -ForegroundColor Yellow }
 
 # 3. Folder: lock it down BEFORE copying anything in, so nobody else can plant code that the tasks run.
-if (Test-Path $InstallDir) {
-  # Every file and folder in it, not only the folder: taking ownership below would otherwise adopt code
-  # that someone else left there. NETWORK SERVICE owns what the app itself wrote, but only in data\ and logs\.
-  $okOwners = @("S-1-5-32-544", "S-1-5-18", [Security.Principal.WindowsIdentity]::GetCurrent().User.Value,
-                "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")   # TrustedInstaller
-  $writable = @((Join-Path $InstallDir "data"), $dataDir, $logs, $backupDir) | ForEach-Object { $_.TrimEnd("\") + "\" }
-  $items = @(Get-Item -Force $InstallDir) + @(Get-ChildItem -Force -Recurse $InstallDir -ErrorAction Stop)
-  foreach ($item in $items) {
-    try { $owner = (Get-Acl -LiteralPath $item.FullName).GetOwner([Security.Principal.SecurityIdentifier]).Value }
-    catch { throw "Cannot read who owns $($item.FullName), so it cannot be trusted. Remove $InstallDir (or pick another -InstallDir) and re-run." }
-    $inWritable = $writable | Where-Object { $item.FullName.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }
-    if ($okOwners -notcontains $owner -and -not ($owner -eq "S-1-5-20" -and $inWritable)) {
-      throw "$($item.FullName) is owned by '$owner', not by an administrator. Someone else may have put it there: remove $InstallDir (or pick another -InstallDir) and re-run."
-    }
-  }
-} else {
-  New-Item -ItemType Directory -Path $InstallDir | Out-Null
-}
-Invoke-Icacls $InstallDir /setowner $SidAdmins /T /C /Q
-# The folder's whole access list in one write: protected (nothing inherited from C:\, where every user may
-# create folders) and only these three entries. Resetting it first and protecting it after would leave a
-# moment in which it inherits those rights.
-function Set-OnlyAccess([string]$Path, [string]$ServiceRights) {
+# Only these three entries, protected (nothing inherited from C:\, where every user may create folders),
+# written in one go: resetting first and protecting after would leave a moment in which it inherits those.
+function New-OnlyAccess([string]$ServiceRights) {
   $acl = New-Object Security.AccessControl.DirectorySecurity
   $acl.SetAccessRuleProtection($true, $false)
   foreach ($e in @(@("S-1-5-18", "FullControl"), @("S-1-5-32-544", "FullControl"), @("S-1-5-20", $ServiceRights))) {
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
       ([Security.Principal.SecurityIdentifier]$e[0]), $e[1], "ContainerInherit,ObjectInherit", "None", "Allow")))
   }
-  (Get-Item -LiteralPath $Path).SetAccessControl($acl)   # writes the access list only; the owner stays
+  return $acl
 }
-Set-OnlyAccess $InstallDir "ReadAndExecute"
-if (Get-ChildItem $InstallDir -Force) { Invoke-Icacls "$InstallDir\*" /reset /T /C /Q }   # everything inside inherits it
-foreach ($d in @((Join-Path $InstallDir "data"), $dataDir, $logs, $backupDir) | Select-Object -Unique) {   # the only folders the service account may write to
-  New-Item -ItemType Directory -Force -Path $d | Out-Null
-  if (-not $d.StartsWith($InstallDir + "\", [StringComparison]::OrdinalIgnoreCase)) {
-    # Outside the install folder (data_dir / backup_dir in config.toml): it holds the database, its password
-    # hashes and backups of it, so it gets the same protected access list, not whatever its parent allows.
-    Invoke-Icacls $d /setowner $SidAdmins /T /C /Q
-    Set-OnlyAccess $d "Modify"
-    if (Get-ChildItem $d -Force) { Invoke-Icacls "$d\*" /reset /T /C /Q }
-    Write-Host "Locked down $d (outside $InstallDir): only administrators, SYSTEM and the service can open it." -ForegroundColor Cyan
+function Set-OnlyAccess([string]$Path, [string]$ServiceRights) {
+  (Get-Item -LiteralPath $Path).SetAccessControl((New-OnlyAccess $ServiceRights))   # the access list only; the owner stays
+}
+function New-LockedFolder([string]$Path, [string]$ServiceRights) {
+  # created with its access list (Windows PowerShell 5.1 / .NET Framework), so it is never open in between
+  if ([IO.Directory].GetMethod("CreateDirectory", [type[]]@([string], [Security.AccessControl.DirectorySecurity]))) {
+    [IO.Directory]::CreateDirectory($Path, (New-OnlyAccess $ServiceRights)) | Out-Null
   } else {
+    New-Item -ItemType Directory -Path $Path | Out-Null
+    Set-OnlyAccess $Path $ServiceRights
+  }
+}
+$okOwners = @("S-1-5-32-544", "S-1-5-18", [Security.Principal.WindowsIdentity]::GetCurrent().User.Value,
+              "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")   # TrustedInstaller
+function Get-Owner([string]$Path, [string]$Root) {
+  try { return (Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value }
+  catch { throw "Cannot read who owns $Path, so it cannot be trusted. Remove $Root (or pick another folder) and re-run." }
+}
+# Every file and folder, not only the folder: taking ownership would otherwise adopt code or a database that
+# someone else left there. NETWORK SERVICE owns what the app itself wrote, but only where it may write.
+# The folder is locked first and checked after, so nothing can be added between the check and the lock.
+function Protect-Folder([string]$Root, [string]$ServiceRights, [string[]]$Writable) {
+  if (-not (Test-Path -LiteralPath $Root)) { New-LockedFolder $Root $ServiceRights; return }
+  $owner = Get-Owner $Root $Root
+  if ($okOwners -notcontains $owner) { throw "$Root is owned by '$owner', not by an administrator. Someone else may have made it: remove it (or pick another folder) and re-run." }
+  Set-OnlyAccess $Root $ServiceRights
+  if (Get-ChildItem -LiteralPath $Root -Force) { Invoke-Icacls "$Root\*" /reset /T /C /Q }   # everything inside inherits it
+  $writable = $Writable | ForEach-Object { $_.TrimEnd("\") + "\" }
+  foreach ($item in @(Get-ChildItem -Force -Recurse -LiteralPath $Root -ErrorAction Stop)) {
+    $owner = Get-Owner $item.FullName $Root
+    $inWritable = $writable | Where-Object { $item.FullName.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }
+    if ($okOwners -notcontains $owner -and -not ($owner -eq "S-1-5-20" -and $inWritable)) {
+      throw "$($item.FullName) is owned by '$owner', not by an administrator. Someone else may have put it there: remove it and re-run."
+    }
+  }
+  Invoke-Icacls $Root /setowner $SidAdmins /T /C /Q
+}
+$serviceDirs = @((Join-Path $InstallDir "data"), $dataDir, $logs, $backupDir) | Select-Object -Unique
+Protect-Folder $InstallDir "ReadAndExecute" $serviceDirs
+foreach ($d in $serviceDirs) {   # the only folders the service account may write to
+  if (Test-Inside $d) {
+    New-Item -ItemType Directory -Force -Path $d | Out-Null
     Invoke-Icacls $d /grant "${SidNetSvc}:(OI)(CI)M"
+  } elseif ($d -ine $InstallDir) {
+    # Outside the install folder (data_dir / backup_dir in config.toml): the database, its password hashes
+    # and copies of it. The same protected access list, not whatever its parent allows.
+    Protect-Folder $d "Modify" @($d)
+    Write-Host "Locked down $d (outside $InstallDir): only administrators, SYSTEM and the service can open it." -ForegroundColor Cyan
   }
 }
 
 # 4. The new Python environment, built next to the running one: if pip fails, nothing has changed yet.
+$oldVenv = Join-Path $InstallDir ".venv"; $keptVenv = Join-Path $InstallDir ".venv-old"
+if (Test-Path $keptVenv) {   # left by a run that was cut off: it is the working one if .venv is not
+  if (Test-Path $venvPy) { Remove-Item -Recurse -Force $keptVenv }
+  else { if (Test-Path $oldVenv) { Remove-Item -Recurse -Force $oldVenv }; Rename-Item $keptVenv ".venv" }
+}
 $newVenv = Join-Path $InstallDir ".venv-new"
 if (Test-Path $newVenv) { Remove-Item -Recurse -Force $newVenv }
 & $py.Source @pyArgs -m venv $newVenv
@@ -209,12 +247,12 @@ if ($upgrade -and (Test-Path (Join-Path $dataDir "vunscan.db"))) {
   if ((Invoke-VunScan @("backup")) -ne 0) { throw "The pre-upgrade backup failed (see above); nothing was changed." }
 }
 # Disabled first: the web task's 5-minute trigger would otherwise start the old version again mid-upgrade.
-# Registering the tasks again in step 8 turns them back on. If this script stops before then (port in use,
-# a copy or a step failing, or Ctrl+C), the finally block below puts the previous version back, turns the
-# tasks back on and starts the web UI, so a failed upgrade never leaves VunScan switched off or half-replaced.
-$script:tasksOff = @(); $script:codeMoved = $false; $script:venvMoved = $false; $finished = $false
+# Registering the tasks again in step 8 turns them back on. If anything up to the start check in step 9
+# fails (port in use, a copy or a step failing, the new version not answering, or Ctrl+C), the finally
+# block puts the previous program, environment and config.toml back, turns the tasks on and starts the web
+# UI, so a failed upgrade never leaves VunScan switched off or half-replaced.
+$script:tasksOff = @(); $script:moved = @(); $script:venvMoved = $false; $script:cfgSaved = $null; $finished = $false
 $prev = Join-Path $InstallDir "previous"
-$oldVenv = Join-Path $InstallDir ".venv"; $keptVenv = Join-Path $InstallDir ".venv-old"
 try {
   foreach ($t in "VunScan Web", "VunScan Scan") {
     $task = Get-ScheduledTask -TaskPath "\VunScan\" -TaskName $t -ErrorAction SilentlyContinue
@@ -232,13 +270,16 @@ try {
   }
   $sameFolder = (Resolve-Path $src).Path.TrimEnd("\") -ieq (Resolve-Path $InstallDir).Path.TrimEnd("\")
   if (-not $sameFolder) {
-    $prev = Join-Path $InstallDir "previous"
     if (Test-Path (Join-Path $InstallDir "vunscan")) {
       if (Test-Path $prev) { Remove-Item -Recurse -Force $prev }
       New-Item -ItemType Directory -Path $prev | Out-Null
-      Move-Item (Join-Path $InstallDir "vunscan") $prev                  # the whole folder: no stale files survive
-      $script:codeMoved = $true
       foreach ($f in "requirements.txt", "vunscan.cmd") { if (Test-Path (Join-Path $InstallDir $f)) { Copy-Item (Join-Path $InstallDir $f) $prev } }
+      foreach ($dir in "vunscan", "scripts", "docs") {   # whole folders: no stale files survive
+        if (Test-Path (Join-Path $InstallDir $dir)) {
+          $script:moved += $dir   # noted first: the finally block checks what is really where
+          Move-Item (Join-Path $InstallDir $dir) $prev
+        }
+      }
     }
     foreach ($dir in "vunscan", "scripts", "docs") {
       $target = Join-Path $InstallDir $dir
@@ -254,11 +295,12 @@ try {
   }
   # The old environment is renamed, not deleted: a rename either happens or not (a delete stopped halfway,
   # say by a file in use, would leave neither version able to run), and it is what a rollback needs.
-  if (Test-Path $keptVenv) { Remove-Item -Recurse -Force $keptVenv }
-  if (Test-Path $oldVenv) { Rename-Item $oldVenv ".venv-old"; $script:venvMoved = $true }
+  $script:venvMoved = Test-Path $oldVenv   # noted first, as above
+  if ($script:venvMoved) { Rename-Item $oldVenv ".venv-old" }
   Rename-Item $newVenv ".venv"
 
   # 6. Config: created once; afterwards only -Port / -ScanTimes change it. No password is ever stored in it.
+  if (Test-Path $cfg) { $script:cfgSaved = Read-Utf8 $cfg }   # put back if the upgrade stops
   if (-not (Test-Path $cfg)) {
     $text = (Read-Utf8 (Join-Path $InstallDir "config.example.toml")) `
       -replace 'CHANGE-ME-to-a-long-random-string', (New-RandomString 48) `
@@ -312,29 +354,69 @@ try {
   Register-ScheduledTask -TaskName "VunScan Scan" -TaskPath "\VunScan\" -Action $scanAction -Trigger $scanTriggers `
     -Principal $principal -Settings $scanSettings `
     -Description "Vulnerability scan. Last Run Result 0x1 = scan failed (see web UI > Scans); 0x2 = another scan was running; 0x3 = email failed. Output: $logs\scan.log" -Force | Out-Null
+
+  # 9. Start, and check that VunScan itself answers (not just that something accepts connections) before
+  # saying it worked: /healthz answers 200, or 503 until the first scan; anything else is not VunScan.
+  Start-ScheduledTask -TaskPath "\VunScan\" -TaskName "VunScan Web"
+  $up = $false
+  for ($i = 0; $i -lt 90 -and -not $up; $i++) {
+    Start-Sleep 1
+    $tcp = New-Object Net.Sockets.TcpClient
+    try { $up = $tcp.ConnectAsync("127.0.0.1", $Port).Wait(1000) -and $tcp.Connected } catch { $up = $false } finally { $tcp.Dispose() }
+  }
+  if ($up -and -not $https) {   # with HTTPS the server's own certificate may not be trusted here yet: the port check stands
+    $code = 0
+    for ($i = 0; $i -lt 10 -and $code -notin 200, 503; $i++) {
+      try { $code = [int](Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 "http://127.0.0.1:$Port/healthz").StatusCode }
+      catch { $code = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 } }
+      if ($code -notin 200, 503) { Start-Sleep 2 }
+    }
+    if ($code -notin 200, 503) {
+      Write-Host "Port $Port answers, but not like VunScan (/healthz gave $code)." -ForegroundColor Red
+      $up = $false
+    }
+  }
+  if (-not $up) {
+    Write-Host "The web UI did not start. Last lines of $logs\web.log:" -ForegroundColor Red
+    if (Test-Path "$logs\web.log") { Get-Content "$logs\web.log" -Tail 25 | Write-Host }
+    throw "VunScan Web is not answering on port $Port. Fix the error above (often config.toml), then re-run this script$(if ($upgrade) { ' (the previous version was put back meanwhile)' })."
+  }
   $finished = $true
 } finally {
   if (-not $finished) {
-    if ($script:venvMoved -and (Test-Path $keptVenv)) {
-      if (Test-Path $oldVenv) { Remove-Item -Recurse -Force $oldVenv -ErrorAction SilentlyContinue }
-      Rename-Item $keptVenv ".venv" -ErrorAction SilentlyContinue
+    $undone = $script:moved.Count -gt 0 -or $script:venvMoved
+    $stuck = @()
+    if ($undone) {   # the new version may be running already (step 9): stop it before putting the old one back
+      Stop-ScheduledTask -TaskPath "\VunScan\" -TaskName "VunScan Web" -ErrorAction SilentlyContinue
+      Start-Sleep 2
     }
-    if ($script:codeMoved -and (Test-Path (Join-Path $prev "vunscan"))) {
-      $codeDir = Join-Path $InstallDir "vunscan"
-      if (Test-Path $codeDir) { Remove-Item -Recurse -Force $codeDir -ErrorAction SilentlyContinue }
-      Move-Item (Join-Path $prev "vunscan") $InstallDir -ErrorAction SilentlyContinue
+    foreach ($dir in $script:moved) {
+      $from = Join-Path $prev $dir; $to = Join-Path $InstallDir $dir
+      if (-not (Test-Path $from)) { continue }   # stopped before it was moved
+      if (Test-Path $to) { Remove-Item -Recurse -Force $to -ErrorAction SilentlyContinue }
+      if (Test-Path $to) { $stuck += $to } else { Move-Item $from $InstallDir -ErrorAction SilentlyContinue }
+    }
+    if ($script:moved) {
       foreach ($f in "requirements.txt", "vunscan.cmd") {
         if (Test-Path (Join-Path $prev $f)) { Copy-Item -Force (Join-Path $prev $f) $InstallDir -ErrorAction SilentlyContinue }
       }
     }
+    if ($script:venvMoved -and (Test-Path $keptVenv)) {
+      if (Test-Path $oldVenv) { Remove-Item -Recurse -Force $oldVenv -ErrorAction SilentlyContinue }
+      if (Test-Path $oldVenv) { $stuck += $oldVenv } else { Rename-Item $keptVenv ".venv" -ErrorAction SilentlyContinue }
+    }
+    if (Test-Path $newVenv) { Remove-Item -Recurse -Force $newVenv -ErrorAction SilentlyContinue }
+    if ($null -ne $script:cfgSaved) { Write-Utf8 $cfg $script:cfgSaved }
     foreach ($t in $script:tasksOff) {
       Enable-ScheduledTask -TaskPath "\VunScan\" -TaskName $t -ErrorAction SilentlyContinue | Out-Null
     }
-    if ($script:tasksOff -contains "VunScan Web") {
+    if ($undone -or $script:tasksOff -contains "VunScan Web") {
       Start-ScheduledTask -TaskPath "\VunScan\" -TaskName "VunScan Web" -ErrorAction SilentlyContinue
     }
-    if ($script:codeMoved -or $script:venvMoved) {
-      Write-Host "The upgrade stopped; the previous version was put back and its tasks switched on again. If it does not start, restore the database backup made at the start of this run (README > Upgrade and roll back)." -ForegroundColor Yellow
+    if ($stuck) {
+      Write-Host "The upgrade stopped, and $($stuck -join ', ') could not be removed (a file in use?), so the previous version could not be put back fully. It is in $prev and ${keptVenv}: close what uses those files and re-run this script." -ForegroundColor Red
+    } elseif ($undone) {
+      Write-Host "The upgrade stopped; the previous version and config.toml were put back and the tasks switched on again. The new version had already opened the database: if the previous one does not start, restore the backup this run made (README > Upgrade and roll back)." -ForegroundColor Yellow
     } elseif ($script:tasksOff) {
       Write-Host "The upgrade stopped; the scheduled tasks were switched back on." -ForegroundColor Yellow
     }
@@ -342,7 +424,7 @@ try {
 }
 if (Test-Path $keptVenv) { Remove-Item -Recurse -Force $keptVenv -ErrorAction SilentlyContinue }   # upgraded: no longer needed
 
-# 9. Firewall: only the given network profile(s), and only the -AllowFrom addresses when given.
+# 10. Firewall (after the start check, which needs none: a failure here leaves the earlier rule in place): only the given network profile(s), and only the -AllowFrom addresses when given.
 if (-not $NoFirewall) {
   $existing = Get-NetFirewallRule -DisplayName "VunScan Web" -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($existing) {   # an upgrade keeps the earlier limits unless new ones are given: never widen access silently
@@ -366,32 +448,6 @@ if (-not $NoFirewall) {
   }
 }
 
-# 10. Start, and check that VunScan itself answers (not just that something accepts connections) before
-# saying it worked: /healthz answers 200, or 503 until the first scan; anything else is not VunScan.
-Start-ScheduledTask -TaskPath "\VunScan\" -TaskName "VunScan Web"
-$up = $false
-for ($i = 0; $i -lt 90 -and -not $up; $i++) {
-  Start-Sleep 1
-  $tcp = New-Object Net.Sockets.TcpClient
-  try { $up = $tcp.ConnectAsync("127.0.0.1", $Port).Wait(1000) -and $tcp.Connected } catch { $up = $false } finally { $tcp.Dispose() }
-}
-if ($up -and -not $https) {   # with HTTPS the server's own certificate may not be trusted here yet: the port check stands
-  $code = 0
-  for ($i = 0; $i -lt 10 -and $code -notin 200, 503; $i++) {
-    try { $code = [int](Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 "http://127.0.0.1:$Port/healthz").StatusCode }
-    catch { $code = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 } }
-    if ($code -notin 200, 503) { Start-Sleep 2 }
-  }
-  if ($code -notin 200, 503) {
-    Write-Host "Port $Port answers, but not like VunScan (/healthz gave $code)." -ForegroundColor Red
-    $up = $false
-  }
-}
-if (-not $up) {
-  Write-Host "The web UI did not start. Last lines of $logs\web.log:" -ForegroundColor Red
-  if (Test-Path "$logs\web.log") { Get-Content "$logs\web.log" -Tail 25 | Write-Host }
-  throw "VunScan Web is not answering on port $Port. Fix the error above (often config.toml), then run: Start-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web'"
-}
 
 $scheme = if ($https) { "https" } else { "http" }
 $cmd = Join-Path $InstallDir "vunscan.cmd"

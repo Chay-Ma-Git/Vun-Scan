@@ -188,26 +188,40 @@ jobs:
       - name: A failed upgrade puts the previous version back
         shell: powershell
         run: |
-          # A program running from the old environment (someone's vunscan.cmd, say) stops the upgrade after the
-          # new code is in place. The previous code and environment must come back, and the tasks on.
-          Set-Content C:\VunScan\vunscan\_old_marker.py "# the installed version"
-          $p = Start-Process -PassThru -WindowStyle Hidden C:\VunScan\.venv\Scripts\python.exe -ArgumentList '-c "import time; time.sleep(900)"'
-          Start-Sleep 2
-          if ($p.HasExited) { throw "the test's background python did not keep running" }
-          $failed = $false
-          try { & .\scripts\install-windows.ps1 -InstallDir C:\VunScan } catch { $failed = $true; Write-Host "stopped as expected: $_" }
-          Stop-Process -Id $p.Id -Force; Start-Sleep 2
-          if (-not $failed) { throw "the upgrade did not stop although the old environment was in use" }
-          if (-not (Test-Path C:\VunScan\vunscan\_old_marker.py)) { throw "the previous code was not put back" }
-          if (-not (Test-Path C:\VunScan\.venv\Scripts\python.exe)) { throw "no working environment left" }
-          if (Test-Path C:\VunScan\.venv-old) { throw ".venv-old left behind" }
-          foreach ($t in "VunScan Web", "VunScan Scan") {
-            if ((Get-ScheduledTask -TaskPath "\VunScan\" -TaskName $t).State -eq "Disabled") { throw "$t was left switched off" }
+          # Two broken builds: one fails while the database is set up (step 7), one whose web UI never
+          # answers (step 9). Each time the previous code, environment and config.toml must come back,
+          # with the tasks on and the web UI answering.
+          foreach ($case in @(@{ file = "__main__.py"; says = "tidy up" }, @{ file = "web.py"; says = "not answering" })) {
+            Set-Content C:\VunScan\vunscan\_old_marker.py "# the installed version"
+            $cfgBefore = Get-Content C:\VunScan\config.toml -Raw
+            if (Test-Path C:\broken) { Remove-Item -Recurse -Force C:\broken }
+            New-Item -ItemType Directory C:\broken | Out-Null
+            foreach ($i in "vunscan", "scripts", "docs", "requirements.txt", "config.example.toml", "inventory-sample.csv", "README.md", "THIRD_PARTY_NOTICES.md", "vunscan.cmd") {
+              if (Test-Path $i) { Copy-Item -Recurse $i C:\broken\ }
+            }
+            Set-Content "C:\broken\vunscan\$($case.file)" "raise SystemExit('broken build')"
+            $err = ""
+            try { & C:\broken\scripts\install-windows.ps1 -InstallDir C:\VunScan -Port 8082 } catch { $err = "$_" }
+            Write-Host "stopped with: $err"
+            if ($err -notmatch $case.says) { throw "broken $($case.file): the upgrade did not stop where expected" }
+            if (-not (Test-Path C:\VunScan\vunscan\_old_marker.py)) { throw "broken $($case.file): the previous code was not put back" }
+            if ((Get-Content C:\VunScan\vunscan\$($case.file) -Raw) -match "broken build") { throw "broken $($case.file): the broken file is still installed" }
+            foreach ($left in ".venv-old", ".venv-new") { if (Test-Path "C:\VunScan\$left") { throw "broken $($case.file): $left left behind" } }
+            if ((Get-Content C:\VunScan\config.toml -Raw) -ne $cfgBefore) { throw "broken $($case.file): config.toml was not put back" }
+            foreach ($t in "VunScan Web", "VunScan Scan") {
+              if ((Get-ScheduledTask -TaskPath "\VunScan\" -TaskName $t).State -eq "Disabled") { throw "broken $($case.file): $t was left switched off" }
+            }
+            & C:\VunScan\vunscan.cmd user list
+            if ($LASTEXITCODE -ne 0) { throw "broken $($case.file): the restored version does not run" }
+            $code = 0
+            for ($i = 0; $i -lt 60 -and $code -notin 200, 503; $i++) {
+              Start-Sleep 1
+              try { $code = (Invoke-WebRequest -UseBasicParsing http://localhost:8081/healthz).StatusCode } catch { if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode } }
+            }
+            if ($code -notin 200, 503) { throw "broken $($case.file): the previous web UI is not answering on 8081" }
+            Remove-Item C:\VunScan\vunscan\_old_marker.py
           }
-          & C:\VunScan\vunscan.cmd user list
-          if ($LASTEXITCODE -ne 0) { throw "the restored version does not run" }
-          Remove-Item C:\VunScan\vunscan\_old_marker.py
-          # ...and the next upgrade goes through
+          # ...and the next good upgrade goes through and cleans up
           & .\scripts\install-windows.ps1 -InstallDir C:\VunScan
           if (Test-Path C:\VunScan\.venv-old) { throw ".venv-old left after a good upgrade" }
       - name: Uninstall

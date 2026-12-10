@@ -57,9 +57,9 @@ class Env:
     def set_cves(self, cves):
         (self.fix / "nvd" / "x.json").write_text(json.dumps({"vulnerabilities": [{"cve": c} for c in cves]}))
 
-    def set_kev(self, ids):
+    def set_kev(self, ids, added="2022-03-03"):
         (self.fix / "kev.json").write_text(json.dumps({"vulnerabilities": [
-            {"cveID": i, "dateAdded": "2022-03-03", "dueDate": "2022-03-24"} for i in ids]}))
+            {"cveID": i, "dateAdded": added, "dueDate": "2099-03-24"} for i in ids]}))
 
     def set_osv(self, data):
         (self.fix / "osv.json").write_text(json.dumps(data))
@@ -594,3 +594,77 @@ def test_keywords_separated_by_semicolons_in_the_form(site):
     op.post("/assets", data={"name": "nas", "keywords": "Nasuni; Nasuni Edge", "category": "Other", "quantity": "1"},
             headers=O, follow_redirects=False)
     assert json.loads(_assets(database)[0]["keywords"]) == ["Nasuni", "Nasuni Edge"]
+
+
+# ---------- second look: regressions the first fixes introduced ----------
+def test_upgraded_own_package_closes_without_keeping_the_old_decision(tmp_path):
+    e = Env(tmp_path, self_monitor=True)
+    e.add("ps", ["o:dell:powerstoreos"], "3.6.0.0")
+    vuln = {"id": "GHSA-aaaa-bbbb-cccc", "aliases": [], "summary": "anyio flaw", "database_specific": {"severity": "HIGH"},
+            "affected": [{"package": {"name": "anyio"}, "ranges": [{"events": [{"introduced": "0"}, {"fixed": "99"}]}]}]}
+    e.set_osv({"anyio": [vuln]})
+    e.scan()
+    e.x("UPDATE findings SET status='risk_accepted', status_by='alice', accepted_until='2099-01-01'")
+    e.set_osv({})          # the package was upgraded
+    e.scan()
+    assert e.q("SELECT resolved_from FROM findings") == [{"resolved_from": None}]
+    e.set_osv({"anyio": [vuln]})
+    e.scan()
+    assert e.q("SELECT status FROM findings") == [{"status": "new"}]
+
+
+def test_rejected_cve_says_so(e):
+    e.add("ps", ["o:dell:powerstoreos"], "3.6.0.0")
+    c1 = cve("CVE-2099-0100", one("cpe:2.3:o:dell:powerstoreos:*:*:*:*:*:*:*:*", versionEndExcluding="4.0"))
+    e.set_cves([c1])
+    e.scan()
+    e.set_cves([dict(c1, vulnStatus="Rejected", lastModified="2099-03-01T00:00:00.000")])
+    e.scan()
+    assert e.open() == set()
+    assert "rejected" in e.q("SELECT note FROM history WHERE action='Resolved automatically'")[0]["note"]
+
+
+def test_newly_listed_kev_cve_is_reported_even_when_first_seen_now(e, monkeypatch):
+    e.cfg.min_severity = "HIGH"
+    e.cfg.smtp_host, e.cfg.mail_to = "relay", ["t@x"]
+    FakeSMTP.sent = []
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+    e.add("ps", ["o:dell:powerstoreos"], "3.6.0.0")
+    base = cve("CVE-2099-0100", one("cpe:2.3:o:dell:powerstoreos:*:*:*:*:*:*:*:*", versionEndExcluding="4.0"))
+    e.set_cves([base])
+    e.scan()
+    e.set_cves([base, cve("CVE-2099-0101", one("cpe:2.3:o:dell:powerstoreos:*:*:*:*:*:*:*:*", versionEndExcluding="4.0"),
+                          sev="MEDIUM", score=5.0)])
+    e.set_kev(["CVE-2099-0101"], added=datetime.now().date().isoformat())   # a zero-day: published and listed today
+    r = e.scan()
+    assert r["kev_new"] == ["CVE-2099-0101"]
+    notifier.after_scan(e.cfg, e.db, r)
+    assert any("CVE-2099-0101" in body(msg) for msg in FakeSMTP.sent)
+
+
+def test_osv_finding_with_a_low_severity_follows_min_severity(mail):
+    cfg, database, aid = mail
+    cfg.min_severity = "HIGH"
+    with database.connect() as c:
+        c.execute("INSERT INTO cves (id, vuln_status, description, severity) VALUES ('GHSA-low1-low1-low1','OSV','minor','LOW')")
+        c.execute("INSERT INTO findings (asset_id, cve_id, confidence, first_seen, last_seen) "
+                  "VALUES (?,'GHSA-low1-low1-low1','confirmed','x','x')", (aid,))
+    assert notifier.after_scan(cfg, database, {"status": "ok", "scan_id": 1, "kev_new": [], "warnings": []}) is False
+
+
+def test_v6_upgrade_unpins_even_after_a_version_change(e):
+    aid = e.add("r740s", ["o:dell:idrac9_firmware", "o:dell:emc_idrac9_firmware@6.10"], "7.00")
+    e.x("UPDATE assets SET preset='dell-idrac9' WHERE id=?", aid)
+    e.x("PRAGMA user_version = 5")
+    dbm.Database(e.cfg.db_path)
+    assert json.loads(e.q("SELECT identifiers FROM assets")[0]["identifiers"]) == \
+        ["o:dell:idrac9_firmware", "o:dell:emc_idrac9_firmware"]
+
+
+def test_a_file_in_the_identifiers_field_is_refused_politely(site):
+    app, _ = site
+    op = sign_in(app, "otto", "operator-password")
+    cl = TestClient(app, raise_server_exceptions=False)
+    cl.cookies = op.cookies
+    r = cl.post("/assets", data={"keywords": "k"}, files={"identifiers": ("i.txt", b"x")}, headers=O, follow_redirects=False)
+    assert r.status_code < 500

@@ -254,12 +254,16 @@ class Database:
                               (json.dumps(idents), json.dumps(kws), a["id"]))
                 c.execute("PRAGMA user_version = 5")
             if version < 6:   # an earlier v5 upgrade wrote the version of the day into the names it added
-                # ("...@6.10"): such a name never follows a later version change. Pins equal to the asset's
-                # current version add nothing today, so they go: the name follows the asset's version again.
-                for a in c.execute("SELECT id, version, identifiers FROM assets WHERE preset != '' AND version != ''"):
+                # ("...@6.10"): such a name never follows a later version change. The names v5 added are the
+                # preset's, so a pinned preset name goes back to unpinned, whatever version it was pinned to
+                # (the asset may have been upgraded since). Other pins are the team's own and stay.
+                from .presets import BY_KEY, expand
+                for a in c.execute("SELECT id, preset, model, identifiers FROM assets WHERE preset != ''").fetchall():
+                    if a["preset"] not in BY_KEY:
+                        continue
+                    names = {i.split("@")[0] for i in expand(BY_KEY[a["preset"]], a["model"], "", "")}
                     idents = loads(a["identifiers"])
-                    fixed = [i.split("@")[0] if "@" in i and i.split("@", 1)[1].split("#")[0] == a["version"] else i
-                             for i in idents]
+                    fixed = [i.split("@")[0] if "@" in i and i.split("@")[0] in names else i for i in idents]
                     if fixed != idents:
                         c.execute("UPDATE assets SET identifiers=? WHERE id=?", (json.dumps(fixed), a["id"]))
                 c.execute("PRAGMA user_version = 6")

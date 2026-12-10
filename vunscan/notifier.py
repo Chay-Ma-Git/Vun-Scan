@@ -21,6 +21,12 @@ _env.filters["safe_url"] = safe_url
 
 CARDS, LISTED = 25, 500
 UNSCORED_SENT = 2   # findings.notified: emailed while NVD had no score; emailed again once it has one
+
+
+def unscored(severity) -> bool:
+    """No severity at all (NVD's backlog, a keyword match): not the same as low. An OSV advisory or a
+    Cisco advisory with a severity but no CVSS score is scored for this purpose."""
+    return (severity or "NONE").upper() == "NONE"
 SEV_COLORS = {"CRITICAL": "#B4123A", "HIGH": "#C2410C", "MEDIUM": "#A16207", "LOW": "#1D5FBF", "NONE": "#5B6472"}
 
 
@@ -37,7 +43,7 @@ def _digest_rows(database: dbm.Database, finding_ids: list[int]) -> list[dict]:
     for r in rows:
         g = grouped.setdefault(r["cve_id"], {
             "cve": r["cve_id"], "severity": r["severity"] or "NONE", "score": r["cvss_score"], "kev": r["kev"],
-            "label": "NOT SCORED" if r["cvss_score"] is None and (r["severity"] or "NONE") == "NONE" else (r["severity"] or "NONE"),
+            "label": "NOT SCORED" if unscored(r["severity"]) else r["severity"],
             "epss": r["epss"], "desc": (r["description"] or "")[:220] + ("..." if len(r["description"] or "") > 220 else ""),
             "fixed_in": r["fixed_in"], "fixes": [], "assets": [], "due": r["due_date"], "units": 0,
             "confidence": cpe.CONFIDENCE_LABELS.get(r["confidence"], r["confidence"]),
@@ -161,9 +167,8 @@ def after_scan(cfg: Config, database: dbm.Database, result: dict) -> bool:
         # Not scored yet (NVD's backlog, a keyword match, a Cisco stand-in): unknown is not "low". It is
         # emailed now, as "not scored" (waiting for a score that may never come would mean nobody hears of
         # it), and once more when NVD scores it at or above min_severity.
-        scored = {r["id"] for r in rows if r["cvss_score"] is not None}
-        ids = [r["id"] for r in rows if (r["notified"] == 0 and r["cvss_score"] is None)
-               or (r["id"] in scored and severity_ok(r["severity"], cfg.min_severity))]
+        ids = [r["id"] for r in rows if (r["notified"] == 0 and unscored(r["severity"]))
+               or (not unscored(r["severity"]) and severity_ok(r["severity"], cfg.min_severity))]
         seen = set(ids)
         for part in dbm.chunks(result.get("kev_new") or []):
             ids += [r[0] for r in c.execute(f"SELECT id FROM findings WHERE cve_id IN ({','.join('?'*len(part))}) "
@@ -187,7 +192,7 @@ def after_scan(cfg: Config, database: dbm.Database, result: dict) -> bool:
         if ids:
             for part in dbm.chunks(ids):
                 c.execute(f"UPDATE findings SET notified=CASE WHEN id IN (SELECT f.id FROM findings f JOIN cves "
-                          f"ON cves.id=f.cve_id WHERE cves.cvss_score IS NULL) THEN {UNSCORED_SENT} ELSE 1 END "
+                          f"ON cves.id=f.cve_id WHERE COALESCE(cves.severity, 'NONE') IN ('', 'NONE')) THEN {UNSCORED_SENT} ELSE 1 END "
                           f"WHERE id IN ({','.join('?'*len(part))})", part)
     if partly:
         raise partly
