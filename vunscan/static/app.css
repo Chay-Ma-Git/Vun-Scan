@@ -254,7 +254,7 @@ main:focus{outline:none}
 .status-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:var(--sp-1h);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 20%,transparent)}
 .status-dot.bad{background:var(--red);box-shadow:0 0 0 3px color-mix(in srgb,var(--red) 22%,transparent)}
 .status-dot.warn{background:var(--orange);box-shadow:0 0 0 3px color-mix(in srgb,var(--orange) 22%,transparent)}
-main{min-width:0;padding:var(--sp-6) var(--sp-8) calc(var(--sp-8) * 2);max-width:var(--content-max);container:content/inline-size}   /* page layouts adapt to the space they get (sidebar shown or hidden), not the window */
+main{min-width:0;padding:var(--sp-6) var(--sp-8) calc(var(--sp-8) * 2);max-width:var(--content-max);width:100%;margin-inline:auto;container:content/inline-size}   /* page layouts adapt to the space they get (sidebar shown or hidden), not the window */
 
 /* toolbar + large title */
 .page-head>div{min-width:0;overflow-wrap:anywhere}

@@ -227,7 +227,14 @@
     $$('[data-tab]', sheet).forEach(b => b.addEventListener('click', () => tab(b.dataset.tab)));
     $$('[data-goto]', sheet).forEach(a => a.addEventListener('click', e => { e.preventDefault(); tab(a.dataset.goto); }));
     $$('[data-close-sheet]', sheet).forEach(b => b.addEventListener('click', () => sheet.close()));
-    sheet.addEventListener('click', e => { if (e.target === sheet) sheet.close(); });
+    // Close on a click on the backdrop only: the press must start AND end outside the window. A text
+    // selection that starts in a field and is released outside the window fires a click on the dialog
+    // too, and closing then threw away what the person was typing.
+    const outside = e => { const r = sheet.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; };
+    let downOutside = false;
+    sheet.addEventListener('pointerdown', e => { downOutside = e.target === sheet && outside(e); });
+    sheet.addEventListener('click', e => { if (downOutside && e.target === sheet && outside(e)) sheet.close(); downOutside = false; });
 
     let catalog = [];
     async function open(which = 'asset') {
@@ -357,13 +364,21 @@
 
   // ---------- scan polling ----------
   const POLL_MS = 4000;
+  // Never reload under an open window or a half-filled form: wait until the window is closed.
+  function reloadWhenIdle() {
+    const busyNow = () => document.querySelector('dialog[open]');
+    if (!busyNow()) return location.reload();
+    const banner = $('#running-banner');
+    if (banner) banner.textContent = 'The scan finished. This page refreshes when you close the open window.';
+    const t = setInterval(() => { if (!busyNow()) { clearInterval(t); location.reload(); } }, 500);
+  }
   function pollScan() {
     let misses = 0;
     const t = setInterval(async () => {
       try {
         const j = await api('/api/scan-status', null, 'GET');
         misses = 0;
-        if (!j.running) { clearInterval(t); location.reload(); }
+        if (!j.running) { clearInterval(t); reloadWhenIdle(); }
       } catch (e) {
         if (++misses < 5) return;          // a missed poll is retried on the next tick...
         clearInterval(t);                  // ...but not forever
