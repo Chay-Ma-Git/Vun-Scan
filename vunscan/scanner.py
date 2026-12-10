@@ -476,6 +476,13 @@ class Scanner:
                 idents = asset_identities(a)
                 keys = [i.key for i in idents] + [f"kw:{k.strip().lower()}" for k in dbm.loads(a["keywords"]) if k.strip()]
                 unwatched = not keys and a["id"] not in extra   # nothing left to match: its findings close
+                # What the last scan watched for this group: a finding that goes because an identifier or keyword
+                # was taken off (and nothing else changed) keeps the team's decision for when it is put back.
+                last = dbm.loads(a["watched"] or "{}") if "watched" in a.keys() else {}
+                watching = {"keys": sorted(set(keys)), "version": a["version"] or "", "update": a["version_update"] or ""}
+                narrowed = bool(set(last.get("keys", [])) - set(keys)) and \
+                    (last.get("version"), last.get("update")) == (watching["version"], watching["update"])
+                c.execute("UPDATE assets SET watched=? WHERE id=?", (json.dumps(watching), a["id"]))
                 keys = keys or ["-"]
                 q = ",".join("?" * len(keys))
                 rows = c.execute(f"""SELECT cves.*, GROUP_CONCAT(cp.product_key) AS pkeys FROM cves
@@ -545,15 +552,15 @@ class Scanner:
                         continue
                     if unwatched:
                         self._auto_resolve(c, f, now, "The asset group no longer has product identifiers or keywords to watch.")
-                    elif cid not in candidates and (st := c.execute("SELECT vuln_status FROM cves WHERE id=?",
-                                                                    (cid,)).fetchone()) and st[0] == "Rejected":
+                    elif (st := c.execute("SELECT vuln_status FROM cves WHERE id=?", (cid,)).fetchone()) \
+                            and st[0] == "Rejected":
                         self._auto_resolve(c, f, now, "NVD rejected this CVE record.", remember=False)
-                    elif cid not in candidates and c.execute("SELECT 1 FROM cve_products WHERE cve_id=? LIMIT 1",
-                                                             (cid,)).fetchone():
-                        # NVD still links it to a product, but not to one this group names now: the identifier or
-                        # keyword that found it was taken off. If it is put back, the team's decision comes back.
+                    elif narrowed and cid not in candidates:
+                        # An identifier or keyword was taken off this group since the last scan, its version
+                        # is the same, and the finding went with it. If it is put back, the decision comes back.
                         self._auto_resolve(c, f, now, "The identifier or keyword that matched it was removed from the asset group.")
-                    elif cid in candidates and not dbm.loads(candidates[cid]["configurations"]):
+                    elif (cid in candidates and not dbm.loads(candidates[cid]["configurations"])) or \
+                            (cid not in candidates and st and st[0] not in ("OSV", "Cisco")):
                         self._auto_resolve(c, f, now, "NVD's record no longer names this product.", remember=False)
                     else:
                         self._auto_resolve(c, f, now, "The current version no longer matches the affected ranges."

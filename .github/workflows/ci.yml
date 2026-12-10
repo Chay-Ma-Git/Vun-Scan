@@ -224,6 +224,7 @@ jobs:
           # ...and the next good upgrade goes through and cleans up
           & .\scripts\install-windows.ps1 -InstallDir C:\VunScan
           if (Test-Path C:\VunScan\.venv-old) { throw ".venv-old left after a good upgrade" }
+          if (Get-ChildItem -Force -Directory C:\VunScan -Filter ".venv-remove-*") { throw "old environment left after a good upgrade" }
       - name: Uninstall
         shell: powershell
         run: |

@@ -668,3 +668,62 @@ def test_a_file_in_the_identifiers_field_is_refused_politely(site):
     cl.cookies = op.cookies
     r = cl.post("/assets", data={"keywords": "k"}, files={"identifiers": ("i.txt", b"x")}, headers=O, follow_redirects=False)
     assert r.status_code < 500
+
+
+# ---------- third look: why a finding went (Cisco, shared keywords) ----------
+from vunscan.scanner import CISCO_MARK, store_cisco_cve  # noqa: E402
+
+ADV = {"url": "", "published": "2099-01-01", "updated": "2099-01-02", "title": "Cisco flaw", "score": 8.6, "severity": "HIGH"}
+
+def match(e, extra):
+    with e.db.connect() as c:
+        assets = c.execute("SELECT * FROM assets WHERE active=1").fetchall()
+    return Scanner(e.cfg, e.db)._match(assets, extra)
+
+def hit(cid):
+    return {cid: ("confirmed", [CISCO_MARK + "x: nx-os 9.4(2) is affected"], "9.4(3)")}
+
+def test_cisco_identifier_removed_forgets_decision(e):
+    aid = e.add("sw", ["o:cisco:nx-os", "h:cisco:mds_9132t"], "9.4(2)")
+    with e.db.connect() as c:
+        store_cisco_cve(c, "CVE-2099-7001", ADV)
+    match(e, {aid: hit("CVE-2099-7001")})
+    e.x("UPDATE findings SET status='risk_accepted', status_by='alice', accepted_until='2099-01-01'")
+    e.x("UPDATE assets SET identifiers=? WHERE id=?", json.dumps(["h:cisco:mds_9132t"]), aid)  # identifier removed
+    match(e, {})          # no Cisco query for this asset any more
+    f = e.q("SELECT status, resolved_from FROM findings")[0]
+    note = e.q("SELECT note FROM history WHERE action='Resolved automatically'")[0]["note"]
+    e.x("UPDATE assets SET identifiers=? WHERE id=?", json.dumps(["o:cisco:nx-os", "h:cisco:mds_9132t"]), aid)
+    match(e, {aid: hit("CVE-2099-7001")})
+    assert f["resolved_from"] == "risk_accepted", (f, note)
+    assert e.q("SELECT status, accepted_until FROM findings") == [{"status": "risk_accepted", "accepted_until": "2099-01-01"}]
+
+def test_cisco_version_change_restores_decision(e):
+    # NVD knows the CVE but links it to a product key this asset does not name (another asset does)
+    e.set_cves([cve("CVE-2099-7002", one("cpe:2.3:o:cisco:ios_xe:*:*:*:*:*:*:*:*", versionEndExcluding="17.9"))])
+    aid = e.add("sw", ["o:cisco:nx-os"], "9.4(2)")
+    e.add("rtr", ["o:cisco:ios_xe"], "17.12")
+    e.scan()
+    match(e, {aid: hit("CVE-2099-7002")})
+    e.x("UPDATE findings SET status='risk_accepted', status_by='alice', accepted_until='2099-01-01'")
+    e.x("UPDATE assets SET version='9.4(3)' WHERE id=?", aid)      # upgraded: Cisco no longer lists it
+    match(e, {aid: {}})
+    f = e.q("SELECT status, resolved_from FROM findings WHERE asset_id=?", aid)[0]
+    note = e.q("SELECT note FROM history WHERE action='Resolved automatically'")[0]["note"]
+    assert f["resolved_from"] is None, (f, note)
+
+def test_keyword_reworded_second_asset_remembers(e):
+    c1 = cve("CVE-2099-7003", one("cpe:2.3:a:acme:other:*:*:*:*:*:*:*:*", versionEndExcluding="2.0"), desc="flaw in foo widget")
+    e.set_cves([c1])
+    a = e.add("a", [], keywords=["foo widget"])
+    b = e.add("b", [], keywords=["foo widget"])
+    e.add("c", ["a:acme:other"], "3.0")       # watches the product NVD names (not affected)
+    e.scan()
+    assert {r["asset_id"] for r in e.q("SELECT asset_id FROM findings")} == {a, b}
+    e.x("UPDATE findings SET status='risk_accepted', status_by='alice', accepted_until='2099-01-01'")
+    c2 = dict(c1, descriptions=[{"lang": "en", "value": "flaw in another thing"}], lastModified="2099-03-01T00:00:00.000")
+    e.set_cves([c2])
+    e.scan()
+    rows = e.q("SELECT asset_id, status, resolved_from FROM findings ORDER BY asset_id")
+    notes = [r["note"] for r in e.q("SELECT note FROM history WHERE action='Resolved automatically' ORDER BY finding_id")]
+    assert rows[0]["resolved_from"] == rows[1]["resolved_from"], (rows, notes)

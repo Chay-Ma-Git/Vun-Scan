@@ -178,9 +178,10 @@ def today() -> str:
 MIGRATIONS = [
     ("scans", "warnings", "TEXT NOT NULL DEFAULT ''"),   # optional sources that could not be read (scan still ok)
     ("assets", "verified_at", "TEXT"),                    # when someone last confirmed the version is current
-    ("findings", "resolved_from", "TEXT"),
+    ("findings", "resolved_from", "TEXT"),                # status before the scanner closed it, restored if it returns
     ("cves", "fetched_at", "TEXT"),                       # when NVD's record was last fetched (refresh of open findings)
-    ("users", "logout_at", "INTEGER NOT NULL DEFAULT 0"),  # Sign Out: cookies issued before this stop working                # status before the scanner closed it, restored if it returns
+    ("users", "logout_at", "INTEGER NOT NULL DEFAULT 0"),  # Sign Out: cookies issued before this stop working
+    ("assets", "watched", "TEXT"),                         # what the last scan watched for it (to tell why a finding went)
 ]
 
 

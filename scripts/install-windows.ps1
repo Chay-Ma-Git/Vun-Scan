@@ -108,7 +108,9 @@ foreach ($d in @($dataDir, $backupDir) | Where-Object { -not (Test-Inside $_) -a
   }
   if ([IO.Path]::GetPathRoot($d).TrimEnd("\") -ieq $d) { throw "$d is a whole drive. Point data_dir / backup_dir in config.toml to a folder of its own, e.g. $d\VunScanData." }
   if (Test-Path $d) {
-    $foreign = @(Get-ChildItem -Force -LiteralPath $d | Where-Object { $_.Name -notmatch '^(vunscan.*|backups)$' })
+    $mine = @($dataDir, $backupDir) | ForEach-Object { Split-Path -Leaf $_ }   # e.g. a backup folder inside data_dir
+    $foreign = @(Get-ChildItem -Force -LiteralPath $d | Where-Object {
+      $_.Name -notmatch '^(vunscan.*|backups|tls-.*)$' -and $mine -notcontains $_.Name })   # tls-*: left by an HTTPS start cut short
     if ($foreign) {
       throw "$d also holds things that are not VunScan's ($(($foreign | Select-Object -First 3 | ForEach-Object Name) -join ', ')). Its permissions are about to be limited to administrators and the service: point data_dir / backup_dir in config.toml to a folder of its own."
     }
@@ -191,12 +193,7 @@ function Get-Owner([string]$Path, [string]$Root) {
 # Every file and folder, not only the folder: taking ownership would otherwise adopt code or a database that
 # someone else left there. NETWORK SERVICE owns what the app itself wrote, but only where it may write.
 # The folder is locked first and checked after, so nothing can be added between the check and the lock.
-function Protect-Folder([string]$Root, [string]$ServiceRights, [string[]]$Writable) {
-  if (-not (Test-Path -LiteralPath $Root)) { New-LockedFolder $Root $ServiceRights; return }
-  $owner = Get-Owner $Root $Root
-  if ($okOwners -notcontains $owner) { throw "$Root is owned by '$owner', not by an administrator. Someone else may have made it: remove it (or pick another folder) and re-run." }
-  Set-OnlyAccess $Root $ServiceRights
-  if (Get-ChildItem -LiteralPath $Root -Force) { Invoke-Icacls "$Root\*" /reset /T /C /Q }   # everything inside inherits it
+function Test-Owners([string]$Root, [string[]]$Writable) {
   $writable = $Writable | ForEach-Object { $_.TrimEnd("\") + "\" }
   foreach ($item in @(Get-ChildItem -Force -Recurse -LiteralPath $Root -ErrorAction Stop)) {
     $owner = Get-Owner $item.FullName $Root
@@ -204,6 +201,26 @@ function Protect-Folder([string]$Root, [string]$ServiceRights, [string[]]$Writab
     if ($okOwners -notcontains $owner -and -not ($owner -eq "S-1-5-20" -and $inWritable)) {
       throw "$($item.FullName) is owned by '$owner', not by an administrator. Someone else may have put it there: remove it and re-run."
     }
+  }
+}
+# Every file and folder, not only the folder: taking ownership would otherwise adopt code or a database that
+# someone else left there. NETWORK SERVICE owns what the app itself wrote, but only where it may write.
+# Checked before anything changes (a refusal leaves the running install as it was), then locked, then
+# checked again for anything added in between.
+function Protect-Folder([string]$Root, [string]$ServiceRights, [string[]]$Writable) {
+  if (-not (Test-Path -LiteralPath $Root)) { New-LockedFolder $Root $ServiceRights; return }
+  $owner = Get-Owner $Root $Root
+  $rootWritable = $Writable | Where-Object { $_.TrimEnd("\") -ieq $Root.TrimEnd("\") }   # made by the service itself
+  if ($okOwners -notcontains $owner -and -not ($owner -eq "S-1-5-20" -and $rootWritable)) {
+    throw "$Root is owned by '$owner', not by an administrator. Someone else may have made it: remove it (or pick another folder) and re-run."
+  }
+  Test-Owners $Root $Writable
+  Set-OnlyAccess $Root $ServiceRights
+  if (Get-ChildItem -LiteralPath $Root -Force) { Invoke-Icacls "$Root\*" /reset /T /C /Q }   # everything inside inherits it
+  try { Test-Owners $Root $Writable }
+  catch {   # added while this ran: leave the service able to write where it could, then stop
+    foreach ($d in $Writable | Where-Object { Test-Path $_ }) { & icacls $d /grant "${SidNetSvc}:(OI)(CI)M" | Out-Null }
+    throw
   }
   Invoke-Icacls $Root /setowner $SidAdmins /T /C /Q
 }
@@ -223,9 +240,19 @@ foreach ($d in $serviceDirs) {   # the only folders the service account may writ
 
 # 4. The new Python environment, built next to the running one: if pip fails, nothing has changed yet.
 $oldVenv = Join-Path $InstallDir ".venv"; $keptVenv = Join-Path $InstallDir ".venv-old"
-if (Test-Path $keptVenv) {   # left by a run that was cut off: it is the working one if .venv is not
-  if (Test-Path $venvPy) { Remove-Item -Recurse -Force $keptVenv }
-  else { if (Test-Path $oldVenv) { Remove-Item -Recurse -Force $oldVenv }; Rename-Item $keptVenv ".venv" }
+Get-ChildItem -Force -Directory $InstallDir -Filter ".venv-remove-*" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+# Left by a run that could not finish its rollback: put the previous version back first, so this run
+# starts from a working install and does not delete the only working copy.
+if (Test-Path $keptVenv) {
+  if (Test-Path $oldVenv) { Remove-Item -Recurse -Force $oldVenv }   # the new one, half removed
+  Rename-Item $keptVenv ".venv"
+}
+$prevDir = Join-Path $InstallDir "previous"
+foreach ($dir in "vunscan", "scripts", "docs") {
+  if ((Test-Path (Join-Path $prevDir $dir)) -and -not (Test-Path (Join-Path $InstallDir $dir))) {
+    Move-Item (Join-Path $prevDir $dir) $InstallDir
+    Write-Host "Put back $dir from $prevDir (left there by an upgrade that stopped)." -ForegroundColor Yellow
+  }
 }
 $newVenv = Join-Path $InstallDir ".venv-new"
 if (Test-Path $newVenv) { Remove-Item -Recurse -Force $newVenv }
@@ -347,14 +374,6 @@ try {
   Register-ScheduledTask -TaskName "VunScan Web" -TaskPath "\VunScan\" -Action $webAction -Trigger $webTriggers `
     -Principal $principal -Settings $webSettings -Description "VunScan web UI on port $Port. Output: $logs\web.log" -Force | Out-Null
 
-  $scanAction = New-ScheduledTaskAction -Execute $venvPy -Argument "-m vunscan --log `"$logs\scan.log`" scan" -WorkingDirectory $InstallDir
-  $scanTriggers = @($ScanTimes | ForEach-Object { New-ScheduledTaskTrigger -Daily -At $_ })
-  $scanSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 4) -MultipleInstances IgnoreNew `
-    -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-  Register-ScheduledTask -TaskName "VunScan Scan" -TaskPath "\VunScan\" -Action $scanAction -Trigger $scanTriggers `
-    -Principal $principal -Settings $scanSettings `
-    -Description "Vulnerability scan. Last Run Result 0x1 = scan failed (see web UI > Scans); 0x2 = another scan was running; 0x3 = email failed. Output: $logs\scan.log" -Force | Out-Null
-
   # 9. Start, and check that VunScan itself answers (not just that something accepts connections) before
   # saying it worked: /healthz answers 200, or 503 until the first scan; anything else is not VunScan.
   Start-ScheduledTask -TaskPath "\VunScan\" -TaskName "VunScan Web"
@@ -381,13 +400,22 @@ try {
     if (Test-Path "$logs\web.log") { Get-Content "$logs\web.log" -Tail 25 | Write-Host }
     throw "VunScan Web is not answering on port $Port. Fix the error above (often config.toml), then re-run this script$(if ($upgrade) { ' (the previous version was put back meanwhile)' })."
   }
+  # The scan task last: registered earlier, its trigger could start the new version during the start check,
+  # and a rollback would then fight over files in use.
+  $scanAction = New-ScheduledTaskAction -Execute $venvPy -Argument "-m vunscan --log `"$logs\scan.log`" scan" -WorkingDirectory $InstallDir
+  $scanTriggers = @($ScanTimes | ForEach-Object { New-ScheduledTaskTrigger -Daily -At $_ })
+  $scanSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 4) -MultipleInstances IgnoreNew `
+    -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+  Register-ScheduledTask -TaskName "VunScan Scan" -TaskPath "\VunScan\" -Action $scanAction -Trigger $scanTriggers `
+    -Principal $principal -Settings $scanSettings `
+    -Description "Vulnerability scan. Last Run Result 0x1 = scan failed (see web UI > Scans); 0x2 = another scan was running; 0x3 = email failed. Output: $logs\scan.log" -Force | Out-Null
   $finished = $true
 } finally {
   if (-not $finished) {
     $undone = $script:moved.Count -gt 0 -or $script:venvMoved
     $stuck = @()
     if ($undone) {   # the new version may be running already (step 9): stop it before putting the old one back
-      Stop-ScheduledTask -TaskPath "\VunScan\" -TaskName "VunScan Web" -ErrorAction SilentlyContinue
+      foreach ($t in "VunScan Web", "VunScan Scan") { Stop-ScheduledTask -TaskPath "\VunScan\" -TaskName $t -ErrorAction SilentlyContinue }
       Start-Sleep 2
     }
     foreach ($dir in $script:moved) {
@@ -406,7 +434,9 @@ try {
       if (Test-Path $oldVenv) { $stuck += $oldVenv } else { Rename-Item $keptVenv ".venv" -ErrorAction SilentlyContinue }
     }
     if (Test-Path $newVenv) { Remove-Item -Recurse -Force $newVenv -ErrorAction SilentlyContinue }
-    if ($null -ne $script:cfgSaved) { Write-Utf8 $cfg $script:cfgSaved }
+    if ($null -ne $script:cfgSaved) {
+      try { Write-Utf8 $cfg $script:cfgSaved } catch { $stuck += $cfg }
+    }
     foreach ($t in $script:tasksOff) {
       Enable-ScheduledTask -TaskPath "\VunScan\" -TaskName $t -ErrorAction SilentlyContinue | Out-Null
     }
@@ -422,7 +452,11 @@ try {
     }
   }
 }
-if (Test-Path $keptVenv) { Remove-Item -Recurse -Force $keptVenv -ErrorAction SilentlyContinue }   # upgraded: no longer needed
+if (Test-Path $keptVenv) {   # upgraded: no longer needed. Renamed first, so a delete that stops halfway is never
+  $gone = ".venv-remove-" + [guid]::NewGuid().ToString("N")   # taken for an interrupted upgrade's environment
+  Rename-Item $keptVenv $gone -ErrorAction SilentlyContinue
+  Remove-Item -Recurse -Force (Join-Path $InstallDir $gone) -ErrorAction SilentlyContinue
+}
 
 # 10. Firewall (after the start check, which needs none: a failure here leaves the earlier rule in place): only the given network profile(s), and only the -AllowFrom addresses when given.
 if (-not $NoFirewall) {
