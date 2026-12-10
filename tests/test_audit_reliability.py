@@ -280,7 +280,8 @@ def test_config_mistakes_are_named_at_start(tmp_path, toml, says):
 def test_example_config_is_valid():
     root = Path(__file__).parent.parent
     configmod.load(root / "config.example.toml")
-    configmod.load(root / "demo.toml")
+    if (root / "demo.toml").exists():   # written by scripts/demo.py; not in a fresh checkout
+        configmod.load(root / "demo.toml")
 
 
 # ---------- runtime ----------

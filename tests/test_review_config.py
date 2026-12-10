@@ -38,7 +38,10 @@ def test_relative_paths_are_relative_to_the_config_file(tmp_path):
 def test_check_skips_sources_turned_off_and_reports_the_database(tmp_path, capsys, monkeypatch):
     from vunscan import __main__ as cli
     from vunscan.sources.feeds import Feeds
+    from vunscan import db as dbm
     monkeypatch.setattr(Feeds, "cves_for_keyword", lambda self, *a, **k: [])
+    real = dbm.runtime
+    monkeypatch.setattr(dbm, "runtime", lambda: {**real(), "warning": ""})   # CI's SQLite may carry a warning
     p = write(tmp_path, f"[app]\ndata_dir = '{tmp_path / 'd'}'\n[scan]\nuse_kev = false\nuse_epss = false\n")
     assert cli.main(["--config", str(p), "check"]) == 0
     out = capsys.readouterr().out
