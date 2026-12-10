@@ -383,7 +383,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         def again(**q):
             r = RedirectResponse("/login?" + urlencode({**q, **back}), status_code=303)
             r.set_cookie("vunscan_login_name", name, max_age=120, path="/login", httponly=True, samesite="lax",
-                         secure=bool(cfg.tls_cert))
+                         secure=cfg.base_url.startswith("https://") or bool(cfg.tls_cert))   # as the session cookie
             return r
         if not name:
             return again(error="empty")
@@ -1059,6 +1059,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         url = _text(b, "url")[:1000]
         if not url.startswith("https://"):
             return JSONResponse({"error": "Feed URL must start with https://"}, status_code=400)
+        try:
+            urlsplit(url).port   # a port that isn't a number in range: say so, not "not a valid feed"
+        except ValueError:
+            return JSONResponse({"error": "That address has an invalid port number"}, status_code=400)
         try:
             items = adv.parse(Feeds(cfg).fetch_url(url))   # already off the event loop (a worker thread)
         except UnsafeURL as e:

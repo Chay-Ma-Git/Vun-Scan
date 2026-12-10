@@ -104,6 +104,9 @@ def main(argv=None) -> int:
     if args.cmd == "import":
         from . import importer
         path = Path(args.csv)
+        if not path.is_file():
+            print(f"ERROR: {path} is not a file", file=sys.stderr)
+            return 1
         try:
             plan = importer.plan(database, path.name, path.read_bytes())
         except importer.ImportError_ as e:
@@ -133,8 +136,16 @@ def main(argv=None) -> int:
         from .statuses import OPEN
         with database.connect() as c:
             ids = [r[0] for r in c.execute(f"SELECT id FROM findings WHERE status IN ({','.join('?'*len(OPEN))}) LIMIT 6", OPEN)]
-        subject, html, text = notifier.render_digest(cfg, database, ids)
-        notifier.send(cfg, "[TEST] " + subject, html, text)
+        if not (cfg.smtp_host and cfg.mail_to):
+            print(f"ERROR: email is not set up: add smtp_host and to = [...] under [email] in {cfg.config_path or 'config.toml'}",
+                  file=sys.stderr)
+            return 1
+        subject, html, text = notifier.render_digest(cfg, database, ids, {"test": True})
+        try:
+            notifier.send(cfg, "[TEST] " + subject, html, text)
+        except Exception as e:  # noqa: BLE001 - a plain message, not a traceback
+            print(f"ERROR: the test email could not be sent: {e}", file=sys.stderr)
+            return 1
         print("Sent to", ", ".join(cfg.mail_to))
         return 0
 
@@ -148,13 +159,26 @@ def main(argv=None) -> int:
         if rt["warning"]:
             ok = False
             print(f"          WARNING: {rt['warning']}")
-        print(f"Database: {cfg.db_path}")
+        print(f"Config:   {cfg.config_path or 'no config.toml next to the code: using defaults'}")
+        try:
+            with database.connect() as c:
+                n = c.execute("SELECT COUNT(*) FROM assets").fetchone()[0]
+                quick = c.execute("PRAGMA quick_check").fetchone()[0]
+            print(f"Database: {cfg.db_path} ({n} asset groups, integrity {quick})")
+            ok = ok and quick == "ok"
+        except Exception as e:  # noqa: BLE001
+            ok = False
+            print(f"Database: {cfg.db_path} FAILED: {e}")
         print(f"Email:    {cfg.smtp_host or 'NOT CONFIGURED'} -> {', '.join(cfg.mail_to) or 'no recipients'}")
         f = Feeds(cfg)
         week_ago = datetime.now(timezone.utc) - timedelta(days=7)
         from .sources.cisco import OpenVuln
-        checks = [("NVD", lambda: f.cves_for_keyword("PowerStore", week_ago)),
-                  ("CISA KEV", f.kev), ("EPSS", lambda: f.epss(["CVE-2021-44228"]))]
+        checks = [("NVD", lambda: f.cves_for_keyword("PowerStore", week_ago))]
+        for name, on, fn in (("CISA KEV", cfg.use_kev, f.kev), ("EPSS", cfg.use_epss, lambda: f.epss(["CVE-2021-44228"]))):
+            if on:
+                checks.append((name, fn))
+            else:   # turned off on purpose: not a failure
+                print(f"{name:9} off (turned off in the settings)")
         cisco = OpenVuln(cfg)
         if cisco.enabled:   # signs in and asks about one NX-OS release
             checks.append(("Cisco", lambda: cisco.advisories("nxos", "9.3(5)")))
@@ -307,7 +331,7 @@ def _init_admin(cfg, database) -> int:
 def user_command(cfg, database, args) -> int:
     from . import accounts
     # Print where we are working, so nobody resets an account in the wrong copy of VunScan.
-    print(f"Config:   {cfg.config_path}{'' if Path(cfg.config_path).exists() else '  (not found: using defaults)'}")
+    print(f"Config:   {cfg.config_path or 'no config.toml next to the code: using defaults'}")
     print(f"Database: {cfg.db_path}")
     if args.action == "list":
         with database.connect() as c:

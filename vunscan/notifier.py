@@ -4,7 +4,7 @@ from __future__ import annotations
 import smtplib
 from datetime import date, datetime, timedelta
 from email.message import EmailMessage
-from email.utils import formatdate, make_msgid
+from email.utils import formatdate, make_msgid, parseaddr
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -134,7 +134,8 @@ def send(cfg: Config, subject: str, html: str, text: str, to: list[str] | None =
     msg["To"] = ", ".join(to)
     # Some relays add these and some don't; spam filters mark mail without them.
     msg["Date"] = formatdate(localtime=True)
-    msg["Message-ID"] = make_msgid(domain=cfg.mail_from.rpartition("@")[2] or None)
+    # "VunScan <vunscan@corp.local>": the domain of the address itself, without the closing ">"
+    msg["Message-ID"] = make_msgid(domain=parseaddr(cfg.mail_from)[1].rpartition("@")[2] or None)
     msg.set_content(text)
     msg.add_alternative(html, subtype="html")
     ctx = tls_context(cfg.ca_bundle)

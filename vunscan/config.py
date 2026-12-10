@@ -65,7 +65,13 @@ class Config:
         if not self.backup_dir:
             return Path(self.data_dir) / "backups"
         p = Path(self.backup_dir)
-        return p if p.is_absolute() else ROOT / p   # relative to the install folder, not the current directory
+        return p if p.is_absolute() else self.base_dir / p   # relative to the settings file, not the current directory
+
+    @property
+    def base_dir(self) -> Path:
+        """Relative paths in the settings file are relative to its own folder (on Windows that is the install
+        folder; in a container it is wherever the file is mounted, e.g. a persistent volume)."""
+        return Path(self.config_path).parent if self.config_path else ROOT
 
 
 def _int(section: dict, key: str, default: int) -> int:
@@ -75,10 +81,61 @@ def _int(section: dict, key: str, default: int) -> int:
     return int(v)
 
 
+# The type each setting must have. A wrong type used to crash later with a traceback, or be read wrongly
+# without a word (trusted_origins = "https://x" read as a list of letters).
+TYPES = {
+    "app": {"name": str, "base_url": str, "host": str, "port": (int, str), "password": str, "secret_key": str,
+            "open_access": bool, "trusted_origins": list, "tls_cert": str, "tls_key": str, "tls_password": str,
+            "review_days": (int, str), "session_hours": (int, str), "idle_minutes": (int, str), "backup_dir": str,
+            "backup_keep": (int, str), "data_dir": str},
+    "scan": {"times": list, "nvd_api_key": str, "proxy": str, "ca_bundle": str, "use_kev": bool, "use_epss": bool,
+             "self_monitor": bool, "keyword_lookback_days": (int, str), "offline_fixtures": str,
+             "cisco_client_id": str, "cisco_client_secret": str, "sla_days": dict},
+    "email": {"smtp_host": str, "smtp_port": (int, str), "starttls": bool, "ssl": bool, "username": str,
+              "password": str, "from": str, "to": (list, str), "send_when": str, "min_severity": str},
+}
+TYPE_WORDS = {str: "text in quotes", int: "a whole number", bool: "true or false", list: "a list like [\"a\", \"b\"]",
+              dict: "a table", (int, str): "a whole number", (list, str): "an address or a list of addresses"}
+PATH_KEYS = (("app", "data_dir"), ("app", "backup_dir"), ("app", "tls_cert"), ("app", "tls_key"),
+             ("scan", "ca_bundle"), ("scan", "offline_fixtures"))
+
+
+def _types(raw: dict) -> list[str]:
+    out = []
+    for section, keys in TYPES.items():
+        sec = raw.get(section, {})
+        if not isinstance(sec, dict):
+            out.append(f"[{section}] must be a section (a line [{section}] followed by its settings)")
+            continue
+        for k, want in keys.items():
+            if k not in sec:
+                continue
+            v = sec[k]
+            wants = want if isinstance(want, tuple) else (want,)
+            ok = isinstance(v, wants) and (bool in wants or not isinstance(v, bool))   # True is an int in Python
+            if ok and isinstance(v, list):
+                ok = all(isinstance(x, str) for x in v)
+            if not ok:
+                out.append(f"[{section}] {k} must be {TYPE_WORDS[want]} (it is {v!r})")
+    for section, k in PATH_KEYS:   # "D:\backups\new" in double quotes: \b and \n become control characters
+        v = raw.get(section, {}).get(k) if isinstance(raw.get(section, {}), dict) else None
+        if isinstance(v, str) and any(ord(ch) < 32 for ch in v):
+            out.append(f"[{section}] {k} has a backslash that TOML read as a special character ({v!r}). Write "
+                       f"Windows paths in single quotes, e.g. 'D:\\VunScan\\data'")
+    return out
+
+
 def load(path: str | os.PathLike | None = None) -> Config:
-    path = Path(path or os.environ.get("VUNSCAN_CONFIG") or ROOT / "config.toml")
+    named = path or os.environ.get("VUNSCAN_CONFIG")
+    path = Path(named or ROOT / "config.toml")
     cfg = Config(config_path=str(path))
+    if path.is_dir():
+        raise SystemExit(f"{path} is a folder: name the settings file itself (config.toml).")
     if not path.exists():
+        if named:   # asked for by name: a missing file is a mistake (an unmounted volume, a typo), not "use defaults"
+            raise SystemExit(f"The settings file {path} does not exist. Check the path (--config or VUNSCAN_CONFIG), "
+                             "and that the volume holding it is mounted.")
+        cfg.config_path = ""
         return cfg
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))   # utf-8-sig: PowerShell 5.1 writes a BOM
@@ -87,6 +144,9 @@ def load(path: str | os.PathLike | None = None) -> Config:
         raise SystemExit(f"{path} has a mistake: {e}.{hint}") from None
     except UnicodeDecodeError:
         raise SystemExit(f"{path} is not saved as UTF-8. In Notepad: File > Save As > Encoding: UTF-8.") from None
+    wrong = _types(raw)
+    if wrong:
+        raise SystemExit(f"{path} has settings VunScan cannot use:\n  - " + "\n  - ".join(wrong))
     app = raw.get("app", {})
     scan = raw.get("scan", {})
     mail = raw.get("email", {})
@@ -108,8 +168,8 @@ def load(path: str | os.PathLike | None = None) -> Config:
     cfg.backup_keep = _int(app, "backup_keep", cfg.backup_keep)
     if app.get("data_dir"):
         d = Path(app["data_dir"])
-        cfg.data_dir = d if d.is_absolute() else ROOT / d
-    cfg.schedule_times = scan.get("times", cfg.schedule_times)
+        cfg.data_dir = d if d.is_absolute() else cfg.base_dir / d   # relative to this file's folder
+    cfg.schedule_times = list(scan.get("times", cfg.schedule_times))
     cfg.nvd_api_key = scan.get("nvd_api_key", "") or os.environ.get("NVD_API_KEY", "")
     cfg.proxy = scan.get("proxy", "")
     cfg.ca_bundle = scan.get("ca_bundle", "")
@@ -177,6 +237,8 @@ def check(cfg: Config, raw: dict | None = None) -> list[str]:
         out.append(f"[email] smtp_port must be 1-65535 (it is {cfg.smtp_port})")
     if cfg.smtp_host and not cfg.mail_to:
         out.append("[email] smtp_host is set but there is nobody in to = [...]")
+    if cfg.ca_bundle and not Path(cfg.ca_bundle).is_file():
+        out.append(f"[scan] ca_bundle names a file that does not exist: {cfg.ca_bundle}")
     if any("@" not in a for a in cfg.mail_to):
         out.append(f"[email] to has an entry that is not an email address: {[a for a in cfg.mail_to if '@' not in a]}")
     return out
