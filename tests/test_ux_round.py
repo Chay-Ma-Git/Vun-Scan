@@ -137,3 +137,40 @@ def test_test_email_says_it_is_a_test(tmp_path):
     database = dbm.Database(tmp_path / "v.db")
     _, html, _ = notifier.render_digest(Config(data_dir=tmp_path), database, [], {"test": True})
     assert "not a real alert" in html and "Scheduled scan" not in html
+
+
+def test_product_names_are_readable():
+    from vunscan import names
+    assert names.product_name("o:ui:unifi_os@{v}") == "Ubiquiti UniFi OS"
+    assert names.product_name("a:zohocorp:manageengine_servicedesk_plus@{v}#{u}") == "ManageEngine ServiceDesk Plus"
+    assert names.product_name("o:cisco:nx-os") == "Cisco NX-OS"
+    assert names.product_name("h:cisco:{hw}").startswith("Cisco hardware model")
+
+
+def test_new_presets_are_guessed_from_spreadsheet_text():
+    from vunscan import presets
+    assert presets.guess("Ubiquiti", "UDM Pro")["key"] == "unifi-os"
+    assert presets.guess("Ubiquiti", "UniFi Network Application")["key"] == "unifi-network"
+    assert presets.guess("Zoho", "ServiceDesk Plus")["key"] == "sdp"
+    assert presets.guess("Fortinet", "FortiGate 100F")["key"] == "fortios"
+    assert presets.guess("Cisco", "9132T")["key"] == "cisco-mds"
+    assert presets.guess("Cisco", "Unified Computing System") is None or presets.guess("Cisco", "Unified Computing System")["key"] != "unifi-os"
+
+
+def test_quick_add_refuses_update_equal_to_version_and_drops_stray_update(site):
+    app, database = site
+    c = sign_in(app, "admin", "first-admin-pw")
+    r = c.post("/api/assets/quick", json={"product": "sdp", "version": "14.8", "version_update": "14.8"}, headers=O)
+    assert r.status_code == 400 and "Build" in r.json()["error"]
+    r = c.post("/api/assets/quick", json={"product": "unifi-os", "version": "6.0.17", "version_update": "6.0.17"}, headers=O)
+    assert r.status_code == 200
+    with database.connect() as db:
+        assert db.execute("SELECT version_update FROM assets WHERE id=?", (r.json()["id"],)).fetchone()[0] == ""
+
+
+def test_catalog_gives_names_not_codes_and_says_which_products_have_a_build(site):
+    app, _ = site
+    prods = {p["key"]: p for p in sign_in(app, "admin", "first-admin-pw").get("/api/catalog").json()["products"]}
+    assert prods["unifi-os"]["names"] == ["Ubiquiti UniFi OS"]
+    assert prods["sdp"]["uses_update"] and prods["sdp"]["update_label"] == "Build"
+    assert not prods["unifi-os"]["uses_update"]

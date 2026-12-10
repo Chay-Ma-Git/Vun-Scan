@@ -19,7 +19,8 @@ SEV_RANK = {s: i for i, s in enumerate(SEVERITIES)}
 CATEGORIES = [
     "Compute - Rack Servers", "Compute - Blade Servers", "Compute - Fabric Infrastructure",
     "Storage - Unified Arrays", "Storage - NAS Devices",
-    "Network - SAN Switching", "Network",
+    "Network - SAN Switching", "Network - Routing & Firewalls", "Network",
+    "Servers - Operating Systems", "IT Service Management",
     "Virtualization", "VDI",
     "Backup - Software", "Backup - Appliances", "Backup - Integrated Systems",
     "Disaster Recovery - Software",

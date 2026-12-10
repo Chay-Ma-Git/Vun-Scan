@@ -12,6 +12,7 @@ from urllib.request import url2pathname
 import httpx
 
 from ..config import Config
+from .. import names
 from ..security import check_public_https, public_only_client, tls_context
 
 NVD_CVES = "https://services.nvd.nist.gov/rest/json/cves/2.0"
@@ -182,8 +183,18 @@ class Feeds:
                 continue
             seen.add(key)
             title = next((t["title"] for t in c.get("titles", []) if t.get("lang") == "en"), key)
-            out.append({"key": key, "title": title})
+            out.append({"key": key, "title": title, "name": names.product_name(key), "kind": names.kind(key),
+                        "vendor": names.vendor_name(f[3])})
         return out
+
+    def count_cves(self, key: str) -> int:
+        """How many CVEs NVD links to a product ("a:ui:unifi_os"): evidence that a picked product is the right one."""
+        if self.offline:
+            raise SearchUnavailable("NVD search is not available here: this copy of VunScan uses offline test data.")
+        part, vendor, product = key.split(":")[:3]
+        data = self._nvd_get(NVD_CVES, {"virtualMatchString": f"cpe:2.3:{part}:{vendor}:{product}", "resultsPerPage": 1},
+                             attempts=1)
+        return int(data.get("totalResults", 0))
 
     def _offline_cves(self, pred) -> list[dict]:
         out = []

@@ -196,7 +196,7 @@ kbd{font:500 var(--fs-caption2) var(--mono);padding:1px var(--sp-1h);border-radi
 /* spacing utilities win over component defaults (that is their job) */
 .m-0{margin:0!important} .mt-1{margin-top:var(--sp-1)!important} .mt-2{margin-top:var(--sp-2)!important} .mt-3{margin-top:var(--sp-3)!important}
 .mt-4{margin-top:var(--sp-4)!important} .mt-5{margin-top:var(--sp-5)!important}
-.mb-0{margin-bottom:0!important} .mb-3{margin-bottom:var(--sp-3)!important} .mb-4{margin-bottom:var(--sp-4)!important}
+.mb-0{margin-bottom:0!important} .mb-1{margin-bottom:var(--sp-1)!important} .mb-2{margin-bottom:var(--sp-2)!important} .mb-3{margin-bottom:var(--sp-3)!important} .mb-4{margin-bottom:var(--sp-4)!important}
 .right{text-align:right} .left{text-align:left} .nowrap{white-space:nowrap}
 .is-dim{opacity:.5}
 .text-bad{color:var(--red-ink)}
@@ -546,6 +546,9 @@ dialog{border:0;padding:0;background:var(--glass-strong);color:var(--label);bord
   backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);box-shadow:var(--shadow-pop),var(--glass-ring)}
 dialog::backdrop{background:var(--scrim);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
 dialog.sheet{width:min(640px,94vw)}
+/* head, tabs and buttons stay put; only the middle scrolls, so Save is always on screen (short windows, 200% zoom) */
+dialog.sheet[open]{display:flex;flex-direction:column;overflow:hidden;max-height:88dvh}
+dialog.sheet .tab-pane:not([hidden]){display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
 dialog.narrow{width:min(560px,92vw)}
 /* sheets rise in and fade out (entry and exit both animate; display/overlay stay set until the exit ends) */
 dialog{opacity:0;transform:translateY(var(--rise)) scale(var(--shrink));
@@ -557,7 +560,7 @@ dialog[open]::backdrop{opacity:1;transition-duration:var(--dur)}
 @starting-style{dialog[open]::backdrop{opacity:0}}
 .sheet-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3);padding:var(--sp-4) var(--sp-4h) var(--sp-3)}
 .sheet-head h2{font-size:var(--fs-headline)}
-.sheet-body{padding:var(--sp-1h) var(--sp-4h) var(--sp-4h);overflow:auto;max-height:calc(88vh - 130px)}
+.sheet-body{padding:var(--sp-1h) var(--sp-4h) var(--sp-4h);overflow:auto;flex:1 1 auto;min-height:0}
 .sheet-body>p:first-child{margin-top:0}
 .sheet-foot{display:flex;justify-content:flex-end;gap:var(--sp-2);padding:var(--sp-3) var(--sp-4h) var(--sp-4);border-top:var(--hair) solid var(--sep)}
 .sheet .tabs{display:flex;justify-content:center;padding:0 var(--sp-4h) var(--sp-3)}

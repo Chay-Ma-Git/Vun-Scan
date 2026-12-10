@@ -23,7 +23,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import __version__, accounts, branding, catalog, cpe, db as dbm, fixes, health as healthmod, importer, notifier, presets, selfcheck
+from . import __version__, accounts, branding, catalog, cpe, db as dbm, fixes, health as healthmod, importer, names, notifier, presets, selfcheck
 from .config import Config, load
 from .scanner import Scanner, ScanError, asset_identities
 from .security import SECURITY_HEADERS, WEAK_SECRETS, UnsafeURL, csv_cell, redact_url, safe_next, safe_url, scrub
@@ -153,6 +153,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     tpl.env.filters["ago"] = _ago
     tpl.env.filters["d"] = lambda v: (v or "")[:10]
     tpl.env.filters["loads"] = dbm.loads
+    tpl.env.filters["product_name"] = names.product_name
     tpl.env.filters["safe_url"] = safe_url
     tpl.env.filters["redact_url"] = redact_url
     tpl.env.globals["runtime_warning"] = dbm.runtime()["warning"]   # the Python in use cannot change while running
@@ -237,7 +238,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if path.startswith(("/people", "/api/feeds")) or method == "DELETE" or path.endswith("/delete"):
             return "admin"
         if method in ("GET", "HEAD", "OPTIONS"):
-            return "operator" if path in ("/api/cpe-search", "/assets/new") else "viewer"   # viewers may open /edit: read-only
+            return "operator" if path in ("/api/cpe-search", "/api/cpe-check", "/assets/new") else "viewer"   # viewers may open /edit: read-only
         return "operator"
 
 
@@ -748,8 +749,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                  unchecked, cutoff)).fetchall()
             unchecked_n = c.execute("SELECT COUNT(*) FROM assets WHERE active=1 AND preset != ? AND COALESCE(verified_at,'') < ?",
                                     (selfcheck.PRESET_KEY, cutoff)).fetchone()[0]
+            scanned = c.execute("SELECT 1 FROM scans WHERE status LIKE 'ok%' LIMIT 1").fetchone() is not None
         return render(request, "assets.html", rows=rows, q=q, category=category, unchecked=unchecked,
-                      unchecked_n=unchecked_n, cutoff=cutoff)
+                      unchecked_n=unchecked_n, cutoff=cutoff, scanned=scanned)
 
     def asset_form(request: Request, asset=None, error: str = ""):
         prods = catalog.all_products(database)
@@ -902,8 +904,15 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     # ---------- add-anything (dashboard sheet) ----------
     @app.get("/api/catalog")
     def api_catalog():
-        return {"products": [{k: p.get(k) for k in ("key", "label", "category", "vendor", "identifiers", "keywords",
-                                                       "version_hint", "builtin", "hw")} for p in catalog.all_products(database)]}
+        out = []
+        for p in catalog.all_products(database):
+            row = {k: p.get(k) for k in ("key", "label", "category", "vendor", "identifiers", "keywords", "version_hint",
+                                         "builtin", "hw", "match", "update_label")}
+            # What a person reads: product names, not NVD identifiers; and whether the version has a second part
+            row["names"] = list(dict.fromkeys(names.product_name(i) for i in p.get("identifiers") or []))
+            row["uses_update"] = any("#{u}" in i for i in p.get("identifiers") or [])
+            out.append(row)
+        return {"products": out}
 
     @app.post("/api/assets/quick")
     async def api_asset_quick(request: Request):
@@ -916,6 +925,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             return JSONResponse({"error": "Pick a product type first"}, status_code=400)
         name = _text(b, "name") or prod["label"]
         model = _text(b, "model")
+        version, update = _text(b, "version"), _text(b, "version_update")
+        if not any("#{u}" in i for i in prod["identifiers"]):
+            update = ""   # this product's versions have no second part: a stray value would hide real matches
+        elif update and update == version:
+            return JSONResponse({"error": f"{prod.get('update_label') or 'Update'} is a separate part of the version "
+                                          f"(e.g. {prod.get('version_hint') or 'build 14810'}). Leave it empty if you don't know it."},
+                                status_code=400)
+        category = known_category(_text(b, "category")) or prod["category"]
         idents = presets.expand(prod, model, "", "")
         try:
             idents = [str(cpe.Identity.parse(i)) for i in idents]
@@ -932,8 +949,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             aid = c.execute("""INSERT INTO assets (name, category, vendor, model, quantity, version, version_update, build,
                                location, identifiers, keywords, preset, created_at, updated_at)
                                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                            (name, prod["category"], prod["vendor"], model, qty, _text(b, "version"),
-                             _text(b, "version_update"), _text(b, "build"),
+                            (name, category, prod["vendor"], model, qty, version,
+                             update, _text(b, "build"),
                              _text(b, "location"), json.dumps(idents), json.dumps(prod["keywords"]),
                              prod["key"], now, now)).lastrowid
         return {"ok": True, "id": aid, "identifiers": idents}
@@ -1114,6 +1131,19 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         with database.connect() as c:
             ids = [r[0] for r in c.execute(f"SELECT id FROM findings WHERE status IN ({','.join('?'*len(OPEN))}) LIMIT 6", OPEN)]
         return HTMLResponse(notifier.render_digest(cfg, database, ids, {"scan_id": 0})[1], headers=csp)
+
+    @app.get("/api/cpe-check")
+    def cpe_check(key: str):
+        """Evidence for a picked product: how many vulnerabilities NVD links to it."""
+        from .sources.feeds import SearchUnavailable
+        if not re.fullmatch(r"[aoh]:[\w.\-~%!]+:[\w.\-~%!]+", key or ""):
+            return JSONResponse({"error": "Not a product identifier"}, status_code=400)
+        try:
+            return {"key": key, "name": names.product_name(key), "cves": Feeds(cfg).count_cves(key)}
+        except SearchUnavailable as e:
+            return JSONResponse({"error": str(e)}, status_code=503)
+        except Exception as e:  # noqa: BLE001
+            return JSONResponse({"error": f"VunScan couldn't reach NVD just now. ({scrub(e)})"}, status_code=502)
 
     @app.get("/api/cpe-search")
     def cpe_search(request: Request, q: str):

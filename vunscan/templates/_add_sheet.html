@@ -12,29 +12,35 @@
     <div class="sheet-body">
       <div id="asset-step1">
         <label for="prod-q">What is it?</label>
-        <input id="prod-q" role="combobox" aria-controls="prod-list" aria-expanded="true" aria-autocomplete="list" placeholder="Search products — e.g. mds, powerstore, esxi, vcenter" autofocus>
-        <div class="list mt-3" id="prod-list" role="listbox"></div>
-        <p class="hint">Not listed? <a href="#" data-goto="product">Create a product type</a> — it finds the identifiers in NVD for you.</p>
+        <input id="prod-q" role="combobox" aria-controls="prod-list" aria-expanded="false" aria-autocomplete="list" placeholder="Product or model, e.g. UDM Pro, ServiceDesk Plus, Windows Server 2022, MDS 9132T" autofocus>
+        <div class="list mt-3" id="prod-list" role="listbox" aria-label="Products VunScan knows"></div>
+        <div id="nvd-box" class="mt-3" hidden>
+          <p class="small muted mb-2">Not one of these? Search the US National Vulnerability Database (NVD), which lists every product with known vulnerabilities.</p>
+          <button class="btn sm" type="button" id="nvd-go"></button>
+          <div class="list mt-2" id="nvd-list" aria-live="polite"></div>
+        </div>
       </div>
       <div id="asset-step2" hidden>
         <div class="picked"><span class="brand-mark md">{{ icon('cube', 18) }}</span><div><div class="t" id="picked-label"></div><div class="s" id="picked-ids"></div></div><button class="btn sm ghost push" type="button" id="change-prod">Change</button></div>
+        <div class="small mb-3" id="picked-proof" role="status"></div>
         <div class="grid g2">
-          <div class="field"><label for="qa-name">Name</label><input id="qa-name" name="name" placeholder="e.g. MDS fabric A — DC1"></div>
-          <div class="field"><label for="qa-model">Model</label><input id="qa-model" name="model" placeholder="e.g. DS-C9132T-K9"></div>
-        </div>
-        <div class="grid g3">
-          <div class="field"><label for="qa-version">Version</label><input id="qa-version" name="version" class="mono"><div class="hint" id="qa-hint"></div></div>
-          <div class="field"><label for="qa-update">Update</label><input id="qa-update" name="version_update" class="mono" placeholder="update3e"></div>
-          <div class="field"><label for="qa-qty">Quantity</label><input id="qa-qty" name="quantity" type="number" min="1" value="1" class="mono"></div>
+          <div class="field"><label for="qa-version">Version</label><input id="qa-version" name="version" class="mono" required><div class="hint" id="qa-hint"></div></div>
+          <div class="field" id="qa-update-field" hidden><label for="qa-update" id="qa-update-label">Update</label><input id="qa-update" name="version_update" class="mono"><div class="hint">The second part of the version, if the product has one. Leave empty if you don't know it.</div></div>
+          <div class="field"><label for="qa-qty">How many</label><input id="qa-qty" name="quantity" type="number" min="1" value="1" class="mono"><div class="hint">Identical devices running this version.</div></div>
         </div>
         <div class="grid g2">
-          <div class="field"><label for="qa-build">Build</label><input id="qa-build" name="build" class="mono"></div>
-          <div class="field"><label for="qa-loc">Location</label><input id="qa-loc" name="location"></div>
+          <div class="field"><label for="qa-cat">Category</label><select id="qa-cat" name="category" required><option value="">Choose…</option>{% for c in CATEGORIES %}<option>{{ c }}</option>{% endfor %}</select></div>
+          <div class="field"><label for="qa-name">Name <span class="faint">(optional)</span></label><input id="qa-name" name="name"></div>
         </div>
+        <div class="grid g2">
+          <div class="field"><label for="qa-model">Model <span class="faint">(optional)</span></label><input id="qa-model" name="model"><div class="hint" id="qa-model-hint"></div></div>
+          <div class="field"><label for="qa-loc">Location <span class="faint">(optional)</span></label><input id="qa-loc" name="location"></div>
+        </div>
+        <input type="hidden" id="qa-build" name="build">
       </div>
       <div class="err-msg" data-msg role="status"></div>
     </div>
-    <div class="sheet-foot"><button class="btn" type="button" data-close-sheet>Cancel</button><button class="btn primary" id="qa-save" disabled>Add Asset</button></div>
+    <div class="sheet-foot"><button class="btn" type="button" data-close-sheet>Cancel</button><button class="btn" type="button" id="qa-again" hidden>Add Another</button><button class="btn primary" id="qa-save" disabled>Add Asset</button></div>
   </form>
 
   <!-- PRODUCT TYPE -->

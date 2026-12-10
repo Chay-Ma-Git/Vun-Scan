@@ -156,7 +156,7 @@ PRESETS: list[dict] = [
     # ---- Network - SAN Switching ------------------------------------------------------------------
     {
         "key": "cisco-mds", "label": "Cisco MDS 9100/9200/9700 (NX-OS)", "category": "Network - SAN Switching",
-        "vendor": "Cisco", "match": r"mds|ds-c9\d{3}",
+        "vendor": "Cisco", "match": r"mds|ds-c9\d{3}|\b9(1(24|32|48)|396)[tv]\b|\b92(20|50)i\b|\b97(06|10|18)\b",
         "identifiers": ["o:cisco:nx-os@{v}", "h:cisco:{hw}"],
         # NVD's hardware names, from the model number. A model not listed here leaves the hardware row out:
         # its findings then show as "Platform unverified" rather than being ruled in or out.
@@ -214,28 +214,75 @@ PRESETS: list[dict] = [
         "keywords": ["VMware Tools"],
     },
     {
-        "key": "win2025", "label": "Windows Server 2025", "category": "Virtualization",
+        "key": "fortios", "label": "Fortinet FortiGate (FortiOS)", "category": "Network - Routing & Firewalls",
+        "vendor": "Fortinet", "match": r"forti\s*gate|forti\s*os|\bfortinet\b|\bfgt\b|\bfg-?\d",
+        "identifiers": ["o:fortinet:fortios@{v}"],
+        "version_hint": "FortiOS version, e.g. 7.4.3 (Dashboard > System Information > Firmware)",
+        "keywords": ["FortiOS"],
+    },
+    {
+        "key": "panos", "label": "Palo Alto Networks firewall (PAN-OS)", "category": "Network - Routing & Firewalls",
+        "vendor": "Palo Alto Networks", "match": r"pan-?os|palo\s*alto|\bpa-\d",
+        "identifiers": ["o:paloaltonetworks:pan-os@{v}"],
+        "version_hint": "PAN-OS version, e.g. 11.1.2-h3 (Dashboard > General Information > Software Version)",
+        "keywords": ["PAN-OS"],
+    },
+    {
+        "key": "unifi-network", "label": "Ubiquiti UniFi Network Application", "category": "Network - Routing & Firewalls",
+        "vendor": "Ubiquiti", "match": r"\bunifi\b.*\b(network|controller)\b",
+        # NVD has used three names for it over the years
+        "identifiers": ["a:ui:unifi_network_application@{v}", "a:ui:unifi_network_controller@{v}", "a:ui:unifi_controller@{v}"],
+        "version_hint": "The Network app's own version, e.g. 9.0.114 (UniFi Network > Settings > System)",
+        "keywords": ["UniFi Network Application"],
+    },
+    {
+        "key": "unifi-os", "label": "Ubiquiti UniFi OS (Dream Machine, Cloud Gateway, UniFi consoles)",
+        "category": "Network - Routing & Firewalls",
+        "vendor": "Ubiquiti", "match": r"\bunifi\b|\bubiquiti\b|\budm\b|dream machine|cloud gateway|\bucg\b|\buxg\b",
+        # NVD files a few UniFi OS records under the vendor "uni" as well as "ui"
+        "identifiers": ["o:ui:unifi_os@{v}", "o:uni:unifi_os@{v}"],
+        "version_hint": "The console's UniFi OS version, e.g. 4.3.6 (Settings > Control Plane > Updates)",
+        "keywords": ["UniFi OS"],
+    },
+    {
+        "key": "sdp", "label": "ManageEngine ServiceDesk Plus", "category": "IT Service Management",
+        "vendor": "Zoho ManageEngine", "match": r"service\s*desk\s*plus(?!.*\bmsp\b)|\bsdp\b",
+        "identifiers": ["a:zohocorp:manageengine_servicedesk_plus@{v}#{u}"],
+        "update_label": "Build",
+        "version_hint": "Version 14.8 and build 14810 (Help > About shows both)",
+        "keywords": ["ServiceDesk Plus"],
+    },
+    {
+        "key": "sdp-msp", "label": "ManageEngine ServiceDesk Plus MSP", "category": "IT Service Management",
+        "vendor": "Zoho ManageEngine", "match": r"service\s*desk\s*plus.*\bmsp\b",
+        "identifiers": ["a:zohocorp:manageengine_servicedesk_plus_msp@{v}#{u}"],
+        "update_label": "Build",
+        "version_hint": "Version 14.8 and build 14810 (Help > About shows both)",
+        "keywords": ["ServiceDesk Plus MSP"],
+    },
+    {
+        "key": "win2025", "label": "Windows Server 2025", "category": "Servers - Operating Systems",
         "vendor": "Microsoft", "match": NOT_SQL + r".*(windows|hyper-v).*(2025|26100)|26100",
         "identifiers": ["o:microsoft:windows_server_2025@{v}"],
         "version_hint": "Full build incl. revision, e.g. 10.0.26100.3775  (run: winver)",
         "keywords": [],
     },
     {
-        "key": "win2022", "label": "Windows Server 2022", "category": "Virtualization",
+        "key": "win2022", "label": "Windows Server 2022", "category": "Servers - Operating Systems",
         "vendor": "Microsoft", "match": NOT_SQL + r".*(windows|hyper-v).*(2022|20348)|20348",
         "identifiers": ["o:microsoft:windows_server_2022@{v}"],
         "version_hint": "Full build incl. revision, e.g. 10.0.20348.3453  (run: winver)",
         "keywords": [],
     },
     {
-        "key": "win2019", "label": "Windows / Hyper-V Server 2019", "category": "Virtualization",
+        "key": "win2019", "label": "Windows / Hyper-V Server 2019", "category": "Servers - Operating Systems",
         "vendor": "Microsoft", "match": NOT_SQL + r".*(windows|hyper-v).*(2019|17763)|17763",
         "identifiers": ["o:microsoft:windows_server_2019@{v}"],
         "version_hint": "Full build incl. revision, e.g. 10.0.17763.6893  (run: winver)",
         "keywords": [],
     },
     {
-        "key": "win2016", "label": "Windows / Hyper-V Server 2016", "category": "Virtualization",
+        "key": "win2016", "label": "Windows / Hyper-V Server 2016", "category": "Servers - Operating Systems",
         "vendor": "Microsoft", "match": NOT_SQL + r".*(windows|hyper-v).*(2016|14393)|14393",
         "identifiers": ["o:microsoft:windows_server_2016@{v}"],
         "version_hint": "Full build incl. revision, e.g. 10.0.14393.7785",

@@ -287,7 +287,7 @@
     sheet.addEventListener('pointerdown', e => { downOutside = e.target === sheet && outside(e); });
     sheet.addEventListener('click', e => { if (downOutside && e.target === sheet && outside(e)) sheet.close(); downOutside = false; });
 
-    let catalog = [];
+    let catalog = [], added = false;
     async function open(which = 'asset') {
       if (!sheet.open) sheet.showModal();
       tab(which);
@@ -296,53 +296,141 @@
       renderProducts();
     }
     $$('[data-open-add]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); open(b.dataset.openAdd || 'asset'); }));
+    // Ctrl+K opens the window (or brings focus back to its search). It never closes it: that would throw
+    // away what is typed. Esc, Cancel and the X close it.
     document.addEventListener('keydown', e => {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && keyOf(e) === 'k') { e.preventDefault(); sheet.open ? sheet.close() : open(); }
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && keyOf(e) === 'k') {
+        e.preventDefault();
+        if (!sheet.open) open(); else if (!$('#asset-step1').hidden) q.focus();
+      }
     });
+    sheet.addEventListener('close', () => { if (added) location.reload(); });   // show what was added
 
-    // asset: pick product
-    const q = $('#prod-q'), list = $('#prod-list');
+    // ---- asset: 1. what is it?  2. which version? ----
+    const q = $('#prod-q'), list = $('#prod-list'), nvdBox = $('#nvd-box'), nvdList = $('#nvd-list'), nvdGo = $('#nvd-go');
     let picked = null, cursor = 0;
+    const words = t => t.toLowerCase().split(/[^a-z0-9.()-]+/).filter(w => w.length > 1);
+    function score(p, t) {
+      // Name, vendor and the product's own model patterns: not the category or NVD codes, so "unifi"
+      // does not bring up "Unified Arrays" or "unified_computing_system".
+      if (!t) return 1;
+      // Whole words only ("pro" must not find "ProLiant"); a long word may be the start of one ("servicedesk").
+      const hay = words(`${p.label} ${p.vendor} ${(p.names || []).join(' ')} ${(p.keywords || []).join(' ')}`);
+      let n = 0;
+      for (const w of words(t)) if (hay.some(h => h === w || (w.length >= 6 && h.startsWith(w)))) n += 2;
+      try { if (p.match && new RegExp(p.match, 'i').test(t)) n += 3; } catch (e) { /* a stored pattern JS can't read */ }
+      return n;
+    }
     function renderProducts() {
-      const t = q.value.trim().toLowerCase();
-      const rows = catalog.filter(p => !t || (p.label + ' ' + p.vendor + ' ' + p.category + ' ' + p.identifiers.join(' ')).toLowerCase().includes(t));
+      const t = q.value.trim();
+      const rows = catalog.map(p => [score(p, t), p]).filter(([n]) => n > 0).sort((a, b) => b[0] - a[0]).map(([, p]) => p);
       cursor = Math.min(cursor, Math.max(rows.length - 1, 0));
       list.innerHTML = rows.map((p, i) => `<button type="button" role="option" id="prod-opt-${i}" aria-selected="${i === cursor}" data-key="${esc(p.key)}" class="${i === cursor ? 'active' : ''}">
-          <div><div class="t">${esc(p.label)}${p.builtin ? '' : ' <span class="badge accent">custom</span>'}</div>
-          <div class="s">${esc(p.category)} · ${esc(p.identifiers.map(x => x.split('@')[0]).join('  ') || 'keywords: ' + p.keywords.join(', '))}</div></div>
-          <span class="chev">›</span></button>`).join('') || '<div class="empty compact">No match. <a href="#" data-goto2>Create a product type</a></div>';
-      $$('button', list).forEach(b => b.addEventListener('click', () => pick(b.dataset.key)));
+          <div><div class="t">${esc(p.label)}${p.builtin ? '' : ' <span class="badge accent">added by your team</span>'}</div>
+          <div class="s">${esc(p.category)}${(p.names || []).length ? ' · checks ' + esc(p.names[0]) : ' · new reports that mention ' + esc((p.keywords || []).join(', '))}</div></div>
+          <span class="chev">›</span></button>`).join('') || (t ? `<div class="empty compact">VunScan has no preset for “${esc(t)}” yet.</div>` : '');
+      $$('button', list).forEach(b => b.addEventListener('click', () => pick(catalog.find(p => p.key === b.dataset.key))));
+      q.setAttribute('aria-expanded', String(rows.length > 0));
       if (rows.length) q.setAttribute('aria-activedescendant', `prod-opt-${cursor}`); else q.removeAttribute('aria-activedescendant');
       const active = $('.active', list); if (active) active.scrollIntoView({ block: 'nearest' });
-      const g = $('[data-goto2]', list); if (g) g.onclick = e => { e.preventDefault(); $('#np-label').value = q.value; $('#np-q').value = q.value; tab('product'); };
+      nvdBox.hidden = t.length < 2;
+      nvdGo.textContent = `Search NVD for “${t}”`;
+      if (nvdList.dataset.q !== t) nvdList.innerHTML = '';
     }
     q.addEventListener('input', () => { cursor = 0; renderProducts(); });
     q.addEventListener('keydown', e => {
       const btns = $$('button', list);
       if (e.key === 'ArrowDown') { cursor = Math.min(cursor + 1, btns.length - 1); renderProducts(); e.preventDefault(); }
       if (e.key === 'ArrowUp') { cursor = Math.max(cursor - 1, 0); renderProducts(); e.preventDefault(); }
-      if (e.key === 'Enter') { e.preventDefault(); if (btns[cursor]) pick(btns[cursor].dataset.key); }
+      if (e.key === 'Enter') { e.preventDefault(); if (btns[cursor]) btns[cursor].click(); else if (!nvdBox.hidden) nvdGo.click(); }
     });
-    function pick(key) {
-      picked = catalog.find(p => p.key === key);
-      $('#asset-step1').hidden = true; $('#asset-step2').hidden = false;
-      $('#picked-label').textContent = picked.label;
-      $('#picked-ids').textContent = picked.identifiers.map(x => x.split('@')[0]).join('  ') || 'keyword watch: ' + picked.keywords.join(', ');
-      $('#qa-hint').textContent = picked.version_hint || '';
-      $('#qa-name').placeholder = picked.label;
-      $('#qa-save').disabled = false;
-      setTimeout(() => $('#qa-name').focus(), 20);
+    nvdGo.addEventListener('click', async () => {
+      const t = q.value.trim();
+      nvdList.dataset.q = t;
+      nvdList.innerHTML = '<div class="empty compact">Searching NVD…</div>';
+      let j;
+      try { j = await api(`/api/cpe-search?q=${encodeURIComponent(t)}`, null, 'GET'); }
+      catch (ex) { nvdList.innerHTML = `<div class="banner warn">${esc(ex.message)}</div>`; return; }
+      // Results whose name contains what was typed come first; the rest are listed after, marked as such.
+      const ws = words(t);
+      // Software (operating systems, applications) before hardware models: vulnerabilities are filed against
+      // the software a box runs (a FortiGate's FortiOS), so a hardware model alone finds very little.
+      const ranked = j.results.map(x => [ws.filter(w => x.name.toLowerCase().includes(w)).length * 2 + (x.key[0] === 'h' ? 0 : 1), x])
+        .sort((a, b) => b[0] - a[0]);
+      const best = ranked.length ? ranked[0][0] : 0;
+      nvdList.innerHTML = ranked.map(([n, x], i) => `${i && n < best && ranked[i - 1][0] === best ? '<div class="small muted mt-2 mb-1">Less likely:</div>' : ''}
+        <button type="button" data-i="${j.results.indexOf(x)}"><div><div class="t">${esc(x.name)}</div>
+        <div class="s">${esc(x.kind)} · NVD lists it as “${esc(x.title)}”</div></div><span class="chev">›</span></button>`).join('')
+        || `<div class="empty compact">NVD has no product called “${esc(t)}”. Try the vendor's own product name, with fewer words.</div>`;
+      $$('[data-i]', nvdList).forEach(b => b.addEventListener('click', () => {
+        const x = j.results[+b.dataset.i];
+        // A product your team already created from this NVD entry is reused, not created twice.
+        const known = catalog.find(p => (p.identifiers || []).some(i => i.split('@')[0] === x.key));
+        if (known) return pick(known);
+        const product = x.name.toLowerCase().startsWith(x.vendor.toLowerCase() + ' ') ? x.name.slice(x.vendor.length + 1) : x.name;
+        pick({ nvd: true, key: x.key, label: x.name, vendor: x.vendor, identifiers: [x.key], names: [x.name],
+               keywords: [product], category: '', version_hint: '', uses_update: false });
+      }));
+    });
+    async function proof(p) {
+      // Evidence that this is the right product: how many vulnerabilities NVD lists for it.
+      const out = $('#picked-proof'), key = (p.identifiers || [])[0];
+      out.className = 'small mb-3'; out.textContent = '';
+      if (!key) { out.textContent = `No NVD product: VunScan watches for new reports that mention ${(p.keywords || []).join(', ')}.`; return; }
+      if (key[0] === 'h') {
+        out.className = 'small mb-3 fix-no_fix';
+        out.textContent = 'This is a hardware model. Vulnerabilities are listed against the software it runs, so VunScan finds very little with this alone. Press Change and search for its software instead (for example FortiOS for a FortiGate).';
+        return;
+      }
+      out.textContent = 'Checking NVD…';
+      try {
+        const j = await api(`/api/cpe-check?key=${encodeURIComponent(key.split('@')[0].split('#')[0])}`, null, 'GET');
+        if (picked !== p) return;
+        if (j.cves) { out.className = 'small mb-3 fix-released'; out.textContent = `✓ NVD lists ${j.cves} vulnerabilit${j.cves === 1 ? 'y' : 'ies'} for ${j.name}, so this is a product it tracks.`; }
+        else { out.className = 'small mb-3 fix-no_fix'; out.textContent = `NVD lists no vulnerabilities for ${j.name} yet. If you expected some, press Change and pick another.`; }
+      } catch (ex) { if (picked === p) out.textContent = ''; }   // offline or NVD busy: say nothing rather than guess
     }
-    $('#change-prod').onclick = () => { picked = null; $('#asset-step1').hidden = false; $('#asset-step2').hidden = true; $('#qa-save').disabled = true; q.focus(); };
+    function pick(p) {
+      picked = p;
+      $('#asset-step1').hidden = true; $('#asset-step2').hidden = false;
+      $('#picked-label').textContent = p.label;
+      $('#picked-ids').textContent = (p.names || []).length ? `Checks ${p.names.join(', ')}` : `Watches new reports that mention ${(p.keywords || []).join(', ')}`;
+      $('#qa-hint').textContent = p.version_hint || 'As the device or app shows it, e.g. 6.0.17';
+      $('#qa-update-field').hidden = !p.uses_update;
+      $('#qa-update-label').textContent = p.update_label || 'Update';
+      $('#qa-update').value = '';
+      $('#qa-cat').value = p.category || '';
+      $('#qa-name').placeholder = p.label;
+      const hw = (p.identifiers || []).some(i => i.includes('{hw}'));
+      $('#qa-model-hint').textContent = hw ? 'The exact model decides which advisories apply, e.g. MDS 9132T.' : '';
+      $('#qa-save').disabled = false;
+      proof(p);
+      setTimeout(() => $('#qa-version').focus(), 20);
+    }
+    const toStep1 = () => { picked = null; $('#asset-step1').hidden = false; $('#asset-step2').hidden = true; $('#qa-save').disabled = true; q.focus(); };
+    $('#change-prod').onclick = toStep1;
+    $('#qa-again').onclick = () => {
+      $('#add-asset').reset(); msg($('#add-asset'), ''); $('#qa-again').hidden = true; $('#qa-save').hidden = false;
+      q.value = ''; renderProducts(); toStep1();
+    };
     $('#add-asset').addEventListener('submit', async e => {
       e.preventDefault();
       const f = e.target;
       await busy($('#qa-save'), async () => { try {
-        await api('/api/assets/quick', { product: picked.key, name: f.name.value, model: f.model.value, version: f.version.value,
-          version_update: f.version_update.value, quantity: f.quantity.value, build: f.build.value, location: f.location.value });
-        msg(f, 'Added. It will be checked on the next scan.', true);
-        $('#qa-save').hidden = true;   // stays done until the page reloads
-        setTimeout(() => location.reload(), 700);
+        let key = picked.key;
+        if (picked.nvd) {   // picked from NVD: VunScan learns the product first, then adds the asset
+          const j = await api('/api/products', { label: picked.label, category: f.category.value, vendor: picked.vendor,
+            identifiers: picked.identifiers, keywords: picked.keywords, match: '' });
+          key = j.key;
+          catalog = (await api('/api/catalog', null, 'GET')).products;
+        }
+        await api('/api/assets/quick', { product: key, name: f.name.value, model: f.model.value, version: f.version.value,
+          version_update: picked.uses_update ? f.version_update.value : '', quantity: f.quantity.value, location: f.location.value,
+          category: f.category.value });
+        added = true;
+        msg(f, `Added ${f.name.value || picked.label}. It is checked on the next scan, or press Scan Now.`, true);
+        $('#qa-save').hidden = true; $('#qa-again').hidden = false; $('#qa-again').focus();
+        return false;
       } catch (ex) { msg(f, ex.message); return false; } });
     });
 
@@ -355,6 +443,8 @@
       $$('[data-rm]', box).forEach(b => b.onclick = () => { chosen.delete(b.dataset.rm); chips(); });
     }
     $('#np-add-manual').onclick = () => { const v = $('#np-manual').value.trim(); if (v) { chosen.add(v); $('#np-manual').value = ''; chips(); } };
+    // Enter in the identifier box adds it (it used to submit the whole half-filled form).
+    $('#np-manual').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#np-add-manual').click(); } });
     $('#np-search').onclick = async () => {
       const box = $('#np-results'), form = $('#add-product');
       const term = $('#np-q').value.trim() || $('#np-label').value.trim();
