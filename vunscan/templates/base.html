@@ -48,13 +48,13 @@
     {% elif 'email_failing' in health.problems %}
       <div class="banner err" role="status">{{ icon('mail') }}<div><strong>Email is not being sent.</strong> The last scan worked, but its email could not be delivered. <a href="/scans">See the error</a>, then check the mail relay in <a href="/settings">Settings</a>.</div></div>
     {% elif 'scan_stuck' in health.problems %}
-      <div class="banner err" role="status">{{ icon('clock') }}<div><strong>A scan has been running for over 5 hours.</strong> Check the "VunScan Scan" scheduled task.</div></div>
+      <div class="banner err" role="status">{{ icon('clock') }}<div><strong>A scan has been running for over 5 hours.</strong> Check whatever runs the scans: the "VunScan Scan" scheduled task on Windows, or the scheduled job in a container.</div></div>
     {% elif stale and last_scan %}
-      <div class="banner warn" role="status">{{ icon('clock') }}<div><strong>No successful scan in the last 26 hours.</strong> Check the "VunScan Scan" scheduled task.</div></div>
+      <div class="banner warn" role="status">{{ icon('clock') }}<div><strong>No successful scan in the last 26 hours.</strong> Check whatever runs the scans: the "VunScan Scan" scheduled task on Windows, or the scheduled job in a container.</div></div>
     {% elif 'cert_expiring' in health.problems %}
-      <div class="banner warn" role="status">{{ icon('alert') }}<div><strong>The HTTPS certificate expires within 30 days.</strong> Renew it, export it again to the same file, and restart the "VunScan Web" task.</div></div>
+      <div class="banner warn" role="status">{{ icon('alert') }}<div><strong>The HTTPS certificate expires within 30 days.</strong> Renew it, export it again to the same file, and restart VunScan (the "VunScan Web" task on Windows).</div></div>
     {% elif 'backup_missing' in health.problems %}
-      <div class="banner warn" role="status">{{ icon('alert') }}<div><strong>No database backup in the last day.</strong> On the server, run <code>vunscan.cmd backup</code> to see why.</div></div>
+      <div class="banner warn" role="status">{{ icon('alert') }}<div><strong>No database backup in the last day.</strong> Run <code>vunscan backup</code> on the server (<code>vunscan.cmd backup</code> on Windows) to see why.</div></div>
     {% elif runtime_warning %}
       <div class="banner warn" role="status">{{ icon('alert') }}<div><strong>The server's Python needs updating.</strong> Its SQLite has a known database-corruption bug. <a href="/settings">What to do</a></div></div>
     {% endif %}

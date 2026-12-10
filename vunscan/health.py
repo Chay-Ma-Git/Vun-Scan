@@ -19,12 +19,12 @@ MESSAGES = {
     "database_unavailable": "The database cannot be read.",
     "never_scanned": "No scan has run yet.",
     "last_scan_failed": "The last scan failed.",
-    "scan_overdue": f"No successful scan in the last {STALE_HOURS} hours: check the \"VunScan Scan\" scheduled task.",
+    "scan_overdue": f"No successful scan in the last {STALE_HOURS} hours: check what runs the scans (the \"VunScan Scan\" scheduled task on Windows, or the scheduled job in a container).",
     "scan_stuck": f"A scan has been running for more than {STUCK_HOURS} hours.",
     "email_failing": "The last scan worked but its email could not be sent: check the mail relay in Settings.",
-    "backup_missing": f"No database backup in the last {STALE_HOURS + STUCK_HOURS} hours: run \"vunscan.cmd backup\" to see why.",
+    "backup_missing": f"No database backup in the last {STALE_HOURS + STUCK_HOURS} hours: run \"vunscan backup\" (vunscan.cmd on Windows) to see why.",
     "source_failing": "An optional source (advisory feed, Cisco, KEV, EPSS, OSV) failed on each of the last 3 scans: see the warnings on the Scans page.",
-    "cert_expiring": f"The HTTPS certificate expires within {CERT_DAYS} days: renew it and restart VunScan Web.",
+    "cert_expiring": f"The HTTPS certificate expires within {CERT_DAYS} days: renew it and restart VunScan.",
 }
 
 # Worth a person's attention, but not a reason for a monitor to page anyone: shown in the app, not /healthz.

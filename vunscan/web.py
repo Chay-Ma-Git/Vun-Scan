@@ -158,7 +158,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             print("Created the sign-in account 'admin' with the password from config.toml.", flush=True)
         has_accounts = c.execute("SELECT 1 FROM users WHERE active=1").fetchone() is not None
     if not has_accounts and not cfg.open_access:
-        raise SystemExit("No sign-in accounts yet. On this server run:  vunscan.cmd user init  (or: vunscan.cmd user add <name>)\n"
+        raise SystemExit("No sign-in accounts yet. On this server run:  vunscan.cmd user init  (in a container: python -m vunscan user init; "
+                         "or: ... user add <name>)\n"
                          "(or set [app] password in config.toml: the first start then creates an 'admin' account with it).")
     # Telemetry: FastAPI's built-in OpenTelemetry hooks are switched off explicitly, so the
     # app never exports traces/metrics even if OTEL_* / FASTAPI_OTEL_* variables are set.
