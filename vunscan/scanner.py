@@ -162,37 +162,44 @@ class Scanner:
             if not isinstance(e, ScanError):
                 self.log(traceback.format_exc(limit=3))
             result["error"] = str(e)
-        for attempt in range(5):   # the scan row must be finished, or every later scan is refused for hours
+        # The row stays unfinished (so it keeps the scan lock) until the email is out: a second scan
+        # starting meanwhile would email the same findings again.
+        self._record(scan_id, result, finished=not notify)
+        if notify:
+            from . import notifier
+            sent = False
+            try:
+                sent = notifier.after_scan(self.cfg, self.db, result)
+                if result["status"] == "ok" and result["kev_new"]:   # reported (or no email configured): done
+                    with self.db.connect() as c:
+                        c.executemany("DELETE FROM kev_pending WHERE cve_id=?", [(k,) for k in result["kev_new"]])
+            except Exception as e:  # noqa: BLE001
+                self.log(f"Email failed: {e}")
+                if result["status"] == "ok":
+                    result["status"] = "ok_email_failed"
+            finally:
+                self._record(scan_id, result, finished=True, emailed=bool(sent))
+        return result
+
+    def _record(self, scan_id: int, result: dict, finished: bool, emailed: bool | None = None) -> None:
+        # Retried: the scan row must be finished, or every later scan is refused for hours.
+        for attempt in range(5):
             try:
                 with self.db.connect() as c:
                     open_count = c.execute(
                         f"SELECT COUNT(*) FROM findings WHERE status IN ({','.join('?'*len(OPEN))})", OPEN).fetchone()[0]
                     c.execute("""UPDATE scans SET finished_at=?, status=?, cves_fetched=?, new_findings=?,
-                                 closed_findings=?, open_findings=?, log=?, warnings=? WHERE id=?""",
-                              (dbm.now(), result["status"], result["fetched"], len(result["new"]), result["closed"],
-                               open_count, "\n".join(self.lines), "\n".join(self.warnings), scan_id))
-                break
+                                 closed_findings=?, open_findings=?, log=?, warnings=?, emailed=COALESCE(?, emailed)
+                                 WHERE id=?""",
+                              (dbm.now() if finished else None, result["status"], result["fetched"], len(result["new"]),
+                               result["closed"], open_count, "\n".join(self.lines), "\n".join(self.warnings),
+                               None if emailed is None else int(emailed), scan_id))
+                return
             except Exception as e:  # noqa: BLE001 - e.g. "database is locked"
                 self.log(f"Could not record the scan result yet ({e}); retrying")
                 if attempt == 4:
                     raise
                 time.sleep(5 * (attempt + 1))
-        if notify:
-            from . import notifier
-            try:
-                sent = notifier.after_scan(self.cfg, self.db, result)
-            except Exception as e:  # noqa: BLE001
-                self.log(f"Email failed: {e}")
-                sent = False
-                if result["status"] == "ok":
-                    result["status"] = "ok_email_failed"
-            with self.db.connect() as c:
-                c.execute("UPDATE scans SET emailed=?, status=?, log=? WHERE id=?",
-                          (int(bool(sent)), result["status"], "\n".join(self.lines), scan_id))
-        if notify and result["status"] == "ok" and result["kev_new"]:   # reported (or no email configured): done
-            with self.db.connect() as c:
-                c.executemany("DELETE FROM kev_pending WHERE cve_id=?", [(k,) for k in result["kev_new"]])
-        return result
 
     # ------------------------------------------------------------------
     def _sync(self, assets) -> int:
@@ -241,7 +248,7 @@ class Scanner:
                 items = adv.parse(self.feeds.fetch_url(f["url"]))
             except Exception as e:  # noqa: BLE001 - a vendor feed is extra; NVD and KEV decide the findings
                 with self.db.connect() as c:
-                    c.execute("UPDATE feeds SET last_error=? WHERE id=?", (str(e)[:500], f["id"]))
+                    c.execute("UPDATE feeds SET last_error=? WHERE id=?", (security.scrub(str(e))[:500], f["id"]))
                 self.warn(f"Advisory feed '{f['name']}' ({redact_url(f['url'])}) could not be read: {e}")
                 continue
             with self.db.connect() as c:
@@ -256,11 +263,15 @@ class Scanner:
 
     def _enrich(self) -> list[str]:
         kev_new: list[str] = []
+        kev = None
         if self.cfg.use_kev:
             try:
                 kev = self.feeds.kev()
-            except Exception as e:
-                raise ScanError(f"Could not download CISA KEV catalog: {e}") from e
+            except Exception as e:  # noqa: BLE001 - enrichment: the KEV flags from earlier scans stay in place
+                self.warn(f"CISA KEV catalog could not be downloaded ({e}); the known-exploited flags from the "
+                          "last scan are kept.")
+                kev = None
+        if kev is not None:
             with self.db.connect() as c:
                 was = {r[0] for r in c.execute("SELECT id FROM cves WHERE kev=1")}
                 for cid in [r[0] for r in c.execute("SELECT id FROM cves")]:
@@ -280,7 +291,9 @@ class Scanner:
             self.log(f"CISA KEV: {len(kev)} known-exploited CVEs in catalog, {len(kev_new)} newly flagged")
         if self.cfg.use_epss:
             with self.db.connect() as c:
-                ids = [r[0] for r in c.execute("SELECT DISTINCT cve_id FROM findings")]
+                # open findings only: the request count follows what is open, not everything ever found
+                ids = [r[0] for r in c.execute("SELECT DISTINCT cve_id FROM findings "
+                                               "WHERE status NOT IN ('resolved','not_affected')")]
             try:
                 scores = self.feeds.epss(ids)
             except Exception as e:  # noqa: BLE001 - enrichment only: the scores from the last scan stay in place
@@ -300,8 +313,14 @@ class Scanner:
         self.log(f"Checking VunScan's own {len(pkgs)} Python packages against OSV.dev")
         try:
             vulns = self.feeds.osv(pkgs)
-        except Exception as e:
-            raise ScanError(f"Could not check VunScan's own packages against OSV.dev: {e}") from e
+        except Exception as e:  # noqa: BLE001 - this app's own packages must not stop the inventory scan
+            self.warn(f"OSV.dev could not be reached to check VunScan's own packages ({e}); its earlier "
+                      "findings are kept as they are.")
+            with self.db.connect() as c:   # keep what OSV reported before (never closed on missing data)
+                kept = {f["cve_id"]: (f["confidence"], f["matched"].split("\n"), f["fixed_in"])
+                        for f in c.execute("SELECT * FROM findings WHERE asset_id=? AND status NOT IN "
+                                           "('resolved','not_affected')", (me["id"],))}
+            return {me["id"]: kept}
         wanted = {}
         with self.db.connect() as c:
             for name, version, vuln in vulns:
@@ -394,7 +413,7 @@ class Scanner:
                 parsed = [(r, dbm.loads(r["configurations"])) for r in rows]
                 known_hw = set().union(*(cpe.hardware_names(cf) for _, cf in parsed)) if parsed else set()
                 for r, configs in parsed:
-                    by_keyword = any(k.startswith("kw:") for k in (r["pkeys"] or "").split(","))
+                    by_keyword = keyword_still_matches(c, r)
                     if configs:
                         res = cpe.evaluate(configs, idents, known_hw)
                         if res.matched:
@@ -490,6 +509,22 @@ class Scanner:
                 for cid, (e, p) in scores.items():
                     c.execute("UPDATE cves SET epss=?, epss_percentile=? WHERE id=?", (e, p, cid))
         return new_ids, closed
+
+
+def keyword_still_matches(c, cve_row) -> bool:
+    """A keyword link stands only while the CVE's current description still has the phrase. A record NVD
+    reworded (the product name taken out) is not returned by the keyword search any more, so the link
+    would otherwise stay forever: it is checked against the latest text whenever the record is updated."""
+    desc = " ".join((cve_row["description"] or "").lower().split())
+    ok = False
+    for key in (cve_row["pkeys"] or "").split(","):
+        if not key.startswith("kw:"):
+            continue
+        if " ".join(key[3:].split()) in desc:
+            ok = True
+        elif cve_row["vuln_status"] != "Cisco":   # a Cisco stand-in has Cisco's title, not NVD's text
+            c.execute("DELETE FROM cve_products WHERE product_key=? AND cve_id=?", (key, cve_row["id"]))
+    return ok
 
 
 CISCO_MARK = "Cisco advisory "   # start of the "why it matched" line for openVuln matches

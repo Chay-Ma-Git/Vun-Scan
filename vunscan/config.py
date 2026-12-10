@@ -25,6 +25,8 @@ class Config:
     tls_key: str = ""
     tls_password: str = ""
     review_days: int = 180          # inventory rows nobody has checked for this long are flagged
+    session_hours: int = 12         # a sign-in lasts a working day...
+    idle_minutes: int = 120         # ...or ends sooner after this long without opening a page
     # scanning
     schedule_times: list[str] = field(default_factory=lambda: ["06:30", "14:30"])
     nvd_api_key: str = ""
@@ -66,6 +68,13 @@ class Config:
         return p if p.is_absolute() else ROOT / p   # relative to the install folder, not the current directory
 
 
+def _int(section: dict, key: str, default: int) -> int:
+    v = section.get(key, default)
+    if isinstance(v, bool) or not isinstance(v, (int, str)) or not str(v).strip().lstrip("-").isdigit():
+        raise SystemExit(f"config.toml: {key} must be a whole number (it is {v!r})")
+    return int(v)
+
+
 def load(path: str | os.PathLike | None = None) -> Config:
     path = Path(path or os.environ.get("VUNSCAN_CONFIG") or ROOT / "config.toml")
     cfg = Config(config_path=str(path))
@@ -84,7 +93,7 @@ def load(path: str | os.PathLike | None = None) -> Config:
     cfg.app_name = app.get("name", cfg.app_name)
     cfg.base_url = app.get("base_url", cfg.base_url).rstrip("/")
     cfg.host = app.get("host", cfg.host)
-    cfg.port = int(app.get("port", cfg.port))
+    cfg.port = _int(app, "port", cfg.port)
     cfg.password = app.get("password", "")
     cfg.secret_key = app.get("secret_key", cfg.secret_key)
     cfg.open_access = bool(app.get("open_access", False))
@@ -92,9 +101,11 @@ def load(path: str | os.PathLike | None = None) -> Config:
     cfg.tls_cert = app.get("tls_cert", "")
     cfg.tls_key = app.get("tls_key", "")
     cfg.tls_password = app.get("tls_password", "") or os.environ.get("VUNSCAN_TLS_PASSWORD", "")
-    cfg.review_days = int(app.get("review_days", cfg.review_days))
+    cfg.review_days = _int(app, "review_days", cfg.review_days)
+    cfg.session_hours = _int(app, "session_hours", cfg.session_hours)
+    cfg.idle_minutes = _int(app, "idle_minutes", cfg.idle_minutes)
     cfg.backup_dir = app.get("backup_dir", "")
-    cfg.backup_keep = int(app.get("backup_keep", cfg.backup_keep))
+    cfg.backup_keep = _int(app, "backup_keep", cfg.backup_keep)
     if app.get("data_dir"):
         d = Path(app["data_dir"])
         cfg.data_dir = d if d.is_absolute() else ROOT / d
@@ -105,13 +116,13 @@ def load(path: str | os.PathLike | None = None) -> Config:
     cfg.use_kev = scan.get("use_kev", True)
     cfg.use_epss = scan.get("use_epss", True)
     cfg.self_monitor = scan.get("self_monitor", True)
-    cfg.keyword_lookback_days = int(scan.get("keyword_lookback_days", 120))
+    cfg.keyword_lookback_days = _int(scan, "keyword_lookback_days", 120)
     cfg.offline_fixtures = scan.get("offline_fixtures", "")
     cfg.cisco_client_id = scan.get("cisco_client_id", "") or os.environ.get("VUNSCAN_CISCO_CLIENT_ID", "")
     cfg.cisco_client_secret = scan.get("cisco_client_secret", "") or os.environ.get("VUNSCAN_CISCO_CLIENT_SECRET", "")
-    cfg.sla_days.update({k.upper(): int(v) for k, v in scan.get("sla_days", {}).items()})
+    cfg.sla_days.update({k.upper(): _int(scan.get("sla_days", {}), k, 0) for k in scan.get("sla_days", {})})
     cfg.smtp_host = mail.get("smtp_host", "")
-    cfg.smtp_port = int(mail.get("smtp_port", 25))
+    cfg.smtp_port = _int(mail, "smtp_port", 25)
     cfg.smtp_starttls = mail.get("starttls", False)
     cfg.smtp_ssl = mail.get("ssl", False)
     cfg.smtp_user = mail.get("username", "")
@@ -120,5 +131,52 @@ def load(path: str | os.PathLike | None = None) -> Config:
     to = mail.get("to", [])
     cfg.mail_to = [to] if isinstance(to, str) else list(to)   # a single address written as a string
     cfg.send_when = mail.get("send_when", "new")
-    cfg.min_severity = mail.get("min_severity", "LOW").upper()
+    cfg.min_severity = str(mail.get("min_severity", "LOW")).upper()
+    problems = check(cfg, raw)
+    if problems:
+        raise SystemExit(f"{path} has settings VunScan cannot use:\n  - " + "\n  - ".join(problems))
     return cfg
+
+
+SWITCHES = {"app": ["open_access"], "scan": ["use_kev", "use_epss", "self_monitor"], "email": ["starttls", "ssl"]}
+
+
+def check(cfg: Config, raw: dict | None = None) -> list[str]:
+    """Settings that would otherwise fail later and quietly (a misspelt value is not an error in TOML)."""
+    import re
+    out = []
+    for section, keys in SWITCHES.items():   # "false" in quotes is a string, and any string counts as on
+        for k in keys:
+            v = (raw or {}).get(section, {}).get(k)
+            if v is not None and not isinstance(v, bool):
+                out.append(f"[{section}] {k} must be true or false without quotes (it is {v!r})")
+    if not cfg.base_url.startswith(("http://", "https://")):
+        out.append(f"[app] base_url must start with http:// or https:// (it is {cfg.base_url!r})")
+    if not 1 <= cfg.port <= 65535:
+        out.append(f"[app] port must be 1-65535 (it is {cfg.port})")
+    for name, lo in (("review_days", 1), ("session_hours", 1), ("idle_minutes", 5), ("backup_keep", 1)):
+        if getattr(cfg, name) < lo:
+            out.append(f"[app] {name} must be at least {lo} (it is {getattr(cfg, name)})")
+    if cfg.keyword_lookback_days < 1:
+        out.append(f"[scan] keyword_lookback_days must be at least 1 (it is {cfg.keyword_lookback_days})")
+    times = cfg.schedule_times if isinstance(cfg.schedule_times, list) else [cfg.schedule_times]
+    bad = [t for t in times if not (isinstance(t, str) and re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", t))]
+    if bad or not times:
+        out.append(f"[scan] times must be a list of HH:MM times such as [\"06:30\", \"14:30\"] (it is {cfg.schedule_times!r})")
+    sev = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "NONE")
+    unknown = [k for k in cfg.sla_days if k not in sev]
+    if unknown:
+        out.append(f"[scan.sla_days] unknown severity {', '.join(unknown)} (use {', '.join(sev)})")
+    if any(v < 0 for v in cfg.sla_days.values()):
+        out.append("[scan.sla_days] days cannot be negative")
+    if cfg.send_when not in ("new", "always"):
+        out.append(f"[email] send_when must be \"new\" or \"always\" (it is {cfg.send_when!r})")
+    if cfg.min_severity not in sev:
+        out.append(f"[email] min_severity must be one of {', '.join(sev)} (it is {cfg.min_severity!r})")
+    if cfg.smtp_host and not 1 <= cfg.smtp_port <= 65535:
+        out.append(f"[email] smtp_port must be 1-65535 (it is {cfg.smtp_port})")
+    if cfg.smtp_host and not cfg.mail_to:
+        out.append("[email] smtp_host is set but there is nobody in to = [...]")
+    if any("@" not in a for a in cfg.mail_to):
+        out.append(f"[email] to has an entry that is not an email address: {[a for a in cfg.mail_to if '@' not in a]}")
+    return out

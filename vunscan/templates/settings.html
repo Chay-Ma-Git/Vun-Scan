@@ -54,7 +54,9 @@
 </section>
 <section class="card">
   <div class="card-head"><h2>About</h2></div>
-  <div class="card-body"><p class="small mb-0">VunScan {{ version }}. This product uses the NVD API but is not endorsed or certified by the NVD. Exploited-vulnerability data from CISA KEV; exploit probability from FIRST.org EPSS. Fonts: Inter and JetBrains Mono (SIL Open Font License).</p></div>
+  <div class="card-body"><p class="small">VunScan {{ version }} on Python {{ runtime.python }}, SQLite {{ runtime.sqlite }}, {{ runtime.openssl }}.</p>
+    {% if runtime.warning %}<div class="banner warn" role="status">{{ icon('alert') }}<div>{{ runtime.warning }}</div></div>{% endif %}
+    <p class="small mb-0">This product uses the NVD API but is not endorsed or certified by the NVD. Exploited-vulnerability data from CISA KEV; exploit probability from FIRST.org EPSS. Fonts: Inter and JetBrains Mono (SIL Open Font License).</p></div>
 </section>
 <section class="card">
   <div class="card-head"><h2>Product presets</h2></div>

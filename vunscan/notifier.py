@@ -18,6 +18,7 @@ _env = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"),
                    autoescape=select_autoescape(["html"]))
 _env.filters["safe_url"] = safe_url
 
+CARDS, LISTED = 25, 500
 SEV_COLORS = {"CRITICAL": "#B4123A", "HIGH": "#C2410C", "MEDIUM": "#A16207", "LOW": "#1D5FBF", "NONE": "#5B6472"}
 
 
@@ -75,7 +76,9 @@ def render_digest(cfg: Config, database: dbm.Database, finding_ids: list[int], s
         subject = f"{len(advisories)} new vendor advisor{'y' if len(advisories) == 1 else 'ies'} for your inventory"
     else:
         subject = "No new vulnerabilities - scan summary"
-    ctx = dict(cfg=cfg, items=items[:25], more=max(0, n - 25), counts=counts, kev=kev, n=n, open_total=open_total,
+    # The first CARDS in full; every other new CVE still gets a line (an email can be the only place
+    # someone looks), up to LISTED, which only a first scan of a large inventory reaches.
+    ctx = dict(cfg=cfg, items=items[:CARDS], rest=items[CARDS:LISTED], more=max(0, n - LISTED), counts=counts, kev=kev, n=n, open_total=open_total,
                overdue=overdue, expiring=expiring, colors=SEV_COLORS, subject=subject,
                when=datetime.now().strftime("%A %d %B, %H:%M"), scan=scan or {}, advisories=advisories)
     html = _env.get_template("email.html").render(**ctx)
@@ -114,7 +117,16 @@ def send(cfg: Config, subject: str, html: str, text: str, to: list[str] | None =
                 raise RuntimeError("Refusing to send the SMTP password unencrypted: turn on starttls (or ssl), "
                                    "or remove smtp_user for a relay that needs no sign-in")
             server.login(cfg.smtp_user, cfg.smtp_password)
-        server.send_message(msg)
+        refused = server.send_message(msg)   # a relay can take the message for some recipients and refuse others
+    if refused:
+        raise PartlySent(sorted(refused), len(to))
+
+
+class PartlySent(RuntimeError):
+    def __init__(self, refused: list[str], total: int):
+        self.refused = refused
+        super().__init__(f"the mail relay refused {', '.join(refused)} ({len(refused)} of {total} recipients); "
+                         "the others got it")
 
 
 def after_scan(cfg: Config, database: dbm.Database, result: dict) -> bool:
@@ -136,7 +148,12 @@ def after_scan(cfg: Config, database: dbm.Database, result: dict) -> bool:
         adv_ids = [r[0] for r in c.execute("SELECT id FROM advisories WHERE notified=0 AND asset_ids != '[]'")]
     if not ids and not adv_ids and cfg.send_when != "always":
         return False
-    send(cfg, *render_digest(cfg, database, ids, result, adv_ids))
+    partly = None
+    try:
+        send(cfg, *render_digest(cfg, database, ids, result, adv_ids))
+    except PartlySent as e:
+        # Delivered to the others: count it as sent (or they get it again every scan), but report the failure.
+        partly = e
     with database.connect() as c:
         if adv_ids:
             c.execute(f"UPDATE advisories SET notified=1 WHERE id IN ({','.join('?'*len(adv_ids))})", adv_ids)
@@ -144,4 +161,6 @@ def after_scan(cfg: Config, database: dbm.Database, result: dict) -> bool:
         # it is emailed once NVD scores it high enough.
         if ids:
             c.execute(f"UPDATE findings SET notified=1 WHERE id IN ({','.join('?'*len(ids))})", ids)
+    if partly:
+        raise partly
     return True

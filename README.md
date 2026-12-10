@@ -47,7 +47,7 @@ It does **not** connect to your devices. No agents, no credentials and no networ
    - **Keyword watch**: NVD hasn't analysed the CVE yet (common in 2024–2026). It mentions a product you watch, so a person needs to read it.
 5. **Cisco's own answer (optional).** With free openVuln API credentials, each Cisco NX-OS, IOS, IOS XE, ASA, FTD, FMC or FXOS version is also checked against Cisco's PSIRT data. Cisco tests each release train itself, so this catches CVEs whose NVD ranges are missing or incomplete. A version Cisco lists as affected becomes a **Version match** that names the Cisco advisory, and Cisco's first fixed release becomes the "fixed in" hint. Cisco never removes a finding NVD made. If Cisco cannot be reached the scan still completes with a warning, and nothing Cisco reported earlier is closed. UCS Manager, CIMC and Intersight firmware are not covered by this API, so those stay with NVD and the Cisco advisory feed.
 6. **Enrichment.** CISA KEV marks vulnerabilities that are actually being exploited. EPSS gives the probability of exploitation in the next 30 days. Each finding also gets a **"fixed in"** hint taken from the affected range, and a **due date** from a per-severity SLA. A CISA KEV due date wins when it is sooner.
-7. **Email.** After each scan, if anything is new or newly exploited, one digest goes out, grouped by CVE and sorted with exploited and critical first. **A failed scan always sends an alert.**
+7. **Email.** After each scan, if anything is new or newly exploited, one digest goes out, grouped by CVE and sorted with exploited and critical first. The first 25 get full details and every other new CVE gets a line, so nothing is left out. If the mail relay refuses some recipients, the others still get it and the Scans page, the dashboard and `/healthz` report the failure. **A failed scan always sends an alert.**
 
 ### Adding things from the dashboard
 
@@ -73,7 +73,7 @@ The first fetch of a new feed is treated as a **baseline**: old items are stored
 
 ### Failing loudly
 
-A scan either completes or is marked **FAILED**, for example when NVD or CISA KEV can't be reached, the API is rate-limited, or the inventory is empty. Optional sources (EPSS scores and vendor advisory feeds) are different: if one fails, the scan completes with a **warning** shown on the Scans page and in the email. A failed scan opens and closes nothing, so partial data can never hide a finding. You get a failure email. The scheduled task's *Last Run Result* shows `0x1`, and the dashboard shows a red banner. The dashboard also shows a warning when no scan has succeeded for 26 hours, which catches a stopped scheduled task.
+A scan either completes or is marked **FAILED**, for example when NVD can't be reached, the API is rate-limited, or the inventory is empty. NVD is the only source a scan can't do without. The others (CISA KEV, EPSS scores, Cisco openVuln, OSV and vendor advisory feeds) are extras: if one fails, the scan completes with a **warning** shown on the Scans page and in the email, and what that source said last time stays in place (known-exploited flags, scores, Cisco's and OSV's findings). When the same source fails on three scans in a row, `/healthz` reports it. A failed scan opens and closes nothing, so partial data can never hide a finding. You get a failure email. The scheduled task's *Last Run Result* shows `0x1`, and the dashboard shows a red banner. The dashboard also shows a warning when no scan has succeeded for 26 hours, which catches a stopped scheduled task.
 
 To be told when VunScan itself is down, point Site24x7 (or any monitor) at **`/healthz`**. It answers 200 only when scans and email are working, and 503 with the reason otherwise. See [docs/MONITORING.md](docs/MONITORING.md).
 
@@ -115,7 +115,7 @@ A scanner is software too, so it is in the risk register. Every scan adds or upd
 - on Windows, the server's own build (`10.0.17763.xxxx` → Windows Server 2019) against NVD,
 - every installed Python package against [OSV.dev](https://osv.dev) (GitHub advisories for PyPI).
 
-The results are normal findings, with SLA, triage, history and the e-mail digest. If OSV can't be reached, the scan fails loudly like any other source. Deactivating the row pauses it; a deleted row comes back on the next scan. `self_monitor = false` turns the whole thing off.
+The results are normal findings, with SLA, triage, history and the e-mail digest. If OSV can't be reached, the scan carries on with a warning and VunScan's own findings stay as they were. Deactivating the row pauses it; a deleted row comes back on the next scan. `self_monitor = false` turns the whole thing off.
 
 ### Design
 
@@ -136,7 +136,7 @@ It uses SF Pro and SF Mono where available (macOS). Everywhere else it uses the 
 Plan about 30 minutes. You need:
 
 - Windows Server 2016 or newer, and an administrator account on it.
-- **Python 3.11 or newer** from python.org, installed with **Install for all users** and **Add python.exe to PATH** ticked. A per-user or Microsoft Store Python does not work: the service account cannot run it, and the installer stops with that message.
+- **Python 3.14** (3.11 or newer works) from python.org, installed with **Install for all users** and **Add python.exe to PATH** ticked. A per-user or Microsoft Store Python does not work: the service account cannot run it, and the installer stops with that message. Use the newest release of a Python that still gets Windows installers: 3.11 and 3.12 now get security fixes as source code only, and the installer says so. The installer also prints the Python, SQLite and OpenSSL it will run on (`vunscan.cmd runtime` shows them later); it warns when the SQLite inside Python has the [WAL-reset bug](https://sqlite.org/wal.html#the_wal_reset_bug), a rare database corruption when two processes write at once, as the web and scan tasks do (fixed in SQLite 3.51.3, 3.50.7 and 3.44.6).
 - Outbound HTTPS from the server to `services.nvd.nist.gov`, `www.cisa.gov` and `api.first.org` (directly or through your proxy). For the installer, also `pypi.org` and `files.pythonhosted.org`, or use the offline wheels below.
 - An SMTP relay that accepts mail from the server, and the address(es) the team reads.
 - For the people using it: a current Edge, Chrome, Firefox or Safari (Edge/Chrome 123, Firefox 120, Safari 17.5 or newer). Older browsers show the pages without colours.
@@ -210,7 +210,7 @@ If the file has a mistake, the web UI doesn't start and `logs\web.log` says whic
 C:\VunScan\vunscan check
 ```
 
-Each feed line should say `reachable`. If NVD, KEV or EPSS fails, the proxy or firewall is blocking it. Fix that before going on: a scan that cannot reach NVD or KEV is marked failed and changes nothing. If EPSS or Cisco fails, scans still complete, with a warning. The Cisco line only appears when openVuln credentials are set.
+The first line shows the Python, SQLite and OpenSSL in use, with a warning if SQLite needs updating. Each feed line should say `reachable`. If one fails, the proxy or firewall is blocking it. Fix that before going on: a scan that cannot reach NVD is marked failed and changes nothing. If KEV, EPSS or Cisco fails, scans still complete, with a warning. The Cisco line only appears when openVuln credentials are set.
 
 ### 4. Sign in and follow "Get started"
 
@@ -227,6 +227,7 @@ Open `http://<server>:8080` in a browser and sign in as `admin` with the passwor
 
   Keep **Admin** for yourself (and a deputy, so you are not the only way back in). Give the team **Operator**. Clients' staff get **Viewer**. Upgrading from a version with "editors": every editor becomes an admin, so nobody loses access; change the others to Operator on the People page.
 - **Sign Out** ends your session on the server as well, on every browser you were signed in on.
+- A sign-in lasts a working day (`session_hours`, default 12) and ends sooner after `idle_minutes` (default 120) without opening a page.
 - **Your name** (bottom of the sidebar): change your own password. Rename yourself by adding an account with your real name, signing in with it, and turning `admin` off.
 
 The Overview shows a four-step checklist:
@@ -330,7 +331,7 @@ The CPE names come from NVD's dictionary. Use **Find CPE** on the asset form to 
 
 ## Configuration
 
-See [`config.example.toml`](config.example.toml). Main settings: SMTP (`smtp_host`, `starttls`/`ssl`, optional login), `send_when = "new" | "always"`, `min_severity`, per-severity SLA days, optional Cisco openVuln credentials (`cisco_client_id`/`cisco_client_secret`), `proxy`, `ca_bundle` (for TLS-inspecting proxies), `review_days`, and HTTPS (below). The app **refuses to start** with the placeholder `secret_key`, or when there is no account and no first `password` to create one from.
+See [`config.example.toml`](config.example.toml). Main settings: SMTP (`smtp_host`, `starttls`/`ssl`, optional login), `send_when = "new" | "always"`, `min_severity`, per-severity SLA days, optional Cisco openVuln credentials (`cisco_client_id`/`cisco_client_secret`), `proxy`, `ca_bundle` (for TLS-inspecting proxies), `review_days`, `session_hours`/`idle_minutes`, and HTTPS (below). The app **refuses to start** with a setting it can't use (a misspelt `send_when`, `use_kev = "false"` in quotes, a time that isn't HH:MM, an email address without @, ...) and names each one; also with the placeholder `secret_key`, or when there is no account and no first `password` to create one from.
 
 **Who can reach it:** with `host = "0.0.0.0"`, anyone on the network who can reach the server's port sees the sign-in page; the installer opens the port for the Windows **domain** network profile only. Nothing is reachable from the internet unless your network routes it there.
 
@@ -353,7 +354,7 @@ Built to pass a client security review. The full component list and licenses are
 |---|---|
 | Supply chain | Exact versions with SHA-256 hashes (`pip --require-hashes`). `pip-audit` found no known vulnerabilities at release. All licenses are permissive (MIT / BSD / Apache-2.0 / PSF / MPL-2.0 / OFL). |
 | Telemetry | None. FastAPI's OpenTelemetry hooks are switched off in code. There are no CDNs, analytics or web fonts from the internet. |
-| Sign-in | Named accounts with salted scrypt password hashes (Python standard library; N=2¹⁷, r=8, p=1, about 128 MB per check, at most two at once; older hashes are upgraded at the next sign-in). Admin, operator and viewer roles, enforced on the server for every request from one permission table (`required_role` in `web.py`), not only by hiding buttons. A wrong name and a wrong password give the same answer and take the same time. 5 wrong passwords from one address lock it out for 15 minutes, and 30 from all addresses together hold back every address that has failed. The cookie is HMAC-SHA256 signed over the account, the sign-in time and the account's password hash: it expires after 7 days on the server, and a password change, reset or turned-off account signs that person out everywhere. HttpOnly, SameSite=Lax, `Secure` with HTTPS. Generated passwords are shown once and never put in a URL, log or email. Recovery needs administrator access to the server. |
+| Sign-in | Named accounts with salted scrypt password hashes (Python standard library; N=2¹⁷, r=8, p=1, about 128 MB per check, at most two at once; older hashes are upgraded at the next sign-in). Admin, operator and viewer roles, enforced on the server for every request from one permission table (`required_role` in `web.py`), not only by hiding buttons. A wrong name and a wrong password give the same answer and take the same time. 5 wrong passwords from one address lock it out for 15 minutes, and 30 from all addresses together hold back every address that has failed. The cookie is HMAC-SHA256 signed over the account, the sign-in time and the account's password hash: it expires on the server after `session_hours` (12), or `idle_minutes` (120) without a page opened, and a password change, reset or turned-off account signs that person out everywhere. HttpOnly, SameSite=Lax, `Secure` with HTTPS. Generated passwords are shown once and never put in a URL, log or email. Recovery needs administrator access to the server. |
 | CSRF | Every POST/DELETE must carry an `Origin`/`Referer` from this app. Sign-out is a POST. |
 | XSS / clickjacking | Jinja autoescaping, a strict Content-Security-Policy (`script-src 'self'; style-src 'self'`, no inline scripts or styles), `frame-ancestors 'none'`, `nosniff`. Links from feeds and NVD are limited to http(s). |
 | SSRF | Feed URLs must be public `https://`. Every redirect hop is re-checked, and private, loopback, link-local and reserved addresses are refused. Fetches are capped at 8 MB, and errors are not echoed back. |

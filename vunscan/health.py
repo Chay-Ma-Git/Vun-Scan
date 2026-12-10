@@ -23,7 +23,7 @@ MESSAGES = {
     "scan_stuck": f"A scan has been running for more than {STUCK_HOURS} hours.",
     "email_failing": "The last scan worked but its email could not be sent: check the mail relay in Settings.",
     "backup_missing": f"No database backup in the last {STALE_HOURS} hours: run \"vunscan.cmd backup\" to see why.",
-    "source_failing": "An optional source (advisory feed, Cisco, EPSS) failed on the last 3 scans: see the warnings on the Scans page.",
+    "source_failing": "An optional source (advisory feed, Cisco, KEV, EPSS, OSV) failed on each of the last 3 scans: see the warnings on the Scans page.",
     "cert_expiring": f"The HTTPS certificate expires within {CERT_DAYS} days: renew it and restart VunScan Web.",
 }
 
@@ -56,7 +56,9 @@ def check(database: dbm.Database, now: datetime | None = None, backup_dir: Path 
                 problems.append("email_failing")
             if not last_ok or datetime.fromisoformat(last_ok[0]) < now - timedelta(hours=STALE_HOURS):
                 problems.append("scan_overdue")
-            if len(recent) == 3 and all(r[0] for r in recent):   # one bad scan is noise; three in a row is not
+            # One bad scan is noise; the same source failing three scans in a row is not. Three different
+            # sources each failing once (a timeout here and there) is still noise.
+            if len(recent) == 3 and set.intersection(*(failing_sources(r[0]) for r in recent)):
                 problems.append("source_failing")
             if backup_dir is not None and last_ok and not _recent_backup(backup_dir, now):
                 problems.append("backup_missing")
@@ -69,6 +71,23 @@ def check(database: dbm.Database, now: datetime | None = None, backup_dir: Path 
         "last_scan": dict(last) if last else None,
         "last_success": last_ok[0] if last_ok else None,
     }
+
+
+def failing_sources(warnings: str | None) -> set[str]:
+    """Which source each warning line is about: the text up to the first "(" or ":" ("Advisory feed
+    'Dell'", "Cisco openVuln could not check 'MDS'", "CISA KEV catalog ...")."""
+    out = set()
+    for line in (warnings or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        for name in ("CISA KEV", "EPSS", "OSV", "Cisco openVuln"):
+            if name in line.split("(")[0]:
+                out.add(name)
+                break
+        else:
+            out.add(line.split("(")[0].split(":")[0].strip())
+    return out
 
 
 def _recent_backup(backup_dir: Path, now: datetime) -> bool:

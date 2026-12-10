@@ -31,7 +31,7 @@ from .statuses import CATEGORIES, HANDLED, OPEN, SEV_RANK, SEVERITIES, STATUSES,
 
 HERE = Path(__file__).parent
 COOKIE = "vunscan_user"
-SESSION_SECONDS = 7 * 24 * 3600      # a sign-in lasts 7 days, enforced on the server (not just the cookie's max-age)
+PREVIEW_SECONDS = 1800               # an import preview can be confirmed for 30 minutes
 LOGIN_WINDOW = 15 * 60               # wrong passwords are counted over 15 minutes...
 LOGIN_MAX_PER_CLIENT = 5             # ...5 per client address...
 LOGIN_MAX_TOTAL = 30                 # ...and 30 from everywhere together (a shared password is one secret)
@@ -137,6 +137,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     tpl.env.filters["loads"] = dbm.loads
     tpl.env.filters["safe_url"] = safe_url
     tpl.env.filters["redact_url"] = redact_url
+    tpl.env.globals["runtime_warning"] = dbm.runtime()["warning"]   # the Python in use cannot change while running
     tpl.env.globals["qs"] = lambda params, **kw: urlencode({k: v for k, v in {**params, **kw}.items() if v not in (None, "")})
     state = {"scan_thread": None, "scan_refused": ""}
 
@@ -145,34 +146,43 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         # The password hash is part of the key, so a password change or reset signs that person out everywhere.
         return hashlib.sha256(f"{cfg.secret_key}\0{pw_hash}".encode()).digest()
 
-    def sign(uid: str, pw_hash: str, issued: int | None = None) -> str:
-        # The issue time is signed too, so a copied cookie stops working after SESSION_SECONDS.
-        issued = int(time.time()) if issued is None else issued
-        sig = hmac.new(_key(pw_hash), f"{uid}|{issued}".encode(), hashlib.sha256).hexdigest()
-        return f"{uid}|{issued}|{sig}"
+    session_s, idle_s = cfg.session_hours * 3600, cfg.idle_minutes * 60
 
-    def current_user(request: Request) -> tuple[str, str] | None:
-        """(name, role) of the signed-in person, or None."""
+    def sign(uid: str, pw_hash: str, issued: int, seen: int | None = None) -> str:
+        # Both times are signed: a copied cookie stops working session_hours after sign-in, or after
+        # idle_minutes without a page being opened, whichever comes first.
+        seen = issued if seen is None else seen
+        sig = hmac.new(_key(pw_hash), f"{uid}|{issued}|{seen}".encode(), hashlib.sha256).hexdigest()
+        return f"{uid}|{issued}|{seen}|{sig}"
+
+    def current_user(request: Request) -> tuple[str, str, str] | None:
+        """(name, role, refreshed cookie or "") of the signed-in person, or None."""
         raw = request.cookies.get(COOKIE, "")
         if not raw.isascii():   # "²" passes isdigit() but not int()
             return None
-        parts = raw.rsplit("|", 2)
-        if len(parts) != 3 or not parts[0] or not parts[1].isdigit():
+        parts = raw.rsplit("|", 3)
+        if len(parts) != 4 or not parts[0] or not parts[1].isdigit() or not parts[2].isdigit():
             return None
-        uid, issued = parts[0], int(parts[1])
-        if not -300 < time.time() - issued < SESSION_SECONDS:   # 5 min of clock skew allowed
+        uid, issued, seen = parts[0], int(parts[1]), int(parts[2])
+        now = time.time()
+        if not (-300 < now - issued < session_s and -300 < now - seen < idle_s and issued <= seen):   # 5 min skew
             return None
         if uid.startswith("~"):   # open_access (demo): a typed name, no account
-            ok = cfg.open_access and hmac.compare_digest(sign(uid, "", issued).encode(), raw.encode())
-            return (uid[1:], "admin") if ok else None
-        if not uid.isdigit():
-            return None
-        with database.connect() as c:
-            u = c.execute("SELECT name, role, pw_hash, active, logout_at FROM users WHERE id=?", (int(uid),)).fetchone()
-        if not u or not u["active"] or issued <= (u["logout_at"] or 0) \
-                or not hmac.compare_digest(sign(uid, u["pw_hash"], issued).encode(), raw.encode()):
-            return None
-        return u["name"], u["role"]
+            name, role, pw_hash = uid[1:], "admin", ""
+            if not (cfg.open_access and hmac.compare_digest(sign(uid, "", issued, seen).encode(), raw.encode())):
+                return None
+        else:
+            if not uid.isdigit():
+                return None
+            with database.connect() as c:
+                u = c.execute("SELECT name, role, pw_hash, active, logout_at FROM users WHERE id=?", (int(uid),)).fetchone()
+            if not u or not u["active"] or issued <= (u["logout_at"] or 0) \
+                    or not hmac.compare_digest(sign(uid, u["pw_hash"], issued, seen).encode(), raw.encode()):
+                return None
+            name, role, pw_hash = u["name"], u["role"], u["pw_hash"]
+        # Still active: move "last seen" on (at most once a minute, so a page's many requests set it once).
+        fresh = sign(uid, pw_hash, issued, int(now)) if now - seen >= 60 else ""
+        return name, role, fresh
 
     throttle = LoginThrottle()
     cert_until = None
@@ -184,12 +194,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         days = (cert_until - datetime.now(timezone.utc)).days if cert_until else None
         return healthmod.check(database, backup_dir=cfg.backup_path, cert_days=days)
 
-    def set_session(resp, uid: str, pw_hash: str, signed_out_at: int = 0):
-        # issued after the last Sign Out, even within the same second, or the new cookie would be refused
-        issued = max(int(time.time()), signed_out_at + 1)
-        resp.set_cookie(COOKIE, sign(uid, pw_hash, issued), httponly=True, samesite="lax", max_age=SESSION_SECONDS,
+    def put_cookie(resp, value: str):
+        resp.set_cookie(COOKIE, value, httponly=True, samesite="lax", max_age=session_s,
                         secure=cfg.base_url.startswith("https://") or bool(cfg.tls_cert))
         return resp
+
+    def set_session(resp, uid: str, pw_hash: str, signed_out_at: int = 0):
+        # issued after the last Sign Out, even within the same second, or the new cookie would be refused
+        return put_cookie(resp, sign(uid, pw_hash, max(int(time.time()), signed_out_at + 1)))
 
     # "https://host:8443" or a bare "host:8443"; never the empty string (that would trust requests with no Origin).
     trusted = {(urlsplit(o).netloc or o.split("/")[0]).lower() for o in [cfg.base_url, *cfg.trusted_origins] if o}
@@ -225,7 +237,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             if path.startswith("/api/"):
                 return JSONResponse({"error": "not signed in"}, status_code=401)
             return RedirectResponse("/login?" + urlencode({"next": str(request.url.path)}), status_code=303)
-        request.state.user, request.state.role = who
+        request.state.user, request.state.role, fresh = who
         if cfg.open_access and path.startswith("/people"):
             # Demo mode: anyone is an admin, so nobody may create real accounts that outlive the demo.
             return PlainTextResponse("Demo mode has no accounts: turn open_access off to manage people", status_code=403)
@@ -237,7 +249,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             if path.startswith("/api/"):
                 return JSONResponse({"error": msg}, status_code=403)
             return PlainTextResponse(msg, status_code=403)
-        return await call_next(request)
+        resp = await call_next(request)
+        if fresh and request.url.path != "/logout" and COOKIE not in resp.headers.get("set-cookie", ""):
+            put_cookie(resp, fresh)   # not over a cookie the page itself set (password change, Sign Out)
+        return resp
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
@@ -318,7 +333,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         # Sign Out ends this person's sessions on the server too: a copied cookie stops working.
         if request.state.user and not cfg.open_access:
             with database.connect() as c:
-                c.execute("UPDATE users SET logout_at=? WHERE name=? COLLATE NOCASE", (int(time.time()), request.state.user))
+                # A sign-in right after a Sign Out is stamped a second later (set_session), so "now" can be older
+                # than that cookie: move past the last stamp too, or the cookie would outlive this Sign Out.
+                c.execute("UPDATE users SET logout_at=MAX(?, COALESCE(logout_at, 0) + 1) WHERE name=? COLLATE NOCASE",
+                          (int(time.time()), request.state.user))
         resp = RedirectResponse("/login", status_code=303)
         resp.delete_cookie(COOKIE)
         return resp
@@ -729,7 +747,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                         headers={"Content-Disposition": "attachment; filename=vunscan-inventory.csv"})
 
     # ---------- import: upload -> preview (nothing saved) -> confirm ----------
-    staged: dict[str, tuple[float, importer.Plan]] = {}      # token -> plan, kept 30 minutes in this process
+    staged: dict[str, tuple[float, importer.Plan]] = {}      # token -> plan, kept PREVIEW_SECONDS in this process
 
     XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -753,8 +771,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         except importer.ImportError_ as e:
             return render(request, "import_preview.html", plan=None, error=str(e), filename=file.filename, token="")
         now = time.monotonic()
-        for k in [k for k, (t, _) in staged.items() if now - t > 1800]:
+        for k in [k for k, (t, _) in staged.items() if now - t > PREVIEW_SECONDS]:
             staged.pop(k, None)
+        while len(staged) >= 20:   # previews nobody confirmed: drop the oldest (each holds a whole file's rows)
+            staged.pop(min(staged, key=lambda k: staged[k][0]))
         token = secrets.token_urlsafe(16)
         staged[token] = (now, plan)
         return render(request, "import_preview.html", plan=plan, error=None, filename=file.filename, token=token)
@@ -762,7 +782,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.post("/assets/import/confirm")
     async def assets_import_confirm(token: str = Form(...)):
         item = staged.pop(token, None)
-        if not item:
+        if not item or time.monotonic() - item[0] > PREVIEW_SECONDS:   # the inventory may have changed since
             return RedirectResponse("/assets?import_expired=1", status_code=303)
         added, updated = await run_in_threadpool(importer.apply, database, item[1])
         return RedirectResponse("/assets?" + urlencode({"imported": added, "updated": updated}), status_code=303)
@@ -929,7 +949,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             feeds = [{"name": f["name"], "host": urlsplit(f["url"]).hostname or f["url"]}
                      for f in c.execute("SELECT name, url FROM feeds WHERE enabled=1 ORDER BY name")
                      if f["url"].startswith("https://")]   # only real outbound calls
-        return render(request, "settings.html", sent=sent, error=error, presets=catalog.all_products(database), feeds=feeds)
+        return render(request, "settings.html", sent=sent, error=error, presets=catalog.all_products(database), feeds=feeds,
+                      runtime=dbm.runtime())
 
     @app.post("/settings/test-email")
     def test_email(request: Request):

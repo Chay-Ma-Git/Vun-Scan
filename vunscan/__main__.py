@@ -38,6 +38,7 @@ def main(argv=None) -> int:
     im.add_argument("--partial", action="store_true", help="import the good rows even if some rows have errors")
     sub.add_parser("test-email", help="send a sample digest to the configured recipients")
     sub.add_parser("check", help="check config, database and connectivity to the feeds")
+    sub.add_parser("runtime", help="show the Python, SQLite and OpenSSL versions in use (exit 1 if SQLite needs updating)")
     sub.add_parser("backup", help="write a consistent copy of the database to the backup folder now")
     sub.add_parser("end-stopped-scans", help="mark scans cut off by stopping the tasks as failed, so Scan Now is "
                                              "not blocked (the installer runs this; only when no scan is running)")
@@ -79,6 +80,13 @@ def main(argv=None) -> int:
             print("WARNING: scan ok but email could not be sent", file=sys.stderr)
             return 3
         return 0
+
+    if args.cmd == "runtime":
+        rt = dbm.runtime()
+        print(f"Python {rt['python']}, SQLite {rt['sqlite']}, {rt['openssl']}")
+        if rt["warning"]:
+            print(f"WARNING: {rt['warning']}")
+        return 1 if rt["warning"] else 0
 
     if args.cmd == "backup":
         try:
@@ -135,6 +143,11 @@ def main(argv=None) -> int:
 
         from .sources.feeds import Feeds
         ok = True
+        rt = dbm.runtime()
+        print(f"Runtime:  Python {rt['python']}, SQLite {rt['sqlite']}, {rt['openssl']}")
+        if rt["warning"]:
+            ok = False
+            print(f"          WARNING: {rt['warning']}")
         print(f"Database: {cfg.db_path}")
         print(f"Email:    {cfg.smtp_host or 'NOT CONFIGURED'} -> {', '.join(cfg.mail_to) or 'no recipients'}")
         f = Feeds(cfg)

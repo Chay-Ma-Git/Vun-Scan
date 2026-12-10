@@ -54,6 +54,8 @@
       <div class="banner warn" role="status">{{ icon('alert') }}<div><strong>The HTTPS certificate expires within 30 days.</strong> Renew it, export it again to the same file, and restart the "VunScan Web" task.</div></div>
     {% elif 'backup_missing' in health.problems %}
       <div class="banner warn" role="status">{{ icon('alert') }}<div><strong>No database backup in the last day.</strong> On the server, run <code>vunscan.cmd backup</code> to see why.</div></div>
+    {% elif runtime_warning %}
+      <div class="banner warn" role="status">{{ icon('alert') }}<div><strong>The server's Python needs updating.</strong> Its SQLite has a known database-corruption bug. <a href="/settings">What to do</a></div></div>
     {% endif %}
     {% block content %}{% endblock %}
   </main>

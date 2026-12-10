@@ -13,7 +13,7 @@
   Re-running it upgrades in place: it backs up the database, keeps the previous version in
   previous\ for a rollback, and changes config.toml only where -Port / -ScanTimes are given.
   Offline server? On a connected PC, for the server's Python version:
-    pip download --require-hashes -r requirements.txt -d wheels --platform win_amd64 --python-version 3.12 --only-binary=:all:
+    pip download --require-hashes -r requirements.txt -d wheels --platform win_amd64 --python-version 3.14 --only-binary=:all:
   copy the wheels folder to the server and add -WheelDir .\wheels
 #>
 [CmdletBinding()]
@@ -93,7 +93,7 @@ foreach ($a in $AllowFrom) {
 }
 $hostName = $env:COMPUTERNAME.ToLowerInvariant()   # not ToLower(): the Turkish 'I' would break the URL
 
-# 2. Python 3.11+, installed for all users (NETWORK SERVICE cannot run a per-user or Microsoft Store Python).
+# 2. Python 3.11+ (3.14 recommended), installed for all users (NETWORK SERVICE cannot run a per-user or Microsoft Store Python).
 $py = Get-Command py -ErrorAction SilentlyContinue
 $pyArgs = @("-3")
 if (-not $py) { $py = Get-Command python -ErrorAction SilentlyContinue; $pyArgs = @() }
@@ -109,6 +109,9 @@ if ($pyHome -match '\\Users\\|WindowsApps') {
   throw "Python at $pyHome is installed for one user (or from the Microsoft Store); the NETWORK SERVICE account cannot run it. Reinstall Python from python.org with 'Install for all users' (it goes to C:\Program Files)."
 }
 Write-Host "Using Python $ver from $pyHome" -ForegroundColor Cyan
+# 3.11 and 3.12 get security fixes as source code only: python.org has no Windows installer with them.
+$oldPython = [version]$ver -lt [version]"3.13"
+if ($oldPython) { Write-Host "Python $ver no longer gets Windows installers with security fixes. Install the latest Python 3.14 from python.org (for all users) and re-run this script; it moves VunScan onto it." -ForegroundColor Yellow }
 
 # 3. Folder: lock it down BEFORE copying anything in, so nobody else can plant code that the tasks run.
 if (Test-Path $InstallDir) {
@@ -241,6 +244,7 @@ if ($upgrade -and (Invoke-VunScan @("end-stopped-scans")) -ne 0) { throw "Could 
 if ($UiPassword) { $env:VUNSCAN_NEW_PASSWORD = $UiPassword }
 try { $initExit = Invoke-VunScan @("user", "init") } finally { Remove-Item Env:\VUNSCAN_NEW_PASSWORD -ErrorAction SilentlyContinue }
 if ($initExit -ne 0) { throw "Could not create the first account (see above)." }
+$runtimeOld = (Invoke-VunScan @("runtime")) -ne 0   # Python, SQLite and OpenSSL as the tasks will run them
 $firstSignIn = ($script:VsOutput | Where-Object { $_ -like "FIRST SIGN-IN*" }) -join ""
 
 # 8. Scheduled tasks. Their output goes to logs\web.log and logs\scan.log (Task Scheduler keeps none).
@@ -329,5 +333,6 @@ Write-Host "       Stop-ScheduledTask -TaskPath \VunScan\ -TaskName 'VunScan Web
 Write-Host "  2. Check connectivity:   $cmd check"
 Write-Host "  3. Load inventory:       $cmd import C:\path\to\inventory.xlsx   (or use the web UI)"
 Write-Host "  4. Open $scheme`://${hostName}:$Port and click Scan Now for the first run"
+if ($runtimeOld -or $oldPython) { Write-Host "  Update Python (see the warning above): install the latest Python 3.14 for all users, then re-run this script." -ForegroundColor Yellow }
 if (-not $https) { Write-Host "  Before people sign in from other computers, turn on HTTPS (README > HTTPS): without it, passwords cross the network unencrypted." -ForegroundColor Yellow }
 if ($upgrade -and -not $sameFolder) { Write-Host "  Rollback: README > Upgrade and roll back (the previous version is in $InstallDir\previous)." }

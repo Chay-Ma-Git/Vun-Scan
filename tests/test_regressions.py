@@ -327,7 +327,7 @@ def test_inventory_review_flags_unchecked_versions(env):
 def _cve(c, cid, severity="HIGH", configs=None):
     c.execute("""INSERT OR REPLACE INTO cves (id, published, last_modified, vuln_status, description, severity, refs,
                  configurations) VALUES (?,?,?,?,?,?,?,?)""",
-              (cid, "2099-01-01", "2099-01-01", "Analyzed" if configs else "Received", "test", severity, "[]",
+              (cid, "2099-01-01", "2099-01-01", "Analyzed" if configs else "Received", "A flaw in Nasuni Edge Appliance (test)", severity, "[]",
                json.dumps(configs or [])))
 
 

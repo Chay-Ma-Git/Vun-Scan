@@ -100,6 +100,10 @@
             </div>
           </td></tr>
         {% endfor %}
+        {% if rest %}<tr><td style="padding:16px 0 0 0;font-family:'Segoe UI',-apple-system,Helvetica,Arial,sans-serif;">
+          <div class="muted" style="font-size:12px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:#5B6472;">Also new</div>
+          {% for i in rest %}<div class="ink" style="margin-top:6px;font-size:13px;line-height:19px;color:#11151C;"><span style="color:{{ colors[i.severity] }};font-weight:700;">{{ i.severity[:4] }}</span>{% if i.kev %} <strong>EXPLOITED</strong>{% endif %} <a href="{{ cfg.base_url }}/findings?q={{ i.cve }}" class="ink" style="color:#11151C;">{{ i.cve }}</a> <span class="muted" style="color:#4A5260;">{{ i.assets|join(', ') }}</span></div>{% endfor %}
+        </td></tr>{% endif %}
         {% if more %}<tr><td class="muted" style="padding:14px 0 0 0;font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:13px;color:#5B6472;">+ {{ more }} more in the dashboard</td></tr>{% endif %}
         </table>
       </td></tr>

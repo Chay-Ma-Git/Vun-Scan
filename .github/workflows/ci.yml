@@ -9,12 +9,15 @@ permissions:
 
 jobs:
   tests:
-    name: Tests and dependency audit (Linux)
+    name: Tests and dependency audit (Linux, Python ${{ matrix.python }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { python: ["3.11", "3.14"] }   # the oldest Python the installer accepts, and the recommended one
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
+        with: { python-version: "${{ matrix.python }}" }
       - run: "pip install --require-hashes --only-binary=:all: -r requirements.txt"
       - run: pip install pytest pip-audit
       - run: python -m pytest -q
@@ -24,7 +27,32 @@ jobs:
       - name: SBOM (CycloneDX) of the pinned packages
         run: pip-audit -r requirements.txt -f cyclonedx-json -o sbom.cdx.json
       - uses: actions/upload-artifact@v4
+        if: matrix.python == '3.14'
         with: { name: sbom, path: sbom.cdx.json }
+
+  ui:
+    name: Contrast and layout on the rendered pages (scripts/ui-check.js)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: "pip install --require-hashes --only-binary=:all: -r requirements.txt"
+      - name: Demo data and server
+        run: |
+          python scripts/demo.py
+          nohup python -m vunscan --config demo.toml serve > web.log 2>&1 &
+          for i in $(seq 60); do curl -sf -o /dev/null http://127.0.0.1:8080/login && exit 0; sleep 1; done
+          cat web.log; exit 1
+      - name: Playwright with Chromium
+        run: npm install --no-save --no-package-lock playwright@1.63.0 && npx playwright install --with-deps chromium
+      - run: node scripts/ui-check.js http://127.0.0.1:8080 --shots shots
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: ui-check-screenshots, path: shots }
 
   windows:
     name: Install, upgrade and test on Windows Server (PowerShell 5.1)
@@ -32,7 +60,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
+        with: { python-version: "3.14" }
       - name: Test suite on Windows
         shell: pwsh
         run: |

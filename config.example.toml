@@ -20,6 +20,8 @@ secret_key = "CHANGE-ME-to-a-long-random-string"   # 32+ random chars; the insta
 # tls_password = ""                            # the .pfx password (or set VUNSCAN_TLS_PASSWORD)
 # tls_key = ""                                 # only for PEM: the private key file
 # review_days = 180                            # flag inventory rows whose version nobody has confirmed for this long
+# session_hours = 12                           # a sign-in lasts this long...
+# idle_minutes = 120                           # ...or ends after this long without opening a page
 # trusted_origins = ["https://vunscan.corp.local"]   # extra public URL(s) when behind IIS / a reverse proxy
 
 [scan]

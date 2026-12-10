@@ -73,9 +73,9 @@ def test_failure_changes_nothing(env, monkeypatch):
     with database.connect() as c:
         c.execute("UPDATE assets SET version='9.9'")   # would close everything...
     s = Scanner(cfg, database)
-    monkeypatch.setattr(s.feeds, "kev", lambda: (_ for _ in ()).throw(ConnectionError("proxy said no")))
+    monkeypatch.setattr(s.feeds, "cves_for_product", lambda *a: (_ for _ in ()).throw(ConnectionError("proxy said no")))
     res = s.run(notify=False)
-    assert res["status"] == "failed" and "KEV" in res["error"]
+    assert res["status"] == "failed" and "NVD" in res["error"]
     assert all(r["status"] == "new" for r in findings(database).values())   # ...but nothing was closed
     with database.connect() as c:
         assert c.execute("SELECT status FROM scans ORDER BY id DESC").fetchone()[0] == "failed"

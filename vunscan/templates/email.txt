@@ -8,7 +8,10 @@
   {{ i.assets|join(', ') }}
   {{ i.desc }}
   {% if i.fixed_in %}Fix: upgrade to {{ i.fixed_in }} or later. {% endif %}Due {{ i.due }}.
-{% endfor %}{% if more %}+ {{ more }} more in the dashboard
+{% endfor %}{% if rest %}
+Also new:
+{% for i in rest %}- {{ i.cve }} [{{ i.severity }}]{% if i.kev %} [EXPLOITED]{% endif %} {{ i.assets|join(', ') }}
+{% endfor %}{% endif %}{% if more %}+ {{ more }} more in the dashboard
 {% endif %}{% else %}No new vulnerabilities matched your inventory.
 {% endif %}{% if advisories %}
 Vendor advisories:
