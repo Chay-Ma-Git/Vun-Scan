@@ -1,10 +1,10 @@
-{% extends "base.html" %}{% from "_macros.html" import icon, sev as sevm, status, kev_badge %}
+{% extends "base.html" %}{% from "_macros.html" import icon, sev as sevm, status, kev_badge, back as back_link %}
 {% block title %}{{ f.cve_id }} · {{ f.asset }}{% endblock %}
 {% block content %}
 {# One finding = one CVE on one asset group. Full page (no side panel): left column explains, right column decides. #}
 <div class="page-head">
   <div>
-    <a href="{{ back }}" class="back">← {{ back_label }}</a>
+    {{ back_link(back, back_label) }}
     <div class="hstack wrap mb-3">{{ sevm(f.severity, f.cvss_score) }}{% if f.kev %}{{ kev_badge() }}{% endif %}{{ status(f.status) }}</div>
     <h1 class="mono">{{ f.cve_id }}</h1>
     <p>{{ [f.asset, ('%d units' % f.quantity) if f.quantity > 1 else '', (f.vendor ~ ' ' ~ f.model)|trim]|select|join(' · ') }}</p>

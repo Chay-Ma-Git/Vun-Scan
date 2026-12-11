@@ -207,7 +207,7 @@ def test_hand_set_identifiers_survive_an_update(database):
 def test_unknown_id_and_unknown_product_are_row_errors(database):
     p = importer.plan(database, "a.csv", b"id,Vendor,Model\n999,Cisco,DS-C9132T-K9\n,Acme,Widget 9000\n")
     assert [r.action for r in p.rows] == ["error", "error"]
-    assert "not in the inventory" in p.rows[0].errors[0] and "Add… › Asset" in p.rows[1].errors[0]
+    assert "not in the inventory" in p.rows[0].errors[0] and "Add…\u00a0›\u00a0Asset" in p.rows[1].errors[0]
     assert importer.apply(database, p) == (0, 0)
 
 

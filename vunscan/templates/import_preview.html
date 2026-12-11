@@ -1,9 +1,9 @@
-{% extends "base.html" %}{% from "_macros.html" import icon %}
+{% extends "base.html" %}{% from "_macros.html" import icon, back %}
 {% block title %}Check import{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
-    <a class="back" href="/assets">‹ Inventory</a>
+    {{ back('/assets', 'Inventory') }}
     <div class="eyebrow"><b>$</b> vunscan import --dry-run</div>
     <h1>Check the import</h1>
     <p>{% if plan %}Nothing is saved yet. This is what will happen to each row of <span class="mono">{{ filename }}</span>.{% else %}<span class="mono">{{ filename }}</span> could not be read.{% endif %}</p>

@@ -111,3 +111,9 @@ def test_small_sizes_are_tokens():
     body = CSS[CSS.index("}") + 1:]   # after the token block
     for size in ("6px", "7px", "8px", "12px", "18px", "22px", "26px", "28px", "32px", "44px", "64px"):
         assert not re.search(rf"(width|height):{size}\b", body), f"{size} written out: use a token"
+
+
+def test_one_back_link_style():
+    for f in (ROOT / "templates").glob("*.html"):
+        if f.name != "_macros.html":
+            assert 'class="back"' not in f.read_text(encoding="utf-8"), f"{f.name}: use back()"

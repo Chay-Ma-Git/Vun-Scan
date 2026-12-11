@@ -506,6 +506,7 @@ table.data td:has(>.cell-sub.narrow){min-width:150px}
 .bulk.on{opacity:1;transform:none;visibility:visible;transition-duration:var(--dur);transition-timing-function:var(--ease)}
 .bulk{max-width:calc(100vw - 2 * var(--sp-4));flex-wrap:wrap}
 .bulk select{width:auto}
+main:has(.bulk.on){padding-bottom:calc(var(--sp-6) * 2 + var(--control-h) * 2)}   /* room to scroll the last rows above the bar */
 #bulk-done{margin:var(--sp-3) var(--sp-4) 0}
 #bulk-n{font:500 var(--fs-footnote) var(--mono)}
 
@@ -601,7 +602,7 @@ dialog[open]::backdrop{opacity:1;transition-duration:var(--dur)}
 /* ---------- asset form ---------- */
 .ident-row{display:grid;grid-template-columns:150px minmax(0,1fr) 160px 130px var(--control-h);gap:var(--sp-2);margin-bottom:var(--sp-2)}
 .preset-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:var(--sp-2)}
-.preset-filter{width:100%;max-width:320px;margin-bottom:var(--sp-3)}
+.preset-filter{width:100%;max-width:400px;margin-bottom:var(--sp-3)}
 .preset-group{grid-column:1/-1;margin:var(--sp-2) 0 0;font-size:var(--fs-footnote);font-weight:600;color:var(--label-2)}
 .preset-group:first-child{margin-top:0}
 .preset-none{grid-column:1/-1;margin:0}
@@ -694,8 +695,6 @@ details summary{cursor:pointer;font-weight:500}
   /* filters two to a row, all the same width */
   .filters select,.filters select.pick-asset{flex:1 1 calc(50% - var(--sp-2));min-width:0;max-width:none}
   /* list rows: severity and CVE always share the first line; badges wrap inside the CVE cell */
-  table.data td.col-cve{flex:1 1 0;min-width:min(100%,8rem)}   /* too narrow for its badges: its own line */
-  table.data tr:has(>td.col-cve){align-items:flex-start}   /* checkbox and severity line up with the CVE, not the badges under it */
   h1{font-size:var(--fs-title1)}
   .p1{display:none}
   /* tables become list rows (iOS style): cells flow and wrap, the main cell takes a full line */
@@ -714,6 +713,15 @@ details summary{cursor:pointer;font-weight:500}
   table.data tbody tr.sel{background:var(--row-sel)}
   table.data tbody td:not(.log-cell){background:none!important}   /* tint the row once, not row + cells */
   .cell-sub,.r-2-1 .cell-sub,.cell-sub.mid,.cell-sub.narrow{max-width:calc(100vw - 90px)}
+  /* Finding rows on a phone: the same fixed grid for every row, whatever its badges.
+     Line 1 severity, line 2 CVE and its badges, line 3 the device, line 4 the status; the checkbox
+     sits in its own column next to line 1, and its tap target runs the full height of the row. */
+  table.data tr:has(>td.col-cve){display:grid;grid-template-columns:minmax(0,1fr);row-gap:var(--sp-1h);align-items:start}
+  table.data tr:has(>td.check):has(>td.col-cve){grid-template-columns:var(--tap) minmax(0,1fr);column-gap:var(--sp-1)}
+  table.data tr:has(>td.col-cve)>td{grid-column:-2}
+  table.data tr:has(>td.col-cve)>td.check{grid-column:1;grid-row:1/span 4;align-self:stretch}
+  table.data tr:has(>td.col-cve)>td.check .cell-hit{min-height:100%;align-items:flex-start;justify-content:flex-start}
+  table.data td.col-cve{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-1) var(--sp-2)} table.data td.col-cve .hstack{margin:0}
 }
 /* people who ask the OS for less transparency or more contrast get solid surfaces */
 /* 400% zoom / 320 px: one column, the CPE search on its own row */

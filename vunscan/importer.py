@@ -403,7 +403,7 @@ def plan(database: dbm.Database, filename: str, data: bytes) -> Plan:
             r.errors.append(f"identifiers: {e}")
         if not idents and not kws and not r.errors:
             what = f"{v['vendor']} {v['model']}".strip()
-            r.errors.append(f"VunScan has no product for \"{what}\" yet. Add one device of it with Add… › Asset (it can "
+            r.errors.append(f"VunScan has no product for \"{what}\" yet. Add one device of it with Add… › Asset (it can "
                             "search NVD for the product), then import again; or fill the identifiers / keywords columns")
         generic = {"version", "ver", "release", "firmware", "fw", "build", "os", "software", "sw", "v"}
         squash = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())   # noqa: E731

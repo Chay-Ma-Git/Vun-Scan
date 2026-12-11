@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_macros.html" import icon %}
+{% extends "base.html" %}{% from "_macros.html" import icon, back %}
 {% block title %}{{ 'Edit' if a and a.id else 'Add' }} asset group{% endblock %}
 {% block content %}
 {% set ids = (a.identifiers|loads) if a and a.identifiers else [] %}
@@ -6,7 +6,7 @@
 {% set editing = a and a.id %}
 {% set show_update = (current and current.uses_update) or (a and a.version_update) %}
 <div class="page-head">
-  <div><a href="/assets" class="back">← Inventory</a><h1>{{ a.name if editing else 'Add asset group' }}</h1>
+  <div>{{ back('/assets', 'Inventory') }}<h1>{{ a.name if editing else 'Add asset group' }}</h1>
   {% if editing %}{% set label = (current.label if current else a.vendor ~ ' ' ~ a.model)|trim %}{% set checks = (ids|map('product_name')|unique|list or kws)|join(', ') %}<p>{{ label or 'Asset group' }}{% if checks and checks != label %} · checks {{ checks }}{% endif %}</p>{% endif %}</div>
   {% if editing and can_edit and is_admin %}<div class="actions"><form method="post" action="/assets/{{ a.id }}/delete" data-confirm="Delete the asset group “{{ a.name }}” with all its findings and their history? This can't be undone."><button class="btn danger">Delete</button></form></div>{% endif %}
 </div>
@@ -20,6 +20,9 @@
 {% endif %}
 <form method="post" action="{{ '/assets/' ~ a.id if editing else '/assets' }}" class="card" id="asset-form"><fieldset class="bare" {% if not can_edit %}disabled{% endif %}>
   {# The fields people change most come first: version, how many, where. #}
+  {# A new group starts with what it is (that fills in the category and says which version to type);
+     an existing one starts with what changes most: its version. #}
+  {% set details_html %}
   <div class="form-section">
     <h2>{{ 'Version and details' if editing else 'Details' }}</h2><p>One row per group of identical devices (same product and version).</p>
     <div class="grid g3">
@@ -43,9 +46,11 @@
     </div>
     <input type="hidden" name="active" value="0"><label class="chk"><input type="checkbox" name="active" value="1" {% if not a or a.active is not defined or a.active %}checked{% endif %}>Include in scans</label>
   </div>
+  {% endset %}
+  {% set product_html %}
   <details class="form-section fold" {% if not editing %}open{% endif %}>
     <summary><h2>Product</h2><span class="small muted">{% if current %}{{ current.label }}: change it only if this group is really a different product{% else %}Pick one to fill in what VunScan checks{% endif %}</span></summary>
-    <input type="search" id="preset-filter" class="preset-filter mt-3" placeholder="Filter products, e.g. UniFi, ServiceDesk, ESXi" aria-label="Filter products" aria-controls="presets" autocomplete="off">
+    <input type="search" id="preset-filter" class="preset-filter mt-3" placeholder="Filter, e.g. UniFi or ESXi" aria-label="Filter products" aria-controls="presets" autocomplete="off">
     <div class="preset-grid" id="presets">
       {% for c in CATEGORIES %}{% set group = presets|selectattr('category', 'equalto', c)|list %}{% if c == 'Other' %}{% set group = group + (presets|rejectattr('category', 'in', CATEGORIES)|list) %}{% endif %}{% if group %}
       <h3 class="preset-group" data-group>{{ c }}</h3>
@@ -55,6 +60,8 @@
     </div>
     <input type="hidden" name="preset" id="preset" value="{{ a.preset if a else '' }}" data-was="{{ a.preset if a and a.preset else '' }}">
   </details>
+  {% endset %}
+  {% if editing %}{{ details_html }}{{ product_html }}{% else %}{{ product_html }}{{ details_html }}{% endif %}
   <details class="form-section fold" {% if not editing and not ids and not kws %}{% elif error and 'dentifier' in error %}open{% endif %}>
     <summary><h2>Advanced: what VunScan matches on</h2><span class="small muted">{{ ids|length }} NVD identifier{{ 's' if ids|length != 1 }}{% if kws %}, {{ kws|length }} keyword{{ 's' if kws|length != 1 }}{% endif %}. Picking a product fills these in.</span></summary>
     <p class="mt-3">Each row names a product as NVD does (<span class="mono">type:vendor:product</span>); rows use the version above unless you give one. For Cisco, a <strong>hardware</strong> row (the model) lets VunScan rule out advisories for other models.</p>

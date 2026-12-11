@@ -149,9 +149,10 @@
     if (done && doneMsg) { done.textContent = doneMsg; done.hidden = false; store.drop('vunscan-bulk-done'); }
     // Every bulk change is confirmed in a dialog that says what will happen, and the result is reported
     // after the reload. Errors stay in the dialog, next to what needs fixing.
+    $('#bulk-status').addEventListener('change', () => { $('#bulk-go').disabled = !$('#bulk-status').value; });
     $('#bulk-go').addEventListener('click', () => {
       const ids = boxes.filter(b => b.checked).map(b => b.value);
-      if (!ids.length) return;
+      if (!ids.length || !$('#bulk-status').value) return;
       const sel = $('#bulk-status'), status = sel.value, label = sel.selectedOptions[0].textContent;
       const what = ids.length === 1 ? '1 finding' : `${ids.length} findings`;
       const needsWhy = RULES.needs_note.includes(status);

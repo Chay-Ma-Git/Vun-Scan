@@ -29,8 +29,8 @@
   </form>
   {% if can_edit %}<div class="bulk" id="bulk" role="region" aria-label="Bulk update">
   <strong id="bulk-n">0 selected</strong>
-  <select id="bulk-status" aria-label="New status">{% for k, s in STATUSES.items() if is_admin or k != 'risk_accepted' %}<option value="{{ k }}">{{ s.label }}</option>{% endfor %}</select>
-  <button class="btn sm primary" id="bulk-go" type="button">Update…</button>
+  <select id="bulk-status" aria-label="New status"><option value="" selected disabled>Choose a status…</option>{% for k, s in STATUSES.items() if is_admin or k != 'risk_accepted' %}<option value="{{ k }}">{{ s.label }}</option>{% endfor %}</select>
+  <button class="btn sm primary" id="bulk-go" type="button" disabled>Update…</button>
   <button class="btn sm plain" id="bulk-clear" type="button">Clear</button>
 </div>{% endif %}
   <div class="banner ok" id="bulk-done" role="status" hidden></div>

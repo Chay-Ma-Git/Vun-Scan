@@ -43,3 +43,6 @@
 {% macro attack_badge(epss) -%}
 {% if epss and epss >= 0.1 %}<span class="badge bad" title="EPSS: the chance this is attacked in the next 30 days">{{ '%.0f'|format(epss*100) }}% attack chance</span>{% endif %}
 {%- endmacro %}
+
+{# The way back to a list: one arrow, one style, on every page #}
+{% macro back(href, label) -%}<a href="{{ href }}" class="back">← {{ label }}</a>{%- endmacro %}
