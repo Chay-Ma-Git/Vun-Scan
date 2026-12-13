@@ -179,8 +179,18 @@ def _criterion_hits(m: dict, identities: list[Identity]) -> tuple[bool, bool, Id
                 if not (not _wild(upd) and not ident.update and versions.equal(f"{ver} {upd}", ident.version)):
                     continue
                 return True, False, ident
+        if ver == "-" and not has_range and known:
+            # "-" is "no version given" (often a 2020-era listing of a whole product line): it neither
+            # confirms nor rules out the version this asset runs. A person checks it.
+            return True, True, ident
         # Any version of the product, or a version that fits: the update restriction still applies.
         upd_state = _update_check(upd, ident)
+        if upd_state == "no" and has_range and upd == "-" and ident.update:
+            # A range of releases marked "no update" (PAN-OS 11.1.0 up to 11.1.16, hotfix "-") says nothing
+            # about the hotfixes in between: 11.1.2-h1 is neither confirmed nor ruled out. Missing information
+            # never rules a CVE out, so a person checks it. (Records that list each affected hotfix, like
+            # CVE-2024-3400, do so with exact versions, not ranges, and are still decided exactly.)
+            return True, True, ident
         if upd_state == "no":
             continue
         return True, upd_state == "unknown", ident

@@ -23,7 +23,7 @@
     {% if f.confidence != 'confirmed' %}
     <section class="callout">
       {% if f.confidence == 'platform' %}<strong>Platform unverified.</strong> The CVE applies to this software version only on certain hardware. Open the asset group and fill in the device's exact model in the Model field, so VunScan can confirm or rule it out on the next scan.
-      {% elif f.confidence == 'version_unknown' %}<strong>Version unknown.</strong> Record the asset's version so the scanner can check the affected range.
+      {% elif f.confidence == 'version_unknown' %}{% if f.version %}<strong>Not confirmed for your exact version.</strong> The vulnerability record doesn't say whether {{ f.version }}{% if f.version_update %} {{ f.version_update }}{% endif %} is affected (it names no version, or a range without your update or hotfix). Check the vendor advisory.{% else %}<strong>Version unknown.</strong> Record the asset's version so the scanner can check the affected range.{% endif %}
       {% else %}<strong>Keyword watch.</strong> NVD has not analysed this CVE yet, so there are no version ranges. It mentions a product you watch; read the advisory and decide.{% endif %}
     </section>
     {% endif %}
